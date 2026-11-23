@@ -11,6 +11,9 @@ extends Node
 ## 保存分组名称；为空时使用 SaveService 的默认范围。
 @export var save_scope: String = ""
 ## 恢复存档时的排序权重；数值越小越早恢复。
+## Require this provider in every readable save.
+@export var required_in_save := false
+## Order in which validated participants are restored.
 @export var restore_order: int = 0
 
 
@@ -71,3 +74,13 @@ func to_save_data() -> Dictionary:
 ## 从 SaveService 读出的 payload 恢复运行时字段；缺失字段保留当前默认值。
 func from_save_data(data: Dictionary) -> void:
 	pass
+
+
+## Validate the root payload without changing live state.
+func validate_save_data(_data: Dictionary) -> Array[String]:
+	return []
+
+
+## Override when a provider persists distinct shapes per scope.
+func validate_save_payload_for_scope(_scope: String, data: Dictionary) -> Array[String]:
+	return validate_save_data(data)

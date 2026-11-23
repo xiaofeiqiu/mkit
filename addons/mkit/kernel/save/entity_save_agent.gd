@@ -137,3 +137,25 @@ func _is_participant(node: Node) -> bool:
 		and node.has_method("to_save_data")
 		and node.has_method("from_save_data")
 	)
+
+
+## Check record structure and participating component validators before restoring any entity.
+func validate_entity_record(record: Dictionary) -> String:
+	var root := _resolve_root()
+	if root == null or not record.get("components") is Dictionary:
+		return "Invalid entity components: %s" % get_entity_id()
+	var components: Dictionary = record.components
+	for key in components:
+		if not components[key] is Dictionary:
+			return "Invalid component payload: %s/%s" % [get_entity_id(), key]
+	var seen := {}
+	for node in _collect_participants(root):
+		var key := str(node.call("get_save_key")).strip_edges()
+		if key.is_empty() or seen.has(key):
+			return "Invalid or duplicate component key: %s/%s" % [get_entity_id(), key]
+		seen[key] = true
+		if components.has(key) and node.has_method("validate_save_data"):
+			var errors: Array = node.call("validate_save_data", components[key])
+			if not errors.is_empty():
+				return "%s/%s: %s" % [get_entity_id(), key, ", ".join(errors)]
+	return ""

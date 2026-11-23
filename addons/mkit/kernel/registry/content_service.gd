@@ -8,6 +8,7 @@ extends Node
 
 ## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `ContentService`。
 const SERVICE_ID: String = "content"
+var _registration_errors: Array[String] = []
 var _by_id: Dictionary = {}
 var _by_type: Dictionary = {}
 
@@ -22,10 +23,12 @@ func load_database(database: ResourceDatabase) -> void:
 func register_resource(res: Resource) -> void:
 	var content_id := _extract_content_id(res)
 	if content_id == "":
-		push_error("Resource missing stable content id: %s" % res)
+		_registration_errors.append("Resource missing stable content id: %s" % res)
+		push_error(_registration_errors.back())
 		return
 	if _by_id.has(content_id):
-		push_error("Duplicate content id: %s" % content_id)
+		_registration_errors.append("Duplicate content id: %s" % content_id)
+		push_error(_registration_errors.back())
 		return
 	_by_id[content_id] = res
 	for type_name in _get_resource_type_names(res):
@@ -68,13 +71,17 @@ func has(content_id: String) -> bool:
 ## 执行 `validate_all` API；读取当前运行时状态，并通过返回值、signal 或事件报告结果。
 func validate_all() -> ContentValidationResult:
 	var result := ContentValidationResult.new()
-	result.success = true
+	for error in _registration_errors:
+		result.add_error(error)
 	for id in _by_id.keys():
 		var res: Resource = _by_id[id]
 		if id == "":
 			result.add_error("Empty content id")
 		if res == null:
 			result.add_error("Null resource for id %s" % id)
+		elif res is ContentDefinition:
+			for error in (res as ContentDefinition).validate(self):
+				result.add_error("%s: %s" % [id, error])
 	return result
 
 

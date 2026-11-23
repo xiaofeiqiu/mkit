@@ -12,6 +12,12 @@ extends Node
 @export var initial_scene_path: String = ""
 ## 存档文件路径；通常使用 user://，为空时调用方应显式决定是否跳过读写。
 @export var save_path: String = ""
+## Block scene entry if the registry reports invalid definitions.
+@export var fail_on_content_errors := false
+## Surface content errors to an error screen even when scene entry is blocked.
+var content_errors: Array[String] = []
+## Result of automatic profile loading: new, primary, backup_1, backup_2 or blocked.
+var profile_status := "new"
 
 
 func _ready() -> void:
@@ -25,7 +31,11 @@ func boot() -> void:
 	_load_content()
 	_configure_content_services()
 	_validate_content()
+	if fail_on_content_errors and not content_errors.is_empty():
+		return
 	_load_profile()
+	if profile_status == "blocked":
+		return
 	_enter_initial_scene.call_deferred()
 
 
@@ -119,6 +129,7 @@ func _validate_content() -> void:
 		push_error("GameBootstrap._validate_content: missing ContentService service")
 		return
 	var result := registry.validate_all()
+	content_errors = result.errors
 	if not result.success:
 		push_error("Content validation failed: %s" % result.errors)
 
@@ -130,8 +141,10 @@ func _load_profile() -> void:
 	if save_path != "":
 		save_manager.save_path = save_path
 	var tree := get_tree()
-	if tree != null and FileAccess.file_exists(save_manager.save_path):
-		save_manager.load_game(tree.root)
+	if tree != null:
+		if save_manager.has_save_files():
+			save_manager.load_game(tree.root)
+		profile_status = save_manager.last_load_status
 
 
 func _enter_initial_scene() -> void:

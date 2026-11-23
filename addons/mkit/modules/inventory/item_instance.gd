@@ -25,7 +25,11 @@ var metadata: Dictionary = {}
 ## 创建并返回新的运行时对象；返回值、signal 或事件会表达实际执行结果。
 static func create(def_id: String, qty: int = 1) -> ItemInstance:
 	var item := ItemInstance.new()
-	item.instance_id = "item_%d" % Time.get_ticks_usec()
+	if ServiceRegistry.has_service(IdService.SERVICE_ID):
+		var ids := ServiceRegistry.get_port(IdService.SERVICE_ID) as IdService
+		item.instance_id = ids.next_id("item")
+	else:
+		item.instance_id = "item_%d" % Time.get_ticks_usec()
 	item.definition_id = def_id
 	item.quantity = qty
 	return item

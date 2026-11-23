@@ -362,3 +362,24 @@ func _read_json(path: String) -> Dictionary:
 		return {}
 	var data: Dictionary = parsed
 	return data
+
+
+func test_invalid_last_entity_leaves_earlier_root_untouched() -> void:
+	var scene := Node.new()
+	add_child_autofree(scene)
+	var provider := ProbeSaveable.new()
+	provider.save_id = "early"
+	provider.value = 99
+	scene.add_child(provider)
+	var agent := EntitySaveAgent.new()
+	agent.entity_id = "late"
+	scene.add_child(agent)
+	var service := SaveService.new()
+	scene.add_child(service)
+	service.save_path = _save_path
+	var file := FileAccess.open(_save_path, FileAccess.WRITE)
+	file.store_string(JSON.stringify({"schema_version": 2, "scopes": {}, "roots": {"early": {"value": 1}}, "entities": {"late": {"components": []}}}))
+	file.close()
+	assert_false(service.load_game(scene))
+	assert_eq(provider.value, 99)
+	assert_false(service.save_game(scene))

@@ -30,6 +30,13 @@ const CURRENT_SCHEMA_VERSION: int = 2
 @export var game_version: String = "0.1.0"
 ## 默认存档档案 id；多档案系统可用它区分玩家档案。
 @export var profile_id: String = "profile_001"
+## Number of preceding validated snapshots to retain, up to two.
+@export_range(0, 2) var backup_count := 0
+## Origin of the latest restore, or blocked if all existing files failed preflight.
+var last_load_status := "new"
+## Diagnostics for candidates that failed preflight.
+var load_errors: Array[String] = []
+var _blocked_paths: Dictionary = {}
 var _registered_scopes: Dictionary = {}
 
 
@@ -37,6 +44,9 @@ var _registered_scopes: Dictionary = {}
 ## 写出 schema_version、roots、entities、scopes 到 `save_path`；重复 id、文件打开或临时文件替换失败时发 `save_failed` 并返回 false。
 ## 写入成功后发 `save_completed` 并返回 true。
 func save_game(root: Node) -> bool:
+	if _blocked_paths.has(save_path):
+		save_failed.emit(save_path, "Restore a valid copy before saving")
+		return false
 	var roots: Dictionary = {}
 	var saveables := _collect_saveables(root)
 	var scope_data: Dictionary = {}
@@ -79,8 +89,21 @@ func save_game(root: Node) -> bool:
 	var file := FileAccess.open(tmp_path, FileAccess.WRITE)
 	if file == null:
 		return _fail_save("Cannot open file for write")
-	file.store_string(JSON.stringify(data, "  "))
+	var wrote := file.store_string(JSON.stringify(data, "  "))
+	file.flush()
+	var write_error := file.get_error()
+	if not wrote or write_error != OK:
+		file.close()
+		DirAccess.remove_absolute(tmp_path)
+		return _fail_save("Cannot write temporary save")
 	file.close()
+	var verified := _read_candidate(root, tmp_path)
+	if verified.has("error"):
+		DirAccess.remove_absolute(tmp_path)
+		return _fail_save("Invalid save: %s" % verified.error)
+	if not _rotate_backups(root):
+		DirAccess.remove_absolute(tmp_path)
+		return _fail_save("Cannot preserve previous save")
 	var rename_error := DirAccess.rename_absolute(tmp_path, save_path)
 	if rename_error != OK:
 		DirAccess.remove_absolute(tmp_path)
@@ -92,37 +115,117 @@ func save_game(root: Node) -> bool:
 ## 从 `save_path` 读取 JSON envelope，校验 schema_version、roots、entities、scopes 后恢复 root saveables 和 entity agents。
 ## 文件缺失、JSON 无效、重复 id 或 restore 错误会发 `load_failed` 并返回 false；全部恢复成功时发 `load_completed`。
 func load_game(root: Node) -> bool:
-	if not FileAccess.file_exists(save_path):
-		load_failed.emit(save_path, "Save file does not exist")
-		return false
-	var file := FileAccess.open(save_path, FileAccess.READ)
-	if file == null:
-		load_failed.emit(save_path, "Cannot open file for read")
-		return false
-	var text := file.get_as_text()
-	file.close()
-	var parsed = JSON.parse_string(text)
-	if typeof(parsed) != TYPE_DICTIONARY:
-		load_failed.emit(save_path, "Invalid JSON")
-		return false
-	var data: Dictionary = parsed
-	var envelope_error := _validate_save_envelope(data)
-	if envelope_error != "":
-		load_failed.emit(save_path, envelope_error)
-		return false
-	var roots := _dictionary_value(data, "roots")
-	var entities := _dictionary_value(data, "entities")
-	var scopes := _dictionary_value(data, "scopes")
-	var root_error := _restore_saveables(root, roots, scopes)
-	if root_error != "":
-		load_failed.emit(save_path, root_error)
-		return false
-	var entity_error := _restore_entities(root, entities)
-	if entity_error != "":
-		load_failed.emit(save_path, entity_error)
-		return false
-	load_completed.emit(save_path)
+	load_errors.clear()
+	last_load_status = "new"
+	for index in range(clampi(backup_count, 0, 2) + 1):
+		var path := _candidate_path(index)
+		if not FileAccess.file_exists(path):
+			continue
+		var result := _read_candidate(root, path)
+		if result.has("error"):
+			load_errors.append(result.error)
+			continue
+		var data: Dictionary = result.data
+		_restore_saveables(root, data.roots, data.scopes)
+		_restore_entities(root, data.entities)
+		_blocked_paths.erase(save_path)
+		last_load_status = "primary" if index == 0 else "backup_%d" % index
+		load_completed.emit(save_path)
+		return true
+	if not load_errors.is_empty() or _blocked_paths.has(save_path):
+		_blocked_paths[save_path] = true
+		last_load_status = "blocked"
+	load_failed.emit(save_path, "; ".join(load_errors) if not load_errors.is_empty() else "Save file does not exist")
+	return false
+
+
+## Check for a primary or any enabled backup, including a missing-primary recovery.
+func has_save_files() -> bool:
+	for index in range(clampi(backup_count, 0, 2) + 1):
+		if FileAccess.file_exists(_candidate_path(index)):
+			return true
+	return false
+
+
+func _candidate_path(index: int) -> String:
+	return save_path if index == 0 else "%s.bak%d" % [save_path, index]
+
+
+func _rotate_backups(root: Node) -> bool:
+	for index in range(clampi(backup_count, 0, 2), 0, -1):
+		var source := _candidate_path(index - 1)
+		if not FileAccess.file_exists(source) or _read_candidate(root, source).has("error"):
+			continue
+		# If the primary is damaged, its surviving backups stay in their original slots.
+		if index == 2 and (not FileAccess.file_exists(save_path) or _read_candidate(root, save_path).has("error")):
+			continue
+		var destination := _candidate_path(index)
+		var temporary := destination + ".tmp"
+		if DirAccess.copy_absolute(source, temporary) != OK or DirAccess.rename_absolute(temporary, destination) != OK:
+			return false
 	return true
+
+
+func _read_candidate(root: Node, path: String) -> Dictionary:
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null:
+		return {"error": "Cannot open file for read"}
+	var parser := JSON.new()
+	if parser.parse(file.get_as_text()) != OK or not parser.data is Dictionary:
+		return {"error": "Invalid JSON"}
+	var data: Dictionary = parser.data
+	var error := _validate_save_envelope(data)
+	if error == "":
+		error = _preflight(root, data)
+	return {"data": data} if error == "" else {"error": error}
+
+
+func _preflight(root: Node, data: Dictionary) -> String:
+	for scope in data.scopes:
+		if not data.scopes[scope] is Dictionary:
+			return "Invalid scope: %s" % scope
+	var seen := {}
+	for provider in _collect_saveables(root):
+		var id := provider.get_save_id()
+		if id == "":
+			continue
+		if seen.has(id):
+			return "Duplicate root save id: %s" % id
+		seen[id] = true
+		var found: bool = data.roots.has(id)
+		if found:
+			if not data.roots[id] is Dictionary:
+				return "Invalid root: %s" % id
+			var errors := provider.validate_save_data(data.roots[id])
+			if not errors.is_empty():
+				return "%s: %s" % [id, ", ".join(errors)]
+		for raw_scope in provider.get_save_scopes():
+			var scope := _normalize_scope(raw_scope)
+			var entries: Dictionary = data.scopes.get(scope, {})
+			if entries.has(id):
+				found = true
+				if not entries[id] is Dictionary:
+					return "Invalid scope payload: %s/%s" % [scope, id]
+				var errors := provider.validate_save_payload_for_scope(scope, entries[id])
+				if not errors.is_empty():
+					return "%s/%s: %s" % [scope, id, ", ".join(errors)]
+		if provider.required_in_save and not found:
+			return "Missing required provider: %s" % id
+	seen.clear()
+	for agent in _collect_entity_agents(root):
+		var id := agent.get_entity_id()
+		if id == "":
+			continue
+		if seen.has(id):
+			return "Duplicate entity save id: %s" % id
+		seen[id] = true
+		if data.entities.has(id):
+			if not data.entities[id] is Dictionary:
+				return "Invalid entity payload for id: %s" % id
+			var error := agent.validate_entity_record(data.entities[id])
+			if error != "":
+				return error
+	return ""
 
 
 func _collect_saveables(root: Node) -> Array[Saveable]:
@@ -281,7 +384,10 @@ func get_registered_scope_snapshot() -> Dictionary:
 
 
 func _validate_save_envelope(data: Dictionary) -> String:
-	var found_schema_version := int(data.get("schema_version", 0))
+	var raw_version: Variant = SaveData.read_int(data.get("schema_version"), 1)
+	if raw_version == null:
+		return "Invalid save schema version"
+	var found_schema_version := int(raw_version)
 	if found_schema_version <= 0:
 		return "Unsupported save schema version: %d" % found_schema_version
 	if found_schema_version > schema_version:

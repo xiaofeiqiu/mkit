@@ -79,7 +79,7 @@ func buy(item_id: String, quantity: int, buyer: Node) -> bool:
 		if not result.success:
 			transaction_failed.emit(item_id, "Insufficient currency")
 			return false
-	var inventory := _get_inventory(buyer)
+	var inventory: Variant = _get_inventory(buyer)
 	var item := ItemInstance.create(item_id, quantity)
 	if not inventory.add_item(item):
 		if total_cost > 0:
@@ -110,11 +110,11 @@ func sell(item_instance_id: String, quantity: int, seller: Node) -> bool:
 	if quantity <= 0:
 		transaction_failed.emit("", "Invalid quantity")
 		return false
-	var inventory := _get_inventory(seller)
+	var inventory: Variant = _get_inventory(seller)
 	if inventory == null:
 		transaction_failed.emit("", "Seller has no inventory")
 		return false
-	var item := inventory.find_item(item_instance_id)
+	var item: ItemInstance = inventory.find_item(item_instance_id)
 	if item == null:
 		transaction_failed.emit("", "Item not in inventory")
 		return false
@@ -162,7 +162,7 @@ func _buy_block_reason(item_id: String, quantity: int, buyer: Node) -> String:
 		return "Entry locked"
 	if entry.stock >= 0 and entry.stock < quantity:
 		return "Out of stock"
-	var inventory := _get_inventory(buyer)
+	var inventory: Variant = _get_inventory(buyer)
 	if inventory == null:
 		return "Buyer has no inventory"
 	if not inventory.can_add_item(ItemInstance.create(item_id, quantity)):
@@ -184,10 +184,8 @@ func _run_effect(effect: GameEffect, ctx: GameplayContext) -> EffectResult:
 	return effect.apply(ctx)
 
 
-func _get_inventory(node: Node) -> InventoryController:
-	if node == null:
-		return null
-	return EntityContract.get_controller(node, "InventoryController") as InventoryController
+func _get_inventory(node: Node) -> Variant:
+	return InventoryController.provider_for(node)
 
 
 func _get_item_definition(item_id: String) -> ItemDefinition:

@@ -51,37 +51,9 @@ func add_item(item: ItemInstance) -> bool:
 		_report_invalid_add(block_reason, item)
 		return false
 	var definition := get_item_definition(item.definition_id)
-	var stack_size := definition.max_stack if definition.stackable else 1
-	var remaining := item.quantity
 	var original_quantity := item.quantity
-	if definition.stackable:
-		for slot in model.slots:
-			if slot.item != null and slot.item.definition_id == item.definition_id:
-				var space := definition.max_stack - slot.item.quantity
-				if space <= 0:
-					continue
-				var moved := min(space, remaining)
-				slot.item.quantity += moved
-				remaining -= moved
-				if remaining <= 0:
-					item_added.emit(item)
-					_emit_inventory_changed(item, original_quantity, "added")
-					return true
-	var placed_original := false
-	while remaining > 0:
-		var empty := model.find_first_empty_slot()
-		if empty == null:
-			break
-		var amount := min(remaining, stack_size)
-		var stack: ItemInstance
-		if not placed_original:
-			item.quantity = amount
-			stack = item
-			placed_original = true
-		else:
-			stack = ItemInstance.create(item.definition_id, amount)
-		empty.item = stack
-		remaining -= amount
+	if not model.insert(item, definition):
+		return false
 	item_added.emit(item)
 	_emit_inventory_changed(item, original_quantity, "added")
 	return true
@@ -103,16 +75,7 @@ func _report_invalid_add(reason: String, item: ItemInstance) -> void:
 
 
 func _free_space_for(definition: ItemDefinition) -> int:
-	var stack_size := definition.max_stack if definition.stackable else 1
-	if stack_size <= 0:
-		return 0
-	var total := 0
-	for slot in model.slots:
-		if slot.item == null:
-			total += stack_size
-		elif definition.stackable and slot.item.definition_id == definition.item_id:
-			total += max(0, stack_size - slot.item.quantity)
-	return total
+	return model.free_space_for(definition)
 
 
 ## 从当前集合或状态移除传入数据；目标不存在时安全返回。
@@ -162,21 +125,15 @@ func get_item_definition(item_id: String) -> ItemDefinition:
 
 ## 导出当前运行时状态给 SaveService；只包含恢复该对象所需字段。
 func to_save_data() -> Dictionary:
-	var items: Array = []
-	for slot in model.slots:
-		items.append(slot.item.to_save_data() if slot.item != null else null)
-	return {"capacity": capacity, "items": items}
+	return model.to_save_data()
 
 
 ## 从 SaveService 读出的 payload 恢复运行时字段；缺失字段保留当前默认值。
 func from_save_data(data: Dictionary) -> void:
-	capacity = int(data.get("capacity", capacity))
-	capacity = max(1, capacity)
-	model.setup(capacity)
-	var items: Array = data.get("items", [])
-	for i in range(min(items.size(), model.slots.size())):
-		if items[i] != null:
-			model.slots[i].item = ItemInstance.from_save_data(items[i])
+	if not model.from_save_data(data):
+		push_warning("InventoryController: invalid saved slots")
+		return
+	capacity = model.capacity
 	_emit_inventory_changed(null, 0, "loaded")
 
 
@@ -199,3 +156,11 @@ func _get_owner_id() -> String:
 		return name
 	var identity := EntityContract.get_identity(owner_node)
 	return identity.entity_id if identity != null else str(owner_node.name)
+
+## Accept a game-owned inventory endpoint or use the conventional entity controller.
+static func provider_for(receiver: Node) -> Variant:
+	if receiver == null:
+		return null
+	if receiver.has_method("get_inventory_provider"):
+		return receiver.call("get_inventory_provider")
+	return EntityContract.get_controller(receiver, "InventoryController")

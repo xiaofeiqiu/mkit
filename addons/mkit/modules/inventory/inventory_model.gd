@@ -53,3 +53,90 @@ func get_items() -> Array[ItemInstance]:
 		if slot.item != null:
 			result.append(slot.item)
 	return result
+
+## Per-definition override for the active warehouse tier. Return a positive stack limit.
+var stack_limit: Callable
+
+
+## Return available units across matching stacks and empty slots.
+func free_space_for(definition: ItemDefinition) -> int:
+	var limit := effective_limit(definition)
+	var total := 0
+	for slot in slots:
+		if slot.is_empty():
+			total += limit
+		elif definition.stackable and slot.item.definition_id == definition.item_id:
+			total += maxi(0, limit - slot.item.quantity)
+	return total
+
+
+## Use one limit for placement, capacity previews and save validation.
+func effective_limit(definition: ItemDefinition) -> int:
+	if not definition.stackable:
+		return 1
+	return int(stack_limit.call(definition)) if stack_limit.is_valid() else definition.max_stack
+
+
+## Place all units or reject the entire addition. Additional stacks receive fresh identities.
+func insert(item: ItemInstance, definition: ItemDefinition, allocate: Callable = Callable()) -> bool:
+	if item == null or definition == null or item.definition_id != definition.item_id or item.quantity <= 0:
+		return false
+	if effective_limit(definition) < 1 or free_space_for(definition) < item.quantity:
+		return false
+	var remaining := item.quantity
+	var limit := effective_limit(definition)
+	if definition.stackable:
+		for slot in slots:
+			if not slot.is_empty() and slot.item.definition_id == item.definition_id:
+				var moved := mini(remaining, limit - slot.item.quantity)
+				slot.item.quantity += moved
+				remaining -= moved
+				if remaining == 0:
+					return true
+	var first := true
+	while remaining > 0:
+		var stack := item
+		if not first:
+			stack = ItemInstance.from_save_data(item.to_save_data())
+			stack.instance_id = allocate.call() if allocate.is_valid() else ItemInstance.create(item.definition_id).instance_id
+		stack.quantity = mini(remaining, limit)
+		find_first_empty_slot().item = stack
+		remaining -= stack.quantity
+		first = false
+	return true
+
+
+## Export every slot, retaining holes and stable instance identities.
+func to_save_data() -> Dictionary:
+	var entries := []
+	for slot in slots:
+		entries.append(slot.item.to_save_data() if slot.item != null else null)
+	return {"capacity": capacity, "items": entries}
+
+
+## Preflight the entire inventory before changing its slots.
+func from_save_data(data: Dictionary, lookup: Callable = Callable()) -> bool:
+	var size_: Variant = SaveData.read_int(data.get("capacity"), 1)
+	if size_ == null or not data.get("items") is Array or data.items.size() != size_:
+		return false
+	var seen := {}
+	for raw in data.items:
+		if raw == null:
+			continue
+		if not raw is Dictionary or not raw.get("definition_id") is String or not raw.get("instance_id") is String:
+			return false
+		var uid: String = raw.instance_id
+		if uid.is_empty() or seen.has(uid) or SaveData.read_int(raw.get("quantity"), 1) == null:
+			return false
+		if not raw.get("metadata", {}) is Dictionary or not raw.get("rolled_affixes", []) is Array:
+			return false
+		if lookup.is_valid():
+			var def: ItemDefinition = lookup.call(raw.definition_id)
+			if def == null or int(raw.quantity) > effective_limit(def):
+				return false
+		seen[uid] = true
+	setup(size_)
+	for i in range(capacity):
+		if data.items[i] != null:
+			slots[i].item = ItemInstance.from_save_data(data.items[i])
+	return true

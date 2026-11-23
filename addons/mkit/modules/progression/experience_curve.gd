@@ -24,3 +24,22 @@ func get_xp_required(level: int) -> int:
 	if index < xp_thresholds.size():
 		return xp_thresholds[index]
 	return int(base_xp * pow(growth_factor, index))
+
+
+## Sum the per-level requirements up to the requested level, clamped to this curve.
+func get_total_xp_for_level(level: int) -> int:
+	var total := 0
+	for current in range(1, clampi(level, 1, max_level)):
+		total += get_xp_required(current)
+	return total
+
+
+## Determine the attained level from cumulative experience, including exact thresholds.
+func get_level_for_total_xp(total: int) -> int:
+	var remaining := maxi(0, total)
+	for level in range(1, max_level):
+		var required := get_xp_required(level)
+		if remaining < required:
+			return level
+		remaining -= required
+	return max_level

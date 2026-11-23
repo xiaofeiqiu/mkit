@@ -172,7 +172,7 @@ func complete_quest(quest_id: String, context: GameplayContext) -> bool:
 
 ## 结算 completed quest 的 reward_effects；全部成功后标记 turned_in 并发 `quest_turned_in` signal/event。
 ## repeatable quest 会回到 available 并清空 objective_progress。
-func turn_in_quest(quest_id: String, context: GameplayContext) -> bool:
+func turn_in_quest(quest_id: String, context: GameplayContext, apply_rewards: bool = true) -> bool:
 	var state := log.get_state(quest_id)
 	if state == null or state.status != QuestState.STATUS_COMPLETED:
 		return false
@@ -181,7 +181,7 @@ func turn_in_quest(quest_id: String, context: GameplayContext) -> bool:
 	if source_ctx == null:
 		source_ctx = _quest_contexts.get(quest_id, null)
 	var ctx := GameplayContext.from_context(source_ctx)
-	if not _run_reward_effects(definition, ctx):
+	if apply_rewards and not _run_reward_effects(definition, ctx):
 		return false
 	state.status = QuestState.STATUS_TURNED_IN
 	if definition != null and definition.repeatable:

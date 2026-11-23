@@ -21,9 +21,7 @@ func _apply_impl(context: GameplayContext) -> EffectResult:
 	var receiver := context.source if give_to_source else context.target
 	if receiver == null:
 		return EffectResult.fail(effect_id, "Missing receiver")
-	var inventory := (
-		EntityContract.get_controller(receiver, "InventoryController") as InventoryController
-	)
+	var inventory: Variant = InventoryController.provider_for(receiver)
 	if inventory == null:
 		return EffectResult.fail(effect_id, "Receiver has no InventoryController")
 	var item := ItemInstance.create(item_id, quantity)

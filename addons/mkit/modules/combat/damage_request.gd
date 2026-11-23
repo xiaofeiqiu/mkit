@@ -28,3 +28,25 @@ var tags: Array[String] = []
 var on_hit_statuses: Array[Dictionary] = []
 ## 附加上下文数据；key 由创建该对象的系统约定，读取前应检查是否存在。
 var payload: Dictionary = {}
+
+
+## Optional rules for stat-block combat.
+var pipeline: DamagePipeline
+## Attacker snapshot for the configured pipeline.
+var source_stats: StatBlock
+## Defender snapshot for the configured pipeline.
+var target_stats: StatBlock
+## Isolated RNG for this encounter.
+var stream: RandomNumberGenerator
+## Physical scaling coefficient.
+var attack_ratio := 1.0
+## Magical scaling coefficient.
+var magic_ratio := 0.0
+## Max, current or missing HP base for the percent term.
+var hp_basis := "max"
+## Fraction of the chosen target HP base.
+var hp_ratio := 0.0
+## Upper bound of the HP contribution.
+var hp_term_cap := INF
+## Lower bound on HP left by this hit.
+var min_target_hp := 0

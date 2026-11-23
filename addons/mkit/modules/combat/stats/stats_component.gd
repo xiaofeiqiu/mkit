@@ -153,40 +153,13 @@ func from_save_data(data: Dictionary) -> void:
 	mark_all_dirty()
 
 
+var _block := StatBlock.new()
+
+
 func _calculate_stat(stat_id: String) -> float:
-	var base_value := float(base_stats.get(stat_id, 0.0))
-	var value := base_value
-	var modifiers: Array[StatModifier] = []
-	if modifiers_by_stat.has(stat_id):
-		modifiers = modifiers_by_stat[stat_id]
-	var flat_add := 0.0
-	var percent_add := 0.0
-	var percent_multiply := 1.0
-	var override_values: Array[float] = []
-	var clamp_min := -INF
-	var clamp_max := INF
-	modifiers.sort_custom(func(a, b): return a.priority < b.priority)
-	for m: StatModifier in modifiers:
-		match m.operation:
-			StatModifierDefinition.Operation.FLAT_ADD:
-				flat_add += m.value
-			StatModifierDefinition.Operation.PERCENT_ADD:
-				percent_add += m.value
-			StatModifierDefinition.Operation.PERCENT_MULTIPLY:
-				percent_multiply *= m.value
-			StatModifierDefinition.Operation.OVERRIDE:
-				override_values.append(m.value)
-			StatModifierDefinition.Operation.CLAMP_MIN:
-				clamp_min = max(clamp_min, m.value)
-			StatModifierDefinition.Operation.CLAMP_MAX:
-				clamp_max = min(clamp_max, m.value)
-	value = base_value + flat_add
-	value *= 1.0 + percent_add
-	value *= percent_multiply
-	if override_values.size() > 0:
-		value = override_values[-1]
-	value = clamp(value, clamp_min, clamp_max)
-	return value
+	_block.base_stats = base_stats
+	_block.modifiers_by_stat = modifiers_by_stat
+	return _block.get_stat_value(stat_id)
 
 
 func _apply_stacking_rule(list: Array[StatModifier], modifier: StatModifier) -> bool:

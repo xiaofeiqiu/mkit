@@ -48,3 +48,9 @@ func to_debug_dict() -> Dictionary:
 		"applied_status_effects": applied_status_effects,
 		"trace": trace
 	}
+
+
+## Hit check failed before any damage stages.
+var was_missed := false
+## Healing earned from actual HP lost.
+var lifesteal_amount := 0.0

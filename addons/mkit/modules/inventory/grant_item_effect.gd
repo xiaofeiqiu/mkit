@@ -27,7 +27,8 @@ func _apply_impl(context: GameplayContext) -> EffectResult:
 	var item := ItemInstance.create(item_id, quantity)
 	if not inventory.can_add_item(item):
 		return EffectResult.fail(effect_id, "Inventory cannot accept item: %s" % item_id)
-	inventory.add_item(item)
+	if not inventory.add_item(item):
+		return EffectResult.fail(effect_id, "Inventory rejected item: %s" % item_id)
 	return EffectResult.ok(
 		effect_id, {"item_id": item_id, "quantity": quantity, "instance_id": item.instance_id}
 	)

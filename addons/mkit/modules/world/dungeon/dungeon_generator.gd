@@ -9,15 +9,17 @@ extends RefCounted
 
 
 ## 读取配置资源生成运行时对象或结果；输入为空或无效时返回空结果。
-func generate_linear(room_pool_ids: Array[String], seed: int, length: int) -> RoomGraph:
+func generate_linear(room_pool_ids: Array[String], seed: int, length: int, stream: RandomNumberGenerator = null) -> RoomGraph:
 	var graph := RoomGraph.new()
 	if length <= 0:
 		return graph
 	if room_pool_ids.is_empty():
 		push_warning("DungeonGenerator: room_pool_ids is empty, cannot generate run graph.")
 		return graph
-	var rng := RandomNumberGenerator.new()
-	rng.seed = seed
+	var rng := stream
+	if rng == null:
+		rng = RandomNumberGenerator.new()
+		rng.seed = seed
 	var previous: RoomNode = null
 	for i in range(length):
 		var node := RoomNode.new()

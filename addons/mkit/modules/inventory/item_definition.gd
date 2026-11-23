@@ -26,6 +26,8 @@ extends ContentDefinition
 @export var max_stack: int = 99
 ## 装备物品可放入的槽位 id；为空表示不可装备。
 @export var equipment_slot: String = ""
+## Tags accepted by equipment slots when transferring an instance from storage.
+@export var slot_tags: Array[String] = []
 ## 标签集合，用于条件筛选、事件追踪和 UI 分组；建议使用短小稳定的 String 标识。
 @export var tags: Array[String] = []
 ## 使用物品前需要通过的条件列表。

@@ -164,3 +164,12 @@ static func provider_for(receiver: Node) -> Variant:
 	if receiver.has_method("get_inventory_provider"):
 		return receiver.call("get_inventory_provider")
 	return EntityContract.get_controller(receiver, "InventoryController")
+
+
+## Preflight saved slots during the global first pass, before any other entity is restored.
+func validate_save_data(data: Dictionary) -> Array[String]:
+	var candidate := InventoryModel.new()
+	candidate.stack_limit = model.stack_limit
+	if not candidate.from_save_data(data):
+		return ["Invalid inventory slots"]
+	return []

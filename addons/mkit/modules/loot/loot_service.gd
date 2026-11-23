@@ -11,7 +11,7 @@ const SERVICE_ID: String = "loot"
 
 
 ## 根据权重或随机服务生成结果；返回值、signal 或事件会表达实际执行结果。
-func roll_table(table_id: String, context: GameplayContext) -> LootRollResult:
+func roll_table(table_id: String, context: GameplayContext, stream: RandomNumberGenerator = null) -> LootRollResult:
 	if table_id.strip_edges() == "":
 		push_warning("LootService.roll_table: table_id is empty")
 		return LootRollResult.new()
@@ -23,11 +23,11 @@ func roll_table(table_id: String, context: GameplayContext) -> LootRollResult:
 	if table == null:
 		push_warning("LootService.roll_table: table not found: %s" % table_id)
 		return LootRollResult.new()
-	return roll(table, GameplayContext.from_context(context))
+	return roll(table, GameplayContext.from_context(context), stream)
 
 
 ## 根据权重或随机服务生成结果；返回值、signal 或事件会表达实际执行结果。
-func roll(table: LootTableDefinition, context: GameplayContext) -> LootRollResult:
+func roll(table: LootTableDefinition, context: GameplayContext, stream: RandomNumberGenerator = null) -> LootRollResult:
 	var result := LootRollResult.new()
 	if table == null:
 		push_warning("LootService.roll: table is null")
@@ -35,7 +35,7 @@ func roll(table: LootTableDefinition, context: GameplayContext) -> LootRollResul
 	if table.rolls <= 0:
 		return result
 	var ctx := GameplayContext.from_context(context)
-	var random: RandomService = Mkit.random()
+	var random: Variant = stream if stream != null else Mkit.random()
 	for _i in range(table.rolls):
 		var candidates := _get_valid_entries(table, ctx)
 		var total_weight := table.empty_weight if table.allow_empty else 0.0
@@ -43,7 +43,7 @@ func roll(table: LootTableDefinition, context: GameplayContext) -> LootRollResul
 			total_weight += max(0.0, entry.weight)
 		if total_weight <= 0:
 			continue
-		var r := (
+		var r: float = (
 			random.randf_range(0.0, total_weight)
 			if random != null
 			else randf_range(0.0, total_weight)
@@ -79,7 +79,7 @@ func _get_valid_entries(table: LootTableDefinition, context: GameplayContext) ->
 	return result
 
 
-func _roll_quantity(entry: LootEntry, random: RandomService) -> int:
+func _roll_quantity(entry: LootEntry, random: Variant) -> int:
 	if entry == null:
 		return 0
 	var min_quantity := min(entry.min_quantity, entry.max_quantity)

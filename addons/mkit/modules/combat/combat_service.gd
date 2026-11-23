@@ -13,6 +13,11 @@ const SERVICE_ID: String = "combat"
 ## 解析一次 DamageRequest：读取 source/target StatsComponent，应用 attack_power、damage_multiplier、crit、defense 和 on-hit status rolls。
 ## request、source 或 target 缺失时返回带 failure trace 的 DamageResult；本方法只计算结果，不直接扣血。
 func resolve(request: DamageRequest) -> DamageResult:
+	if request != null and request.pipeline != null:
+		var resolved := request.pipeline.evaluate(request)
+		if resolved.final_amount > 0:
+			_resolve_status_applications(request, resolved)
+		return resolved
 	var result := DamageResult.new()
 	if request == null or request.source == null or request.target == null:
 		result.trace["failure"] = "missing source or target"
@@ -27,7 +32,7 @@ func resolve(request: DamageRequest) -> DamageResult:
 	result.trace["damage_source_node"] = _safe_node_name(request.source)
 	result.trace["damage_target_node"] = _safe_node_name(request.target)
 
-	if request.can_evade and _roll_chance(_stat(_get_stats(request.target), "evade_chance", 0.0)):
+	if request.can_evade and _roll_chance(_stat(_get_stats(request.target), "evade_chance", 0.0), request.stream):
 		result.was_evaded = true
 		result.final_amount = 0.0
 		result.trace["evaded"] = true
@@ -47,7 +52,7 @@ func resolve(request: DamageRequest) -> DamageResult:
 	amount *= damage_multiplier
 	result.trace["after_damage_multiplier"] = amount
 
-	if request.can_crit and _roll_chance(crit_chance):
+	if request.can_crit and _roll_chance(crit_chance, request.stream):
 		result.was_critical = true
 		amount *= crit_damage
 		result.trace["crit_roll"] = true
@@ -70,7 +75,7 @@ func _resolve_status_applications(request: DamageRequest, result: DamageResult) 
 		if status_id == "":
 			continue
 		var chance := float(entry.get("chance", 1.0))
-		if not _roll_chance(chance):
+		if not _roll_chance(chance, request.stream):
 			continue
 		result.applied_status_effects.append(status_id)
 		result.status_applications.append({
@@ -93,7 +98,9 @@ func _stat(stats: StatsComponent, stat_id: String, default_value: float) -> floa
 	return stats.get_stat_value(stat_id, default_value)
 
 
-func _roll_chance(chance: float) -> bool:
+func _roll_chance(chance: float, stream: RandomNumberGenerator = null) -> bool:
+	if stream != null:
+		return stream.randf() < chance
 	var random := Mkit.random()
 	if random != null:
 		return random.randf() < chance

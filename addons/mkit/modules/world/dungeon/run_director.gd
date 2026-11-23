@@ -282,7 +282,7 @@ func run_graph_is_empty() -> bool:
 
 
 ## 启动 `run` 流程并记录运行时状态；后续由 update、service 或 signal 推进。
-func start_run(seed: int = 0) -> void:
+func start_run(seed: int = 0, stream: RandomNumberGenerator = null) -> void:
 	if first_floor_room_pool.is_empty():
 		fail_run("empty_room_pool")
 		return
@@ -290,13 +290,13 @@ func start_run(seed: int = 0) -> void:
 		push_warning("RunDirector.start_run: run_length <= 0, forcing to 1")
 		run_length = 1
 	if seed == 0:
-		seed = Time.get_ticks_usec()
+		seed = stream.randi() if stream != null else Time.get_ticks_usec()
 	run_state = RunState.create(seed)
 	run_state.status = "starting"
 	var random: RandomService = Mkit.random()
-	if random != null:
+	if random != null and stream == null:
 		random.set_seed(seed)
-	room_graph = DungeonGenerator.new().generate_linear(first_floor_room_pool, seed, run_length)
+	room_graph = DungeonGenerator.new().generate_linear(first_floor_room_pool, seed, run_length, stream)
 	run_state.status = "active"
 	run_started.emit(run_state)
 	var events := Mkit.events()

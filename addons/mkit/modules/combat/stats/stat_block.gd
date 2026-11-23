@@ -43,4 +43,3 @@ func get_stat_value(stat_id: String, fallback: float = 0.0) -> float:
 		value = override_values[-1]
 	value = clamp(value, clamp_min, clamp_max)
 	return value
-

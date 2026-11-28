@@ -391,6 +391,69 @@ func test_content_failure_does_not_read_the_profile() -> void:
 	_assert_no_owned_services()
 
 
+func test_missing_resource_path_aborts_strict_boot_before_profile_or_scene() -> void:
+	_write_corrupt_save()
+	var missing := SCENE_DIR + "/missing_content.tres"
+	var database := ResourceDatabase.new()
+	database.database_id = "strict_boot"
+	database.resource_paths = [missing]
+	var bootstrap := _make_bootstrap(["gamma", "scenes"])
+	bootstrap.resource_databases = [database]
+	bootstrap.fail_on_content_errors = true
+	bootstrap.load_profile_on_boot = true
+	bootstrap.save_path = SAVE_PATH
+	bootstrap.initial_scene_path = ENTRY_PATH
+	var diagnostic := "ResourceDatabase 'strict_boot' resource_paths[0]: failed to load resource '%s'" % missing
+
+	assert_false(_boot(bootstrap))
+	assert_push_error("failed at CONTENT: content: " + diagnostic)
+	assert_eq(bootstrap.failed_step, GameBootstrap.BootStep.CONTENT)
+	assert_eq(bootstrap.content_errors, [diagnostic] as Array[String])
+	assert_eq(bootstrap.boot_errors, ["content: " + diagnostic] as Array[String])
+	assert_false(bootstrap.profile_load_attempted)
+	assert_eq(_probe_entries("shutdown:").size(), 4)
+	_assert_no_owned_services()
+	_assert_created_nodes_freed()
+	await wait_process_frames(2)
+	assert_null(get_tree().current_scene, "strict failure did not enter a scene")
+
+
+func test_non_strict_boot_reports_resource_error_and_keeps_valid_content() -> void:
+	var item := AudioDefinition.new()
+	item.audio_id = "sfx.valid"
+	var database := ResourceDatabase.new()
+	database.database_id = "lenient_boot"
+	database.resources = [item]
+	database.resource_paths = [SCENE_DIR + "/missing_content.tres"]
+	var bootstrap := _make_bootstrap()
+	bootstrap.resource_databases = [database]
+	bootstrap.fail_on_content_errors = false
+
+	assert_true(_boot(bootstrap))
+	assert_push_error("Content validation failed:")
+	assert_eq(bootstrap.failed_step, GameBootstrap.BootStep.NONE)
+	assert_eq(bootstrap.content_errors.size(), 1)
+	assert_string_contains(bootstrap.content_errors[0], "ResourceDatabase 'lenient_boot' resource_paths[0]")
+	assert_true(bootstrap.boot_errors.is_empty())
+	var content := ServiceRegistry.get_port(ContentService.SERVICE_ID) as ContentService
+	assert_eq(content.get_resource(item.audio_id), item)
+	assert_false(content.validate_all().success)
+
+
+func test_null_database_aborts_strict_boot() -> void:
+	var bootstrap := _make_bootstrap()
+	bootstrap.resource_databases = [null]
+	bootstrap.fail_on_content_errors = true
+	bootstrap.load_profile_on_boot = true
+
+	assert_false(_boot(bootstrap))
+	assert_push_error("failed at CONTENT: content: Resource database is null")
+	assert_eq(bootstrap.failed_step, GameBootstrap.BootStep.CONTENT)
+	assert_eq(bootstrap.content_errors, ["Resource database is null"] as Array[String])
+	assert_false(bootstrap.profile_load_attempted)
+	_assert_no_owned_services()
+
+
 func test_blocked_profile_fails_after_attempting_it() -> void:
 	_write_corrupt_save()
 	var bootstrap := _make_bootstrap()

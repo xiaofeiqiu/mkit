@@ -8,6 +8,13 @@ allowed but must be listed.
 
 ### Breaking
 
+- `ResourceDatabase.get_all_resources(errors: Array[String])` now requires a diagnostic
+  array. Missing, empty or unloadable paths add a structured error rather than warning
+  and silently disappearing. `ContentService.load_database()` preserves these errors in
+  `validate_all()` (including null database entries). Strict `GameBootstrap` fails at
+  CONTENT, rolls back services and never reads the profile or enters the initial scene;
+  non-strict boot retains valid resources and exposes `content_errors`.
+
 - `SceneService.change_scene(scene_path, boot_entry := false)` now uses Godot's native
   `SceneTree.change_scene_to_node()`: it validates, loads and instantiates synchronously,
   returns true when the request is accepted, and performs the native change at the next

@@ -13,9 +13,13 @@ var _by_id: Dictionary = {}
 var _by_type: Dictionary = {}
 
 
-## 读取传入配置、资源或存档 payload 并写入运行时表；无效输入会返回失败或被跳过。
+## 注册数据库中的有效资源；路径加载失败及 null 数据库也记录为内容错误。
+## 与重复 id 等注册错误一起由 validate_all() 返回，不会因过滤无效资源而丢失诊断。
 func load_database(database: ResourceDatabase) -> void:
-	for res in database.get_all_resources():
+	if database == null:
+		_registration_errors.append("Resource database is null")
+		return
+	for res in database.get_all_resources(_registration_errors):
 		register_resource(res)
 
 

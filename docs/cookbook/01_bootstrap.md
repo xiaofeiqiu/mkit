@@ -54,9 +54,9 @@ func _ready() -> void:
 |------|------|-----------|
 | `database_id` | 数据库自身的稳定 id，只用于区分来源和排查重复配置 | 每个数据库都填一个短 id，如 `"main"`、`"dlc_1"` |
 | `resources` | 直接拖入 `.tres` Resource；编辑器会保存硬引用 | 入门、少量内容、希望在 Inspector 里直接看见资源时用 |
-| `resource_paths` | 填 `res://.../*.tres` 路径字符串，启动时由 `ResourceDatabase.get_all_resources()` 延迟 `load()` | 内容很多、想用文本 diff 管理路径、或不想逐个拖资源时用 |
+| `resource_paths` | 填 `res://.../*.tres` 路径字符串，启动时由 `ResourceDatabase.get_all_resources(errors)` 延迟加载 | 内容很多、想用文本 diff 管理路径、或不想逐个拖资源时用 |
 
-两者最终都会交给 `ContentService` 注册。`resource_paths` 里的路径必须能被 `load()` 成功加载；加载失败会输出 warning，该条资源不会注册。
+两者最终都会交给 `ContentService` 注册。`resource_paths` 中每项必须是可成功加载的资源路径（不支持通配符）。加载失败或空路径不会注册，但会作为包含数据库来源、索引和路径的错误进入 `ContentService.validate_all()`；null 数据库同样是错误。建议启用 `fail_on_content_errors`，此时启动在 CONTENT 失败、回滚服务且不读档或进入场景；关闭该选项仍会报告错误，保留有效资源和 `content_errors`。
 
 ### 步骤 2：创建 Bootstrap 场景
 
@@ -139,7 +139,7 @@ func _verify_services() -> void:
 | 现象 | 原因 | 修复 |
 |------|------|------|
 | `ServiceRegistry autoload is missing` | 未将 `ServiceRegistry` 加为 autoload | Project Settings → AutoLoad → 添加 `addons/mkit/kernel/services/service_registry.gd`，命名为 `ServiceRegistry` |
-| `Content validation failed` | ResourceDatabase 中有 `ContentDefinition` 的 `get_content_id()` 返回空串 | 确认每个 `.tres` 的 ID 字段非空且唯一 |
+| `Content validation failed` / `failed at CONTENT` | 数据库路径加载、注册或内容校验失败 | 按诊断修复缺失/损坏路径、空或重复 ID、无效引用；严格模式下不会启动 |
 | `initial_scene_path ... points to the scene that already contains this GameBootstrap` | Bootstrap 场景的 `initial_scene_path` 指向了自身 | 将 `initial_scene_path` 改为另一个场景，或留空 |
 | `ServiceRegistry.get_port(ContentService.SERVICE_ID)` 返回 null | 在 `_ready` 中过早访问服务（Bootstrap 还未执行）| 确保 Bootstrap 场景是第一个运行的场景 |
 

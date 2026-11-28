@@ -205,3 +205,59 @@ func _schedule_isolation_fixture(sim: Simulation) -> Array[Dictionary]:
 			})
 		, scope)
 	return output
+
+
+
+func test_event_id_exhaustion_is_atomic_and_foreign_event_objects_are_rejected() -> void:
+	var a := Simulation.new(1)
+	var b := Simulation.new(2)
+	assert_true(b.events.emit_event("foreign"))
+	var foreign := b.events.recent_events[0]
+	assert_false(a.events.emit_event("x", "", "", {"event": foreign}))
+	assert_push_error("EventBus: simulation payload must be finite acyclic value data")
+	assert_true(a.ids.to_save_data().is_empty())
+	var saturated := {"event": SaveData.MAX_SAFE_INT}
+	assert_true(a.ids.validate_save_data(saturated).is_empty())
+	a.ids.from_save_data(saturated)
+	assert_false(a.events.emit_event("x"))
+	assert_push_error("EventBus: local event ID allocation failed")
+	assert_eq(a.ids.to_save_data(), saturated)
+	assert_true(a.events.recent_events.is_empty())
+	a.dispose()
+	b.dispose()
+
+
+func test_authoritative_trace_is_same_without_subscribers_and_with_observers() -> void:
+	var a := Simulation.new(7)
+	var b := Simulation.new(7)
+	var observed: Array[int] = []
+	b.events.subscribe("step", func(event: DomainEvent) -> void:
+		observed.append(int(event.payload["sim_time_ms"]))
+		# Observation may mutate its copy, never the authoritative values.
+		event.payload["roll"] = -1
+	)
+	var a_trace := _schedule_authoritative_fixture(a)
+	var b_trace := _schedule_authoritative_fixture(b)
+	a.clock.advance(20)
+	assert_eq(b.clock.run_until(func() -> bool: return b_trace.size() == 3, 20, 3), SimulationClock.StopReason.CONDITION_MET)
+	assert_eq(a_trace, b_trace)
+	assert_eq(observed, [2, 7, 13] as Array[int])
+	assert_eq(a.events.get_subscription_count(), 0)
+	a.dispose()
+	b.dispose()
+
+
+func _schedule_authoritative_fixture(sim: Simulation) -> Array[Dictionary]:
+	var trace: Array[Dictionary] = []
+	sim.random.create_stream("run", 77)
+	for due: int in [2, 7, 13]:
+		sim.clock.at(due, func() -> void:
+			var entry := {
+				"time": sim.clock.now_ms,
+				"roll": sim.random.stream("run").randi(),
+				"id": sim.ids.next_id("actor"),
+			}
+			trace.append(entry)
+			sim.events.emit_event("step", "", "", entry)
+		)
+	return trace

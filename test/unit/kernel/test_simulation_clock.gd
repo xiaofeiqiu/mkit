@@ -20,10 +20,15 @@ func test_zero_time_and_dynamic_order() -> void:
 func test_integer_clock_is_partition_independent() -> void:
 	var a := SimulationClock.new()
 	var b := SimulationClock.new()
+	var c := SimulationClock.new()
 	var logs_a: Array[int] = []
 	var logs_b: Array[int] = []
+	var logs_c: Array[int] = []
 	a.every(17, func() -> void: logs_a.append(a.now_ms), 0)
 	b.every(17, func() -> void: logs_b.append(b.now_ms), 0)
+	c.every(17, func() -> void: logs_c.append(c.now_ms), 0)
+	for _step in range(10):
+		c.advance(100)
 	assert_eq(a.advance(1000), 1000)
 	var remaining: int = 1000
 	var rng := RandomNumberGenerator.new()
@@ -34,11 +39,15 @@ func test_integer_clock_is_partition_independent() -> void:
 		remaining -= size
 	assert_eq(a.now_ms, b.now_ms)
 	assert_eq(logs_a, logs_b)
+	assert_eq(logs_a, logs_c)
+	assert_eq(a.now_ms, c.now_ms)
+	assert_eq(a.next_due_ms(), c.next_due_ms())
 	assert_eq(logs_a[0], 0)
 	assert_eq(logs_a[1], 17)
 	assert_eq(a.next_due_ms(), b.next_due_ms())
 	a._close()
 	b._close()
+	c._close()
 
 
 func test_scope_cancellation_and_running_handle() -> void:
@@ -471,3 +480,51 @@ func test_run_until_rejects_manual_execution_during_real_time_binding() -> void:
 	assert_eq(sim.clock.run_until(stop, 0, 0), SimulationClock.StopReason.CONDITION_MET)
 	assert_eq(checks, [1] as Array[int])
 	sim.dispose()
+
+
+
+class StopOwner:
+	extends Node
+
+	func should_stop() -> bool:
+		return false
+
+
+func test_run_until_direct_same_time_fault_and_predicate_priority() -> void:
+	var clock := SimulationClock.new(2)
+	var calls: Array[int] = []
+	var checks: Array[int] = []
+	for i in range(3):
+		clock.at(11, func() -> void: calls.append(i))
+	var stop := func() -> bool:
+		checks.append(clock.now_ms)
+		return false
+	assert_eq(clock.run_until(stop, 100, 20), SimulationClock.StopReason.SAME_TIME_LIMIT)
+	assert_push_error("SimulationClock: same-time task limit")
+	assert_eq(calls, [0, 1] as Array[int])
+	assert_eq(checks, [0, 11, 11] as Array[int])
+	assert_eq(clock.now_ms, 11)
+	assert_eq(clock.next_due_ms(), 11)
+	assert_eq(clock.root_scope.pending_count(), 1)
+	assert_eq(clock.run_until(_always_stop, 0, 1), SimulationClock.StopReason.SAME_TIME_LIMIT)
+	clock._close()
+
+
+func test_run_until_invalidated_predicate_is_reported_without_running_later_tasks() -> void:
+	var clock := SimulationClock.new()
+	var owner := StopOwner.new()
+	var stop := Callable(owner, "should_stop")
+	var log: Array[int] = []
+	clock.at(5, func() -> void:
+		log.append(5)
+		owner.free()
+	)
+	clock.at(6, func() -> void: log.append(6))
+	assert_eq(clock.run_until(stop, 20, 10), SimulationClock.StopReason.INVALID_CALL)
+	assert_push_error("SimulationClock: run_until predicate is no longer valid")
+	assert_eq(clock.now_ms, 5)
+	assert_eq(log, [5] as Array[int])
+	assert_eq(clock.next_due_ms(), 6)
+	assert_eq(clock.run_until(_never_stop, 1, 1), SimulationClock.StopReason.IDLE)
+	assert_eq(log, [5, 6] as Array[int])
+	clock._close()

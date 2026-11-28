@@ -218,3 +218,59 @@ func test_leaving_tree_unbinds_without_disposing_simulation() -> void:
 	assert_eq(sim.clock.now_ms, 7)
 	driver.unbind()
 	sim.dispose()
+
+
+
+func test_binding_paused_clock_and_resume_boundary() -> void:
+	var sim := Simulation.new(9)
+	var clock := sim.clock
+	var driver := _driver()
+	var calls: Array[int] = []
+	clock.at(0, func() -> void: calls.append(clock.now_ms))
+	clock.pause(&"choice")
+	assert_true(driver.bind(sim))
+	driver._process(0.02)
+	driver._process(0.02)
+	assert_true(calls.is_empty())
+	clock.resume(&"choice")
+	driver._process(0.02)
+	assert_true(calls.is_empty(), "mixed resume frame must not even drain due-now tasks")
+	driver._process(0.0)
+	assert_eq(calls, [0] as Array[int])
+	driver._process(0.002)
+	assert_eq(clock.now_ms, 2)
+	driver.unbind()
+	sim.dispose()
+
+
+func test_leaving_tree_from_synchronous_event_revokes_current_frame_without_disposing() -> void:
+	var sim := Simulation.new(1)
+	var clock := sim.clock
+	var driver := _driver()
+	var log: Array[String] = []
+	assert_true(driver.bind(sim))
+	sim.events.subscribe("leave", func(_event: DomainEvent) -> void:
+		log.append("leave")
+		remove_child(driver)
+		assert_false(driver.bind(sim))
+		assert_push_error("RealtimeDriver: cannot bind simulation")
+		assert_eq(clock.run_until(func() -> bool: return true, 0, 0), SimulationClock.StopReason.INVALID_CALL)
+		assert_push_error("SimulationClock: invalid or reentrant run_until")
+	)
+	clock.at(5, func() -> void: sim.events.emit_event("leave"))
+	clock.at(5, func() -> void: log.append("same_time"))
+	driver._process(0.0)
+	driver._process(0.05)
+	assert_false(sim.is_disposed)
+	assert_null(driver.simulation)
+	assert_eq(clock.now_ms, 5)
+	assert_eq(log, ["leave"] as Array[String])
+	assert_eq(clock.next_due_ms(), 5)
+	add_child(driver)
+	assert_true(driver.bind(sim))
+	driver._process(0.1)
+	assert_eq(clock.now_ms, 5)
+	driver._process(0.0)
+	assert_eq(log, ["leave", "same_time"] as Array[String])
+	driver.unbind()
+	sim.dispose()

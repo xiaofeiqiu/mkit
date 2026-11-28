@@ -41,7 +41,7 @@ flowchart LR
 | ③ Boot | 挂好 `GameBootstrap`，设 `modules` 与 `resource_databases` | 补齐依赖并按顺序组合服务，加载内容，校验 ID 唯一性 |
 | ④ 构建实体 | 在场景树搭 EntityRoot / Components / Controllers | `EntityContract` / `EntityRoot` 提供组件和控制器语义入口 |
 | ⑤ 发出命令 | 同实体控制器调用 `CommandReceiver.receive_command`；只知道目标 id 时才用 `CommandService.dispatch` | 将命令交给目标实体的状态机入口 |
-| ⑥ 状态决策 | 在 `State.handle_command` 返回 `true`/`false`，决定是否响应 | HFSM 从叶往根冒泡找第一个处理者 |
+| ⑥ 状态决策 | 在 `State.handle_command` 返回 `true`/`false`，决定是否响应 | StateMachine 从叶往根冒泡找第一个处理者 |
 | ⑦ 执行动作 | 有前摇、持续、取消时继承 `GameAction`，override `_on_start/_on_update/_on_complete` | `ActionService` 管理跨帧生命周期，钩子后自动 `_fire_effects` |
 | ⑧ 触发效果 | 继承 `GameEffect`，override `_apply_impl`，修改组件数据 | `EffectService` 检查 conditions，包装 `EffectResult` |
 | ⑨ 广播事件 | 调用 `EventService.emit_*` | 通过信号通知所有订阅者（UI、Audio、VFX）|

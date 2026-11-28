@@ -101,12 +101,14 @@ print(result.trace)
 
 ```gdscript
 var sm := EntityContract.get_state_machine(entity)
+if sm == null:
+    return  # 合法的无状态机实体
 
 # 当前状态完整路径
 print(sm.get_current_path())           # "Root/Combat/Attack"
 
-# 最近一次成功 transition 的原因
-print(sm.last_transition_reason)       # "attack_command"
+# 是否因连锁转换超限进入 sticky fault
+print(sm.is_faulted())
 
 # 最近一次失败 transition 的原因
 print(sm.last_failed_transition_reason) # "Current state chain cannot exit"
@@ -148,7 +150,7 @@ rng.set_seed(12345)    # 固定种子，每次运行结果相同
 |------|--------|----------|
 | 技能按了没反应 | `AbilityController.get_cast_failure_reason(id, ctx)` | 冷却中、cost 不足、conditions 不满足、ability_id 未注册 |
 | Effect 执行了但没效果 | `EffectService.recent_results` 查失败条目 | `conditions` 未通过、`_apply_impl` 未 override、`context.target` 为 null |
-| 状态没切换 | `Hfsm.last_failed_transition_reason`（`Fsm` 同名字段） | `can_enter()` 返回 false、路径/`state_id` 拼错、HFSM 层级匹配不到 |
+| 状态没切换 | `StateMachine.last_failed_transition_reason` | Guard 返回非空原因、路径/id 拼错、机器 busy 或 fault |
 | 动画不播 | `Presentation/AnimationPlayer` 是否存在；`anim.has_animation(name)` | 默认表现节点缺失；Action 中 `has_animation` 检查失败后静默跳过 |
 | 存档读取后数据丢失 | `to_save_data()` 返回值；节点 `name` 与 save key 的匹配 | 忘记 override；`get_save_id()` 返回空串；节点 name 与存档 key 不匹配 |
 | 服务取到 null | `Mkit.xxx()` / `ServiceRegistry.get_registered_service_ids()` | Bootstrap 未运行；服务常量用错；测试环境未注册；UIManager 尚未进入场景自注册 |

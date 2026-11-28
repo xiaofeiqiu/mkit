@@ -61,7 +61,7 @@ sequenceDiagram
     Note over CR: kernel — 同实体输入 / AI 可直接调用<br/>跨实体按 id 路由可选用 CommandService
 
     CR->>SM: handle_command(cmd)
-    Note over SM: kernel — HFSM 决定是否响应、触发状态转换
+    Note over SM: kernel — StateMachine 决定是否响应、触发状态转换
 
     SM->>AC: cast(ability_id, ctx)
     Note over AC: module — 条件 / cost 检查【你实现具体逻辑】
@@ -92,7 +92,7 @@ sequenceDiagram
     Note over UI: module — 表现层响应【你实现订阅】
 ```
 
-**kernel 是管线骨架**（Command / HFSM / Action / Effect / Event / Save 均在 kernel）。`GameEffect._apply_impl` 是 effect 落到具体领域的正规接缝；game/module 新代码优先通过 `Mkit.xxx()`，kernel 内部通过 `ServiceRegistry.get_port(XxxService.SERVICE_ID)`，并结合 `EntityContract`、typed context/result 对象访问领域系统，避免散落硬编码 service 字符串和绝对节点路径。
+**kernel 是管线骨架**（Command / StateMachine / Action / Effect / Event / Save 均在 kernel）。`GameEffect._apply_impl` 是 effect 落到具体领域的正规接缝；game/module 新代码优先通过 `Mkit.xxx()`，kernel 内部通过 `ServiceRegistry.get_port(XxxService.SERVICE_ID)`，并结合 `EntityContract`、typed context/result 对象访问领域系统，避免散落硬编码 service 字符串和绝对节点路径。
 
 ---
 
@@ -108,7 +108,7 @@ addons/mkit/
     commands/         # GameCommand, CommandService, CommandReceiver, BuiltinCommands
     context/          # GameplayContext, Blackboard, ActionContext
     registry/         # ContentDefinition, ContentService, ResourceDatabase
-    state_machine/    # StateMachineBase, Hfsm/HfsmState (HFSM with LCA), Fsm/FsmState (flat)
+    state_machine/    # StateMachine, State (pure object, flat + hierarchical)
     actions/          # GameAction, ActionService
     conditions/       # Condition, ConditionEvaluator, builtin conditions
     effects/          # GameEffect, EffectService, EffectResult, builtin effects

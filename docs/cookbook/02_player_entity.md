@@ -15,8 +15,8 @@
 |--------|------------|
 | EntityRoot 场景树（默认布局） | `EntityContract` / `EntityRoot.get_component()` / `get_controller()` 语义入口 |
 | `EntityIdentity` 设 `entity_id` | 自动生成唯一 ID（若留空）|
-| 继承 `HfsmState`，实现 `handle_command` / `enter` / `exit` / `update` | HFSM 层级路由、LCA transition |
-| 在 `StateMachine` 上设 `initial_state_path` | 自动在 `_ready` 时进入初始状态 |
+| 继承 `State`，实现 `handle_command` / `enter` / `exit` / `update` | 层级路由、LCA transition |
+| 在 EntityRoot 的 `_configure_state_machine()` 注册状态并显式启动 | 完整装配后执行一次初始化 |
 | 挂 `CommandReceiver`，按需设置 `receiver_id` | 接收命令并交给 `StateMachine`；按 id 路由时可自动注册到 `CommandService` |
 | 发出 `GameCommand` → `CommandReceiver.receive_command` | 将命令交给同实体状态机入口 |
 
@@ -24,7 +24,7 @@
 
 ### Minimal path：只读取实体契约
 
-1. 先按步骤 1 把玩家场景搭成固定结构：根节点 `PlayerEntity`，子节点包含 `EntityIdentity`、`StateMachine`、`CommandReceiver`、`Components`、`Controllers`、`Presentation`。
+1. 先按步骤 1 把玩家场景搭成固定结构：根节点 `PlayerEntity`，子节点包含 `EntityIdentity`、`CommandReceiver`、`Components`、`Controllers`、`Presentation`。
 2. 在主场景里把玩家节点加入 `"player"` group，或把玩家拖到脚本导出的 `player_path`。
 3. 新建一个临时检查脚本 `res://game/debug/player_contract_probe.gd`，挂到主场景：
 
@@ -46,7 +46,7 @@ func _ready() -> void:
 
 ### Standard path：本实体输入发给自己的 `CommandReceiver`
 
-1. 按步骤 2 / 3 写好 `Idle` 和 `Move` state，并把 `StateMachine.initial_state_path` 设成 `"Root/Idle"`。
+1. 按步骤 2 / 3 写好 `Idle` 和 `Move` state，并按步骤 1 在根脚本里注册状态、启动 `"Root/Idle"`。
 2. 新建 `res://game/player/player_input.gd`，挂到 `PlayerEntity` 根节点，`_ready()` 里缓存自己的 receiver 和 identity：
 
 ```gdscript
@@ -118,28 +118,42 @@ if commands != null:
 ```
 PlayerEntity  (EntityRoot / CharacterBody2D)
 ├── EntityIdentity        # export entity_id = "player"
-├── StateMachine          # export initial_state_path = "Root/Idle"
-│   └── Root  (HfsmState)     # export state_id = "Root"
-│       ├── Idle  (HfsmState) # export state_id = "Idle"
-│       └── Move  (HfsmState) # export state_id = "Move"
 ├── CommandReceiver       # export receiver_id = "player", auto_register = true
 ├── Components/           # Node，暂时空着（Recipe 03 添加组件）
 ├── Controllers/          # Node，暂时空着
 └── Presentation/         # Node，暂时空着（Recipe 13 添加动画）
 ```
 
-> `CommandReceiver` 在 `_ready` 时自动从 `EntityIdentity.entity_id` 读取 `receiver_id`（若留空），并向 `CommandService` 注册自身。
+给根节点附加以下脚本；不要创建状态机节点。状态脚本见步骤 2 / 3。
+
+```gdscript
+extends EntityRoot
+
+func _requires_state_machine() -> bool:
+    return true
+
+func _configure_state_machine() -> bool:
+    var sm := StateMachine.new(self)
+    return (
+        sm.add_state(State.new("Root", "Idle"))
+        and sm.add_state(PlayerIdleState.new("Idle"), "Root")
+        and sm.add_state(PlayerMoveState.new("Move"), "Root")
+        and start_state_machine(sm, "Root/Idle")
+    )
+```
+
+> receiver 在实体完整初始化并且状态机成功启动后才发布路由；无需机器的实体不必创建占位节点。
 
 ### 步骤 2：实现 Idle 状态
 
 ```gdscript
 # res://game/player/states/player_idle_state.gd
 class_name PlayerIdleState
-extends HfsmState
+extends State
 
 func enter(_context: Dictionary = {}) -> void:
-    if owner_entity is CharacterBody2D:
-        (owner_entity as CharacterBody2D).velocity = Vector2.ZERO
+    if owner is CharacterBody2D:
+        (owner as CharacterBody2D).velocity = Vector2.ZERO
 
 func handle_command(command: GameCommand) -> bool:
     if command.command_type == BuiltinCommands.MOVE:
@@ -152,7 +166,7 @@ func handle_command(command: GameCommand) -> bool:
 ```gdscript
 # res://game/player/states/player_move_state.gd
 class_name PlayerMoveState
-extends HfsmState
+extends State
 
 var _direction: Vector2 = Vector2.ZERO
 
@@ -160,7 +174,7 @@ func enter(context: Dictionary = {}) -> void:
     _direction = context.get("direction", Vector2.ZERO)
 
 func update(_delta: float) -> void:
-    var body := owner_entity as CharacterBody2D
+    var body := owner as CharacterBody2D
     if body == null:
         return
     body.velocity = _direction * 160.0
@@ -228,7 +242,7 @@ func _process(_delta: float) -> void:
 
 - 玩家节点应移动（Move 状态的 `move_and_slide` 生效）
 - 松开 WASD 后停止移动
-- 在 Remote 调试器 → Nodes 面板，可看到 `StateMachine` 内当前叶状态
+- 通过 `EntityContract.get_state_machine(player).get_current_path()` 或 DebugOverlay 观察当前状态路径
 
 在 `PlayerIdleState.enter` 或 `PlayerMoveState.enter` 添加 `print` 可确认状态切换：
 
@@ -249,41 +263,37 @@ func enter(context: Dictionary = {}) -> void:
 | `faction` | String = "neutral" | 阵营标识；`HitboxComponent.target_factions` 过滤、AI 敌友判断都读它 | 玩家 `"player"`、敌人 `"enemy"`（[Recipe 04](04_attack_action.md)）|
 | `tags` | Array[String] = [] | 标签集合，供条件筛选、事件追踪、UI 分组 | 自定义 Condition / 查询要按标签过滤时 |
 
-### Hfsm
+### StateMachine / State
 
-| 字段 | 类型/默认 | 含义 | 什么时候改 |
-|------|----------|------|-----------|
-| `initial_state_path` | String = "" | 启动时进入的状态路径（`"Root/Idle"` 格式，按 `state_id` 用 `/` 拼接）；留空进第一个子状态 | 见步骤 1 |
-| `auto_start` | bool = true | 进入场景树后是否自动启动；关掉后状态机保持未启动 | 进入初始状态前有前置流程时（如等出生动画播完再显式转移）|
-
-### HfsmState
-
-| 字段 | 类型/默认 | 含义 | 什么时候改 |
-|------|----------|------|-----------|
-| `state_id` | String = "" | Hfsm 内引用该状态的 id，transition 路径由它拼成；同级状态必须唯一 | 必填（见步骤 1）|
-| `initial_child_state_id` | String = "" | HFSM 复合状态：transition 只到达本状态（如 `"Root/Combat"`）时，默认进入的子状态 id；留空则停在本状态不下钻 | 复合状态有多个子状态、想要默认入口时（如 Combat 默认进 `"Approach"`）|
+| API | 语义 |
+|---|---|
+| `StateMachine.new(owner)` | owner 为可选弱引用 |
+| `add_state(state, parent_path)` | 父先于子注册，首次成功启动后冻结 |
+| `start(path)` | 显式启动，须检查返回值和 `is_faulted()` |
+| `State.new(id, initial_child_id)` | 局部 ID 与可选直接默认子状态 |
+| `request_transition(path, ctx)` | hook 内入队；返回接受不代表最终转换成功 |
 
 ### CommandReceiver
 
 | 字段 | 类型/默认 | 含义 | 什么时候改 |
 |------|----------|------|-----------|
 | `receiver_id` | String = "" | `CommandService.dispatch(target_id, ...)` 按它路由命令；留空时 `_ready` 自动取 `EntityIdentity.entity_id` | 跨实体按 id 发命令（AI 指挥单位、剧情控制 NPC）且想用别名时显式填 |
-| `auto_register` | bool = true | 进入场景树时是否自动注册到 `CommandService`；关掉后该实体收不到按 id 路由的命令，只能直接调 `receive_command()` | 临时实体不想占用全局 id 注册表时关掉 |
+| `auto_register` | bool = true | runtime ready 时是否自动注册到 `CommandService`；关掉后该实体收不到按 id 路由的命令，只能直接调 `receive_command()` | 临时实体不想占用全局 id 注册表时关掉 |
 
 ## 常见错误
 
 | 现象 | 原因 | 修复 |
 |------|------|------|
-| 命令发出但状态没切换 | `CommandReceiver` 缺失，或 `HfsmState.handle_command` 未处理该类型 | 确认实体有 `CommandReceiver`，并检查当前 HfsmState 的 `handle_command` |
+| 命令发出但状态没切换 | `CommandReceiver` 缺失，或 `State.handle_command` 未处理该类型 | 确认实体有 `CommandReceiver`，并检查当前 State 的 `handle_command` |
 | `CommandService.dispatch` 返回 `false`（仅按 id 路由时） | `target_id` 为空或 `CommandReceiver` 未注册到 `CommandService` | 检查 `receiver_id` / `auto_register`，且 Bootstrap 先于玩家场景运行 |
 | 玩家不移动 | `CharacterBody2D` 未调 `move_and_slide()` | 在 `update()` 中调用 `body.move_and_slide()` |
-| `Hfsm` 找不到初始状态 | `initial_state_path` 路径拼错 | 路径格式为 `"Root/Idle"`（与节点 `state_id` 一致，用 `/` 分隔）|
-| `handle_command` 返回 true 但没跳转 | `request_transition` 的路径不存在 | 确认目标 HfsmState 节点存在且 `state_id` 正确 |
+| `StateMachine` 找不到初始状态 | 启动路径或默认子路径拼错 | 路径格式为 `"Root/Idle"`（与状态 `id` 一致，用 `/` 分隔）|
+| `handle_command` 返回 true 但没跳转 | `request_transition` 的路径不存在 | 确认目标 State 已注册且 `id` 正确 |
 
 ## 延伸阅读
 
-- [Hfsm ref](../generated/html/classes/Hfsm.html) — transition 路由、can_enter/can_exit、blackboard
-- [HfsmState ref](../generated/html/classes/HfsmState.html) — 所有可 override 的方法
+- [StateMachine ref](../generated/html/classes/StateMachine.html) — transition 路由、can_enter/can_exit、blackboard
+- [State ref](../generated/html/classes/State.html) — 所有可 override 的方法
 - [GameCommand ref](../generated/html/classes/GameCommand.html) — 创建命令、payload 读取
 - [CommandService ref](../generated/html/classes/CommandService.html) — 按 id dispatch、注册/注销
 - [pipeline.md — Command Dispatch](../pipeline.md#3-command-dispatch) — 命令分发完整时序图

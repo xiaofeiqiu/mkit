@@ -54,7 +54,7 @@ if Input.is_action_just_pressed("cast_fireball"):
 2. 用命令、施法者和目标构造上下文：
 
 ```gdscript
-var ctx := GameplayContext.from_command(command, owner_entity, target)
+var ctx := GameplayContext.from_command(command, (owner as Node), target)
 ```
 
 3. 调用：
@@ -138,12 +138,12 @@ func _try_cast_ability(command: GameCommand) -> bool:
     if ability_id == "":
         return false
 
-    var ctrl := EntityContract.get_controller(owner_entity, "AbilityController") as AbilityController
+    var ctrl := EntityContract.get_controller((owner as Node), "AbilityController") as AbilityController
     if ctrl == null:
         return false
 
     var ctx := GameplayContext.new()
-    ctx.source = owner_entity
+    ctx.source = (owner as Node)
     ctx.target = _get_nearest_enemy()  # 按实际目标逻辑实现
     ctx.payload["ability_id"] = ability_id
 
@@ -154,8 +154,10 @@ func _try_cast_ability(command: GameCommand) -> bool:
 
 
 func _get_nearest_enemy() -> Node:
-    return get_tree().get_first_node_in_group("enemy")  # 简化实现
+    return (owner as Node).get_tree().get_first_node_in_group("enemy")  # 简化实现
 ```
+
+`cast()` 返回 true 表示接受已提交（包含同步接受后取消），并不保证技能已完成。必须使用 controller 所属的 EntityRoot 作为 context.source。拒绝不扣费；接受后的取消不回滚费用，不触发正常完成效果与冷却。
 
 ### 步骤 6：发出技能命令
 

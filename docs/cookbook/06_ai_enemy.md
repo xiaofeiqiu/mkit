@@ -50,7 +50,7 @@ var health := EntityContract.get_component(owner, "HealthComponent") as HealthCo
 
 ```gdscript
 var target := get_tree().get_first_node_in_group("player")
-var ctx := ActionContext.from_nodes(owner_entity, target)
+var ctx := ActionContext.from_nodes((owner as Node), target)
 Mkit.actions().start_action(attack, ctx)
 ```
 
@@ -66,11 +66,6 @@ Mkit.actions().start_action(attack, ctx)
 ```
 EnemyEntity  (EntityRoot)
 ├── EntityIdentity        # faction = "enemy", tags = ["enemy"]
-├── StateMachine          # initial_state_path = "Root/Idle"
-│   └── Root  (State)     # state_id = "Root"
-│       ├── Idle  (State)
-│       ├── Move  (State)
-│       └── Attack (State)
 ├── CommandReceiver       # receiver_id 留空（从 EntityIdentity.entity_id 自动填充）
 ├── Components/
 │   ├── StatsComponent    # max_hp=60, attack_power=8, defense=0
@@ -81,7 +76,7 @@ EnemyEntity  (EntityRoot)
 └── Presentation/
 ```
 
-**HurtboxComponent** 让敌人可以被玩家攻击命中。
+**HurtboxComponent** 让敌人可以被玩家攻击命中。根脚本按 Recipe 02 的方式覆盖 `_requires_state_machine()` 和 `_configure_state_machine()`，在 Root 下注册 EnemyIdleState、EnemyMoveState、EnemyAttackState，再启动 Root/Idle。
 
 ### 步骤 2：配置 SimpleAIEnemyBrain
 
@@ -112,7 +107,7 @@ class_name EnemyIdleState
 extends State
 
 func enter(_context: Dictionary = {}) -> void:
-    var body := owner_entity as CharacterBody2D
+    var body := (owner as Node) as CharacterBody2D
     if body != null:
         body.velocity = Vector2.ZERO
 
@@ -136,7 +131,7 @@ func enter(context: Dictionary = {}) -> void:
     _direction = context.get("direction", Vector2.ZERO)
 
 func update(_delta: float) -> void:
-    var body := owner_entity as CharacterBody2D
+    var body := (owner as Node) as CharacterBody2D
     if body == null:
         return
     var speed := 80.0  # 敌人移速较慢
@@ -162,12 +157,7 @@ func handle_command(command: GameCommand) -> bool:
 class_name EnemyAttackState
 extends State
 
-var _action_svc: ActionService = null
 var _current_action: GameAction = null
-
-
-func _ready() -> void:
-    _action_svc = Mkit.actions()
 
 
 func enter(_context: Dictionary = {}) -> void:
@@ -184,19 +174,30 @@ func enter(_context: Dictionary = {}) -> void:
     attack.on_complete_effects = [dmg]
 
     var ctx := ActionContext.new()
-    ctx.source = owner_entity
-    ctx.target = get_tree().get_first_node_in_group("player")
+    ctx.source = (owner as Node)
+    ctx.target = (owner as Node).get_tree().get_first_node_in_group("player")
 
-    _current_action = _action_svc.start_action(attack, ctx)
-    if _current_action != null:
-        _current_action.completed.connect(func(_a): request_transition("Root/Idle"))
-        _current_action.cancelled.connect(func(_a, _r): request_transition("Root/Idle"))
+    _current_action = attack
+    attack.completed.connect(_on_attack_done)
+    attack.cancelled.connect(_on_attack_cancelled)
+    if Mkit.actions().start_action(attack, ctx) == null:
+        request_transition("Root/Idle")
 
 
 func exit(_context: Dictionary = {}) -> void:
-    if _current_action != null and not _current_action.is_finished():
-        _current_action.cancel("state_exit")
+    var action := _current_action
     _current_action = null
+    if action != null:
+        action.completed.disconnect(_on_attack_done)
+        action.cancelled.disconnect(_on_attack_cancelled)
+        if not action.is_finished():
+            action.cancel("state_exit")
+
+func _on_attack_done(_action: GameAction) -> void:
+    request_transition("Root/Idle")
+
+func _on_attack_cancelled(_action: GameAction, _reason: String) -> void:
+    request_transition("Root/Idle")
 ```
 
 > 如果敌人没有 HitboxComponent，`TimedAttackAction` 内的 `_set_hitbox_enabled` 会找不到节点并静默跳过。攻击仍然在 `complete()` 时通过 `on_complete_effects` 直接对 `ctx.target` 造成伤害（target 是硬编码的玩家节点），不依赖物理碰撞。

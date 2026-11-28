@@ -55,7 +55,7 @@ if Input.is_action_just_pressed("use_potion"):
 ```
 
 2. 在 `Idle` / `Move` state 的 `handle_command()` 里处理 `"use_item"`。
-3. state 判断当前状态允许使用后，调用本篇步骤 4 的 `use_item(owner_entity, definition_id)`。
+3. state 判断当前状态允许使用后，调用本篇步骤 4 的 `use_item((owner as Node), definition_id)`。
 4. `use_item()` 执行 `use_effects`，再从 `InventoryController` 扣数量。
 5. 验证方式：按快捷键后玩家回血、药水数量减 1、HUD / 背包 UI 收到 `inventory_changed`。
 

@@ -44,7 +44,7 @@ if anim != null and anim.has_animation("idle"):
 2. 在 `PlayerMoveState.enter()` 里播放 `"move"`：
 
 ```gdscript
-var anim := EntityContract.get_contract_node(owner_entity, "Presentation", "AnimationPlayer") as AnimationPlayer
+var anim := EntityContract.get_contract_node((owner as Node), "Presentation", "AnimationPlayer") as AnimationPlayer
 if anim != null and anim.has_animation("move"):
     anim.play("move")
 ```
@@ -116,7 +116,7 @@ PlayerEntity  (EntityRoot)
 # PlayerMoveState.enter 里
 func enter(context: Dictionary = {}) -> void:
     _direction = context.get("direction", Vector2.ZERO)
-    var anim := EntityContract.get_contract_node(owner_entity, "Presentation", "AnimationPlayer") as AnimationPlayer
+    var anim := EntityContract.get_contract_node((owner as Node), "Presentation", "AnimationPlayer") as AnimationPlayer
     if anim != null and anim.has_animation("move"):
         anim.play("move")
 ```

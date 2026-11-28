@@ -1,0 +1,214 @@
+extends GutTest
+
+
+func test_zero_time_and_dynamic_order() -> void:
+	var clock := SimulationClock.new()
+	var log: Array[String] = []
+	clock.at(0, func() -> void:
+		log.append("first")
+		clock.at(0, func() -> void: log.append("priority"), null, -1)
+		clock.at(0, func() -> void: log.append("new"))
+	)
+	clock.at(0, func() -> void: log.append("existing"))
+	assert_eq(clock.advance(0), 0)
+	assert_eq(log, ["first", "priority", "existing", "new"] as Array[String])
+	assert_eq(clock.now_ms, 0)
+	assert_eq(clock.next_due_ms(), -1)
+	clock._close()
+
+
+func test_integer_clock_is_partition_independent() -> void:
+	var a := SimulationClock.new()
+	var b := SimulationClock.new()
+	var logs_a: Array[int] = []
+	var logs_b: Array[int] = []
+	a.every(17, func() -> void: logs_a.append(a.now_ms), 0)
+	b.every(17, func() -> void: logs_b.append(b.now_ms), 0)
+	assert_eq(a.advance(1000), 1000)
+	var remaining: int = 1000
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 701
+	while remaining > 0:
+		var size := mini(remaining, rng.randi_range(1, 59))
+		b.advance(size)
+		remaining -= size
+	assert_eq(a.now_ms, b.now_ms)
+	assert_eq(logs_a, logs_b)
+	assert_eq(logs_a[0], 0)
+	assert_eq(logs_a[1], 17)
+	assert_eq(a.next_due_ms(), b.next_due_ms())
+	a._close()
+	b._close()
+
+
+func test_scope_cancellation_and_running_handle() -> void:
+	var clock := SimulationClock.new()
+	var parent := clock.root_scope.child()
+	var child := parent.child()
+	var sibling := clock.root_scope.child()
+	var handles: Array[TaskHandle] = []
+	var log: Array[String] = []
+	handles.append(clock.every(7, func() -> void:
+		assert_false(handles[0].is_pending())
+		assert_eq(child.pending_count(), 1)
+		handles[0].cancel()
+		log.append("periodic")
+	, 0, child))
+	var other := clock.after(3, func() -> void: log.append("cancelled"), child)
+	var live := clock.after(4, func() -> void: log.append("sibling"), sibling)
+	assert_eq(clock.root_scope.pending_count(), 3)
+	clock.advance(0)
+	assert_false(handles[0].is_pending())
+	assert_eq(parent.pending_count(), 1)
+	parent.cancel()
+	parent.cancel()
+	assert_true(child.is_closed)
+	assert_eq(parent.pending_count(), 0)
+	assert_false(other.is_pending())
+	assert_true(live.is_pending())
+	clock.advance(20)
+	assert_eq(log, ["periodic", "sibling"] as Array[String])
+	assert_eq(clock.root_scope.pending_count(), 0)
+	assert_null(parent.child())
+	assert_push_error("TaskScope: owning clock no longer exists")
+	assert_false(clock.after(0, func() -> void: pass, child).is_pending())
+	assert_push_error("SimulationClock: invalid or closed task scope")
+	clock._close()
+
+
+func test_pause_reasons_and_same_callback_resume_interrupt_advance() -> void:
+	var clock := SimulationClock.new()
+	var log: Array[int] = []
+	clock.at(10, func() -> void:
+		clock.pause(&"choice")
+		clock.pause(&"ui")
+		clock.pause(&"ui")
+		clock.resume(&"choice")
+		clock.resume(&"ui")
+	)
+	clock.at(10, func() -> void: log.append(clock.now_ms))
+	assert_eq(clock.advance(100), 10)
+	assert_eq(clock.pause_revision, 2)
+	assert_false(clock.is_paused())
+	assert_true(log.is_empty())
+	clock.pause(&"ui")
+	assert_eq(clock.advance(0), 0)
+	assert_true(log.is_empty())
+	clock.resume(&"unknown")
+	assert_true(clock.is_paused())
+	clock.resume(&"ui")
+	assert_eq(clock.advance(0), 0)
+	assert_eq(log, [10] as Array[int])
+	clock._close()
+
+
+func test_same_time_limit_is_sticky_across_advances() -> void:
+	var clock := SimulationClock.new(2)
+	var log: Array[int] = []
+	clock.at(0, func() -> void:
+		log.append(1)
+		clock.pause(&"ui")
+	)
+	clock.at(0, func() -> void:
+		log.append(2)
+		clock.pause(&"ui")
+	)
+	clock.at(0, func() -> void: log.append(3))
+	clock.advance(0)
+	clock.resume(&"ui")
+	clock.advance(0)
+	clock.resume(&"ui")
+	clock.advance(0)
+	assert_push_error("SimulationClock: same-time task limit")
+	assert_true(clock.is_faulted())
+	assert_eq(clock.next_due_ms(), 0)
+	assert_eq(log, [1, 2] as Array[int])
+	clock.resume(&"fault")
+	assert_push_error("SimulationClock: invalid pause reason or closed clock")
+	assert_eq(clock.advance(100), 0)
+	assert_eq(log, [1, 2] as Array[int])
+	clock._close()
+
+
+func test_invalid_inputs_and_reentry_do_not_change_schedule() -> void:
+	var clock := SimulationClock.new()
+	var foreign := SimulationClock.new()
+	var callback := func() -> void: pass
+	assert_false(clock.at(-1, callback).is_pending())
+	assert_push_error("SimulationClock: cannot schedule in the past")
+	assert_false(clock.after(-1, callback).is_pending())
+	assert_push_error("SimulationClock: invalid delay")
+	assert_false(clock.every(0, callback).is_pending())
+	assert_push_error("SimulationClock: period must be positive")
+	assert_false(clock.at(0, Callable()).is_pending())
+	assert_push_error("SimulationClock: task must be a valid zero-argument Callable")
+	assert_false(clock.at(0, callback, foreign.root_scope).is_pending())
+	assert_push_error("SimulationClock: invalid or closed task scope")
+	assert_eq(clock.next_due_ms(), -1)
+	assert_eq(clock.advance(-1), 0)
+	assert_push_error("SimulationClock: invalid or reentrant advance")
+	clock.at(3, func() -> void:
+		assert_eq(clock.advance(1), 0)
+		assert_push_error("SimulationClock: invalid or reentrant advance")
+	)
+	assert_eq(clock.advance(10), 10)
+	assert_false(clock.after(9223372036854775807, callback).is_pending())
+	assert_push_error("SimulationClock: invalid delay")
+	assert_eq(clock.root_scope.pending_count(), 0)
+	clock._close()
+	foreign._close()
+
+
+func test_close_from_task_retires_current_and_future_work() -> void:
+	var clock := SimulationClock.new()
+	var log: Array[int] = []
+	var handle := clock.every(1, func() -> void:
+		log.append(clock.now_ms)
+		clock._close()
+	)
+	clock.at(2, func() -> void: log.append(2))
+	assert_eq(clock.advance(100), 1)
+	assert_eq(log, [1] as Array[int])
+	assert_false(handle.is_pending())
+	assert_true(clock.is_closed)
+	assert_eq(clock.next_due_ms(), -1)
+	assert_eq(clock.root_scope.pending_count(), 0)
+	assert_false(clock.after(0, func() -> void: pass).is_pending())
+	assert_push_error("SimulationClock: clock is closed")
+	assert_eq(clock.advance(1), 0)
+	assert_push_error("SimulationClock: invalid or reentrant advance")
+	clock._close()
+
+
+func test_indexed_heap_matches_reference_order_after_cancellations() -> void:
+	var clock := SimulationClock.new()
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	var log: Array[int] = []
+	var reference: Array[Dictionary] = []
+	var handles: Array[TaskHandle] = []
+	for i in range(250):
+		var due := rng.randi_range(0, 100)
+		var order := rng.randi_range(-3, 3)
+		reference.append({"due": due, "order": order, "seq": i})
+		handles.append(clock.at(due, func() -> void: log.append(i), null, order))
+	for i in range(250):
+		if i % 3 == 0:
+			handles[i].cancel()
+			assert_false(handles[i].is_pending())
+	reference = reference.filter(func(row: Dictionary) -> bool: return int(row["seq"]) % 3 != 0)
+	reference.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if a["due"] != b["due"]:
+			return a["due"] < b["due"]
+		if a["order"] != b["order"]:
+			return a["order"] < b["order"]
+		return a["seq"] < b["seq"]
+	)
+	var expected: Array[int] = []
+	for row in reference:
+		expected.append(int(row["seq"]))
+	clock.advance(100)
+	assert_eq(log, expected)
+	assert_eq(clock.next_due_ms(), -1)
+	assert_eq(clock.root_scope.pending_count(), 0)
+	clock._close()

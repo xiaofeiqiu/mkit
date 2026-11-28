@@ -1,0 +1,427 @@
+class_name SimulationClock
+extends RefCounted
+## Single-owner integer millisecond clock and indexed task scheduler. Manual and
+## real-time advancement use the same execution path. No scene tree or global time.
+## The simulation owner must explicitly close its clock to release captured callbacks.
+
+const _MAX_INT: int = 9223372036854775807
+const _FAULT: StringName = &"fault"
+
+class TaskRecord:
+	extends RefCounted
+	var id: int
+	var due_ms: int
+	var order: int
+	var enqueue_seq: int
+	var period_ms: int
+	var scope: TaskScope
+	var callback: Callable
+	var heap_index: int = -1
+
+var _now_ms: int = 0
+var _root_scope: TaskScope
+var _closed: bool = false
+var _heap: Array[TaskRecord] = []
+var _tasks: Dictionary = {}
+var _last_id: int = 0
+var _last_seq: int = 0
+var _max_tasks_per_time: int
+var _tasks_at_now: int = 0
+var _pause_reasons: Dictionary = {}
+var _pause_revision: int = 0
+var _advancing: bool = false
+var _interrupted: bool = false
+var _driver_ref: WeakRef
+var _binding_token: int = 0
+var _last_binding_token: int = 0
+
+## Current logical time in integer milliseconds.
+var now_ms: int:
+	get:
+		return _now_ms
+	set(_value):
+		push_error("SimulationClock.now_ms is read-only")
+
+## Root task scope; cancellation closes the task tree without closing the clock.
+var root_scope: TaskScope:
+	get:
+		return _root_scope
+	set(_value):
+		push_error("SimulationClock.root_scope is read-only")
+
+## Whether the clock has permanently closed.
+var is_closed: bool:
+	get:
+		return _closed
+	set(_value):
+		push_error("SimulationClock.is_closed is read-only")
+
+## Incremented on each effective pause/resume transition, even at the same logical time.
+var pause_revision: int:
+	get:
+		return _pause_revision
+	set(_value):
+		push_error("SimulationClock.pause_revision is read-only")
+
+
+func _init(max_tasks_per_time_ms: int = 10000) -> void:
+	_root_scope = TaskScope.new(self)
+	_max_tasks_per_time = max_tasks_per_time_ms
+	if max_tasks_per_time_ms <= 0:
+		push_error("SimulationClock: same-time task limit must be positive")
+		_close()
+
+
+## Schedule at an absolute logical millisecond. Returns an inert handle on invalid input.
+func at(time_ms: int, task: Callable, scope: TaskScope = null, order: int = 0) -> TaskHandle:
+	return _schedule(time_ms, 0, task, scope, order)
+
+
+## Schedule after a nonnegative logical millisecond delay.
+func after(delay_ms: int, task: Callable, scope: TaskScope = null, order: int = 0) -> TaskHandle:
+	if not _can_add(_now_ms, delay_ms):
+		return _invalid_handle("invalid delay or due time overflow")
+	return _schedule(_now_ms + delay_ms, 0, task, scope, order)
+
+
+## Schedule periodically from the previous planned due time. -1 first delay means period.
+func every(period_ms: int, task: Callable, first_delay_ms: int = -1, scope: TaskScope = null, order: int = 0) -> TaskHandle:
+	if period_ms <= 0:
+		return _invalid_handle("period must be positive")
+	var delay: int = period_ms if first_delay_ms == -1 else first_delay_ms
+	if not _can_add(_now_ms, delay):
+		return _invalid_handle("invalid first delay or due time overflow")
+	return _schedule(_now_ms + delay, period_ms, task, scope, order)
+
+
+## Earliest queued due time; -1 if none remain.
+func next_due_ms() -> int:
+	return -1 if _heap.is_empty() else _heap[0].due_ms
+
+
+## Advance manually by nonnegative logical milliseconds, executing all tasks due through the target.
+## Zero advances drain tasks due now. Paused, interrupted or invalid calls do not incur time debt.
+func advance(delta_ms: int) -> int:
+	return _advance(delta_ms, null, 0)
+
+
+## Add a nonempty, nonreserved reason. Effective transition interrupts an active advance.
+func pause(reason: StringName) -> void:
+	if not _valid_pause_reason(reason):
+		return
+	if _pause_reasons.has(reason):
+		return
+	if _pause_reasons.is_empty():
+		if not _bump_pause_revision():
+			return
+		if _advancing:
+			_interrupted = true
+	_pause_reasons[reason] = true
+
+
+## Remove only the specified reason. The reserved fault cannot be cleared.
+func resume(reason: StringName) -> void:
+	if not _valid_pause_reason(reason):
+		return
+	if not _pause_reasons.has(reason):
+		return
+	if _pause_reasons.size() == 1 and not _bump_pause_revision():
+		return
+	_pause_reasons.erase(reason)
+
+
+## True while any effective pause reason remains.
+func is_paused() -> bool:
+	return not _pause_reasons.is_empty()
+
+
+## True when the sticky same-time limit fault has been entered.
+func is_faulted() -> bool:
+	return _pause_reasons.has(_FAULT)
+
+
+func _can_add(base: int, delta: int) -> bool:
+	return delta >= 0 and base <= _MAX_INT - delta
+
+
+func _invalid_handle(reason: String) -> TaskHandle:
+	push_error("SimulationClock: " + reason)
+	return TaskHandle.new()
+
+
+func _owns_active_scope(scope: TaskScope) -> bool:
+	if scope == null or scope._closed or scope._clock() != self:
+		return false
+	var cursor := scope
+	while cursor != _root_scope:
+		var parent := cursor._parent()
+		if parent == null or parent._closed or not parent._children.has(cursor):
+			return false
+		cursor = parent
+	return not cursor._closed
+
+
+func _create_child(parent: TaskScope) -> TaskScope:
+	if _closed or not _owns_active_scope(parent):
+		push_error("SimulationClock: invalid or closed parent scope")
+		return null
+	var scope := TaskScope.new(self, parent)
+	parent._children.append(scope)
+	return scope
+
+
+func _schedule(due: int, period: int, callback: Callable, scope: TaskScope, order: int) -> TaskHandle:
+	if _closed:
+		return _invalid_handle("clock is closed")
+	if due < _now_ms:
+		return _invalid_handle("cannot schedule in the past")
+	if not callback.is_valid() or callback.get_argument_count() != 0:
+		return _invalid_handle("task must be a valid zero-argument Callable")
+	if scope == null:
+		scope = _root_scope
+	if not _owns_active_scope(scope):
+		return _invalid_handle("invalid or closed task scope")
+	if _last_id == _MAX_INT or _last_seq == _MAX_INT:
+		return _invalid_handle("task id or queue sequence exhausted")
+	_last_id += 1
+	_last_seq += 1
+	var record := TaskRecord.new()
+	record.id = _last_id
+	record.due_ms = due
+	record.order = order
+	record.enqueue_seq = _last_seq
+	record.period_ms = period
+	record.scope = scope
+	record.callback = callback
+	_tasks[record.id] = record
+	scope._task_ids[record.id] = true
+	_heap_push(record)
+	return TaskHandle.new(self, record.id)
+
+
+func _is_task_pending(task_id: int) -> bool:
+	var record := _tasks.get(task_id) as TaskRecord
+	return record != null and record.heap_index >= 0
+
+
+func _cancel_task(task_id: int) -> void:
+	var record := _tasks.get(task_id) as TaskRecord
+	if record == null:
+		return
+	if record.heap_index >= 0:
+		_heap_remove(record.heap_index)
+	_tasks.erase(task_id)
+	record.scope._task_ids.erase(task_id)
+	record.scope = null
+	record.callback = Callable()
+
+
+func _cancel_scope(scope: TaskScope) -> void:
+	if scope == null or scope._closed:
+		return
+	if not _owns_active_scope(scope):
+		push_error("SimulationClock: scope does not belong to this clock")
+		return
+	# Mark the entire subtree closed before releasing any callback references.
+	var subtree: Array[TaskScope] = []
+	var stack: Array[TaskScope] = [scope]
+	while not stack.is_empty():
+		var current := stack.pop_back() as TaskScope
+		current._closed = true
+		subtree.append(current)
+		stack.append_array(current._children)
+	var parent := scope._parent()
+	if parent != null:
+		parent._children.erase(scope)
+	for current in subtree:
+		for task_id: int in current._task_ids.keys():
+			_cancel_task(task_id)
+		current._children.clear()
+		current._parent_ref = null
+		current._clock_ref = null
+
+
+func _valid_pause_reason(reason: StringName) -> bool:
+	if _closed or reason == &"" or reason == _FAULT:
+		push_error("SimulationClock: invalid pause reason or closed clock")
+		return false
+	return true
+
+
+func _bump_pause_revision() -> bool:
+	if _pause_revision == _MAX_INT:
+		push_error("SimulationClock: pause revision exhausted")
+		return false
+	_pause_revision += 1
+	return true
+
+
+func _move_to(time_ms: int) -> void:
+	if time_ms > _now_ms:
+		_now_ms = time_ms
+		_tasks_at_now = 0
+
+
+func _execute_next() -> bool:
+	var record := _heap[0]
+	_move_to(record.due_ms)
+	if _tasks_at_now >= _max_tasks_per_time:
+		if _pause_reasons.is_empty():
+			_bump_pause_revision()
+		_pause_reasons[_FAULT] = true
+		_interrupted = true
+		push_error("SimulationClock: same-time task limit at %d order=%d task=%d" % [record.due_ms, record.order, record.id])
+		return false
+	_tasks_at_now += 1
+	_heap_remove(0)
+	var callback: Callable = record.callback
+	if not callback.is_valid() or callback.get_argument_count() != 0:
+		push_error("SimulationClock: task callback is no longer valid")
+		_cancel_task(record.id)
+		return true
+	callback.call()
+	# Cancellation or disposal may have retired this record synchronously.
+	if not _tasks.has(record.id):
+		return true
+	if record.period_ms == 0:
+		_cancel_task(record.id)
+		return true
+	if not _can_add(record.due_ms, record.period_ms) or _last_seq == _MAX_INT:
+		push_error("SimulationClock: periodic due time or queue sequence overflow")
+		_cancel_task(record.id)
+		return true
+	if not record.callback.is_valid() or record.callback.get_argument_count() != 0:
+		push_error("SimulationClock: periodic callback is no longer valid")
+		_cancel_task(record.id)
+		return true
+	record.due_ms += record.period_ms
+	_last_seq += 1
+	record.enqueue_seq = _last_seq
+	_heap_push(record)
+	return true
+
+
+func _advance(delta_ms: int, owner: Object, token: int) -> int:
+	if _closed or _advancing or not _can_add(_now_ms, delta_ms):
+		push_error("SimulationClock: invalid or reentrant advance")
+		return 0
+	if not _authorized(owner, token):
+		push_error("SimulationClock: advance without current driver authority")
+		return 0
+	if is_paused():
+		return 0
+	var initial: int = _now_ms
+	var target: int = initial + delta_ms
+	_advancing = true
+	_interrupted = false
+	while not _heap.is_empty() and _heap[0].due_ms <= target:
+		if not _execute_next():
+			break
+		if _closed or _interrupted or is_paused() or not _authorized(owner, token):
+			break
+	if not _closed and not _interrupted and not is_paused() and _authorized(owner, token):
+		_move_to(target)
+	_advancing = false
+	return _now_ms - initial
+
+
+func _current_driver() -> Object:
+	return _driver_ref.get_ref() as Object if _driver_ref != null else null
+
+
+func _authorized(owner: Object, token: int) -> bool:
+	if token == 0:
+		return owner == null and _current_driver() == null
+	return _driver_matches(owner, token)
+
+
+func _driver_matches(owner: Object, token: int) -> bool:
+	return not _closed and owner != null and token > 0 and token == _binding_token and _current_driver() == owner
+
+
+func _bind_driver(owner: Object) -> int:
+	if _closed or _advancing or owner == null or _current_driver() != null or _last_binding_token == _MAX_INT:
+		push_error("SimulationClock: cannot acquire driver authority")
+		return 0
+	_last_binding_token += 1
+	_binding_token = _last_binding_token
+	_driver_ref = weakref(owner)
+	return _binding_token
+
+
+func _unbind_driver(owner: Object, token: int) -> void:
+	if _driver_matches(owner, token):
+		_driver_ref = null
+		_binding_token = 0
+
+
+func _close() -> void:
+	if _closed:
+		return
+	_closed = true
+	_interrupted = true
+	_driver_ref = null
+	_binding_token = 0
+	_cancel_scope(_root_scope)
+	_pause_reasons.clear()
+
+
+func _less(a: TaskRecord, b: TaskRecord) -> bool:
+	if a.due_ms != b.due_ms:
+		return a.due_ms < b.due_ms
+	if a.order != b.order:
+		return a.order < b.order
+	return a.enqueue_seq < b.enqueue_seq
+
+
+func _heap_swap(a: int, b: int) -> void:
+	var temp := _heap[a]
+	_heap[a] = _heap[b]
+	_heap[b] = temp
+	_heap[a].heap_index = a
+	_heap[b].heap_index = b
+
+
+func _sift_up(index: int) -> void:
+	while index > 0:
+		var parent: int = (index - 1) >> 1
+		if not _less(_heap[index], _heap[parent]):
+			break
+		_heap_swap(index, parent)
+		index = parent
+
+
+func _sift_down(index: int) -> void:
+	while true:
+		var child: int = index * 2 + 1
+		if child >= _heap.size():
+			return
+		var right: int = child + 1
+		if right < _heap.size() and _less(_heap[right], _heap[child]):
+			child = right
+		if not _less(_heap[child], _heap[index]):
+			return
+		_heap_swap(index, child)
+		index = child
+
+
+func _heap_push(record: TaskRecord) -> void:
+	record.heap_index = _heap.size()
+	_heap.append(record)
+	record.scope._queued_count += 1
+	_sift_up(record.heap_index)
+
+
+func _heap_remove(index: int) -> void:
+	var removed := _heap[index]
+	var last := _heap.pop_back() as TaskRecord
+	removed.heap_index = -1
+	removed.scope._queued_count -= 1
+	if index == _heap.size():
+		return
+	_heap[index] = last
+	last.heap_index = index
+	if index > 0 and _less(last, _heap[(index - 1) >> 1]):
+		_sift_up(index)
+	else:
+		_sift_down(index)

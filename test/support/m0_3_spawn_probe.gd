@@ -31,6 +31,7 @@ func _configure_state_machine() -> bool:
 
 
 func _record_initial_enter() -> void:
+	_trace("enter")
 	initial_enter_count += 1
 	entered_position = global_position
 	var stats := get_component("StatsComponent") as StatsComponent
@@ -39,6 +40,9 @@ func _record_initial_enter() -> void:
 	entered_abilities = controller.abilities.keys()
 	entered_abilities.sort()
 	entry_admission = _probe_admission("scene.grant")
+	if get_parent().get_meta("close_parent_on_enter", false):
+		var parent_root := EntityContract.resolve_entity_root(get_parent())
+		parent_root.begin_runtime_closing()
 
 
 func _probe_admission(ability_id: String) -> Dictionary:
@@ -62,10 +66,26 @@ func _probe_admission(ability_id: String) -> Dictionary:
 	}
 
 
+func _trace(event: String) -> void:
+	if get_parent().has_meta("spawn_trace"):
+		var trace: Array = get_parent().get_meta("spawn_trace")
+		trace.append(event)
+
+
 func _on_granted(ability_id: String) -> void:
+	_trace("grant:" + ability_id)
 	grant_observations.append(_probe_admission(ability_id))
-	if ability_id == "def.close":
-		queue_free()
+	var controller := get_controller("AbilityController") as AbilityController
+	match ability_id:
+		"def.close":
+			queue_free()
+		"scene.close_controller", "def.close_controller":
+			controller.close_casts()
+		"scene.queue_controller", "def.queue_controller":
+			controller.queue_free()
+		"def.close_parent":
+			var parent_root := EntityContract.resolve_entity_root(get_parent())
+			parent_root.begin_runtime_closing()
 
 
 func _on_runtime_stopping() -> void:

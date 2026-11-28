@@ -39,21 +39,41 @@ func _enter_tree() -> void:
 
 
 func _ready() -> void:
-	var success := true
-	if not _grants_initialized:
+	var success := _initialization_attachment_valid()
+	if success and not _grants_initialized:
 		for id in starting_ability_ids:
 			if id.strip_edges().is_empty():
 				continue
 			if not register_ability(id):
+				_report_initialization_failure("ability_registration_failed: " + id)
 				success = false
-				if is_instance_valid(_root):
-					_root.fail_runtime_initialization("ability_registration_failed: " + id)
 				break
-			if _closing or not EntityContract.is_live_node(self):
+			if not _initialization_attachment_valid() or not has_ability(id):
+				_report_initialization_failure("scene_ability_grant_interrupted: " + id)
 				success = false
 				break
 		_grants_initialized = success
+	if not success:
+		_report_initialization_failure("ability_controller_initialization_interrupted")
 	_ready_for_casts = success
+
+
+func _initialization_attachment_valid() -> bool:
+	if _closing or not EntityContract.is_live_node(self):
+		return false
+	return _root == null or (
+		is_instance_valid(_root) and _canonical_source() == _root and _root.is_runtime_initializing()
+	)
+
+
+func _report_initialization_failure(reason: String) -> void:
+	if is_instance_valid(_root):
+		_root.fail_runtime_initialization(reason)
+
+
+## 外部装配的 definition grants 准入；仅在场景 grants 已完整完成且当前 attachment 仍有效时允许。
+func can_grant_initial_abilities() -> bool:
+	return _ready_for_casts and _grants_initialized and is_instance_valid(_root) and _initialization_attachment_valid()
 
 
 func _exit_tree() -> void:
@@ -76,6 +96,7 @@ func _process(delta: float) -> void:
 ## 同步 cast 尚未返回时先关闭准入，由该次操作完成接受/取消后清理。
 func close_casts() -> void:
 	_closing = true
+	_report_initialization_failure("ability_controller_closed_during_initialization")
 	if not _casting:
 		_close_pending_casts()
 
@@ -180,9 +201,9 @@ func cast(ability_id: String, context: GameplayContext) -> bool:
 	var root := _canonical_source()
 	var held := is_instance_valid(root) and root.begin_runtime_operation()
 	var accepted := _cast_impl(ability_id, context)
-	_casting = false
 	if _closing:
 		_close_pending_casts()
+	_casting = false
 	if held and is_instance_valid(root):
 		root.end_runtime_operation()
 	return accepted
@@ -237,8 +258,8 @@ func _cast_impl(ability_id: String, context: GameplayContext) -> bool:
 					else:
 						action.complete()
 	if not accepted:
-		_forget_action(action)
-		ability_failed.emit(ability_id, "action_rejected")
+		var entry := _forget_action(action)
+		ability_failed.emit(ability_id, str(entry.get("rejection_reason", "action_rejected")))
 		return false
 	if not action.is_finished() and not _source_failure(action_ctx).is_empty():
 		action.cancel("source_or_controller_closed")
@@ -250,20 +271,29 @@ func _commit_cast(
 	instance: AbilityInstance, context: ActionContext
 ) -> int:
 	# Recheck the final admission and cost without rerunning condition side effects.
-	if not _source_failure(context).is_empty():
-		return ActionService.CommitOutcome.REJECTED
+	var failure := _source_failure(context)
+	if not failure.is_empty():
+		return _reject_commit(action, failure)
 	if abilities.get(ability_id) != instance or get_definition(ability_id) != definition:
-		return ActionService.CommitOutcome.REJECTED
-	if not instance.enabled or not instance.is_cooldown_ready() or not _has_enough_cost(definition):
-		return ActionService.CommitOutcome.REJECTED
+		return _reject_commit(action, "ability_changed_during_cast")
+	if not instance.enabled or not instance.is_cooldown_ready():
+		return _reject_commit(action, "ability_unavailable_during_cast")
+	if not _has_enough_cost(definition):
+		return _reject_commit(action, "insufficient_%s" % definition.cost_type)
 	if not _pay_cost(definition):
-		return ActionService.CommitOutcome.REJECTED
+		return _reject_commit(action, "cost_spend_failed")
 	# spend commits the resource before its synchronous notifications return.
 	active_cast_actions.append(action)
 	ability_cast_started.emit(ability_id)
 	if not _source_failure(context).is_empty():
 		return ActionService.CommitOutcome.ACCEPTED_CANCELLED
 	return ActionService.CommitOutcome.ACCEPTED
+
+
+func _reject_commit(action: GameAction, reason: String) -> int:
+	var entry: Dictionary = _cast_entries[action]
+	entry["rejection_reason"] = reason
+	return ActionService.CommitOutcome.REJECTED
 
 
 func _forget_action(action: GameAction) -> Dictionary:

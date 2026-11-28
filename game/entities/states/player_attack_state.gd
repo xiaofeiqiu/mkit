@@ -33,6 +33,7 @@ func enter(context: Dictionary = {}) -> void:
 	var runner := Mkit.actions()
 	current_action = action
 	action.completed.connect(_on_action_completed)
+	action.cancelled.connect(_on_action_cancelled)
 	if runner == null or runner.start_action(action, ctx) == null:
 		_clear_action("start_rejected")
 		request_transition("Player/Idle", {"reason": "start_rejected"})
@@ -50,15 +51,22 @@ func _play_attack_sfx() -> void:
 
 
 func _on_action_completed(action: GameAction) -> void:
+	_on_action_terminal(action, "attack_finished")
+
+
+func _on_action_cancelled(action: GameAction, _reason: String) -> void:
+	_on_action_terminal(action, "attack_cancelled")
+
+
+func _on_action_terminal(action: GameAction, reason: String) -> void:
+	if action != current_action:
+		return
 	var root := owner as EntityRoot
-	if action != current_action or root == null or not root.is_runtime_ready():
-		return
 	var sm := machine
-	if sm == null or not sm.is_in("Player/Attack"):
-		return
-	_clear_action("completed")
+	_clear_action(reason)
 	_hide_hitbox_indicator()
-	request_transition("Player/Idle", {"reason": "attack_finished"})
+	if root != null and root.is_runtime_ready() and sm != null and sm.is_in("Player/Attack"):
+		request_transition("Player/Idle", {"reason": reason})
 
 
 func _hide_hitbox_indicator() -> void:
@@ -82,5 +90,7 @@ func _clear_action(reason: String) -> void:
 		return
 	if action.completed.is_connected(_on_action_completed):
 		action.completed.disconnect(_on_action_completed)
+	if action.cancelled.is_connected(_on_action_cancelled):
+		action.cancelled.disconnect(_on_action_cancelled)
 	if not action.is_finished():
 		action.cancel(reason)

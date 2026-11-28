@@ -190,12 +190,21 @@ const SPAWN_PROBE_PATH := "res://test/support/m0_3_spawn_probe.tscn"
 const SpawnProbe = preload("res://test/support/m0_3_spawn_probe.gd")
 
 
-func _register_probe_content() -> CommandService:
-	for id in ["scene.grant", "def.a", "def.b", "def.close"]:
+class ProbeRouter extends CommandService:
+	var registrations: Array[String] = []
+
+	func register_receiver(id: String, receiver: CommandReceiver) -> bool:
+		registrations.append(id)
+		return super.register_receiver(id, receiver)
+
+
+func _register_probe_content() -> ProbeRouter:
+	for id in ["scene.grant", "def.a", "def.b", "def.close", "scene.close_controller", "scene.queue_controller",
+			"def.close_controller", "def.queue_controller", "def.close_parent"]:
 		var ability := AbilityDefinition.new()
 		ability.ability_id = id
 		content._defs[id] = ability
-	var router := CommandService.new()
+	var router := ProbeRouter.new()
 	add_child_autofree(router)
 	ServiceRegistry.register_service("commands", router)
 	return router
@@ -289,3 +298,87 @@ func test_off_tree_parent_rejected_without_attaching_candidate() -> void:
 	assert_eq(detached.get_child_count(), 0)
 	assert_signal_emitted_with_parameters(spawner, "entity_spawn_failed", ["probe", "parent_not_live"])
 	assert_signal_not_emitted(spawner, "entity_spawned")
+
+
+func _assert_no_spawn_publication(router: ProbeRouter, runtime_id: String) -> void:
+	assert_false(router._receivers.has(runtime_id))
+	assert_false(router.registrations.has(runtime_id), "No transient route publication")
+	assert_signal_emit_count(spawner, "entity_spawn_failed", 1)
+	assert_signal_not_emitted(spawner, "entity_spawned")
+
+
+func test_scene_grant_interrupted_by_controller_close_or_queue_free() -> void:
+	var router := _register_probe_content()
+	for first in ["scene.close_controller", "scene.queue_controller"]:
+		var entity := (load(SPAWN_PROBE_PATH) as PackedScene).instantiate() as SpawnProbe
+		var controller := entity.get_controller("AbilityController") as AbilityController
+		controller.starting_ability_ids = [first, "scene.grant"]
+		var trace: Array = []
+		parent_node.set_meta("spawn_trace", trace)
+		parent_node.add_child(entity)
+		assert_eq(trace, ["grant:" + first])
+		assert_false(controller.has_ability("scene.grant"))
+		assert_false(entity.is_runtime_ready())
+		assert_eq(entity.initial_enter_count, 0)
+		assert_null(entity.get_state_machine())
+		assert_false(entity.finalize_runtime())
+		assert_false(router.registrations.has("probe.static"))
+		assert_false(router._receivers.has("probe.static"))
+		assert_true(entity.prepare_for_detach())
+		parent_node.remove_child(entity)
+		entity.free()
+
+
+func test_definition_grant_interrupted_by_controller_close_or_queue_free() -> void:
+	var router := _register_probe_content()
+	for first in ["def.close_controller", "def.queue_controller"]:
+		var def := _make_def("probe", SPAWN_PROBE_PATH)
+		def.starting_ability_ids = [first, "def.b"]
+		content._defs["probe"] = def
+		var trace: Array = []
+		parent_node.set_meta("spawn_trace", trace)
+		watch_signals(spawner)
+		assert_null(spawner.spawn_entity("probe", parent_node, Vector2.ZERO, first))
+		assert_eq(trace, ["grant:scene.grant", "grant:" + first])
+		assert_eq(parent_node.get_child_count(), 0)
+		assert_false(router.registrations.has(first))
+		assert_false(router._receivers.has(first))
+	assert_signal_emit_count(spawner, "entity_spawn_failed", 2)
+	assert_signal_not_emitted(spawner, "entity_spawned")
+
+
+func test_parent_runtime_closes_during_definition_grant() -> void:
+	var router := _register_probe_content()
+	var parent_entity := EntityRoot.new()
+	parent_node.add_child(parent_entity)
+	var trace: Array = []
+	parent_entity.set_meta("spawn_trace", trace)
+	var def := _make_def("probe", SPAWN_PROBE_PATH)
+	def.starting_ability_ids = ["def.close_parent", "def.b"]
+	content._defs["probe"] = def
+	watch_signals(spawner)
+	assert_null(spawner.spawn_entity("probe", parent_entity, Vector2.ZERO, "probe.parent_closed"))
+	assert_true(parent_entity.is_runtime_closing())
+	assert_false(parent_entity.is_queued_for_deletion())
+	assert_eq(trace, ["grant:scene.grant", "grant:def.close_parent"])
+	assert_eq(parent_entity.get_child_count(), 0)
+	_assert_no_spawn_publication(router, "probe.parent_closed")
+
+
+func test_parent_runtime_closes_during_initial_enter() -> void:
+	var router := _register_probe_content()
+	var parent_entity := EntityRoot.new()
+	parent_node.add_child(parent_entity)
+	var trace: Array = []
+	parent_entity.set_meta("spawn_trace", trace)
+	parent_entity.set_meta("close_parent_on_enter", true)
+	var def := _make_def("probe", SPAWN_PROBE_PATH)
+	def.starting_ability_ids = ["def.a", "def.b"]
+	content._defs["probe"] = def
+	watch_signals(spawner)
+	assert_null(spawner.spawn_entity("probe", parent_entity, Vector2.ZERO, "probe.enter_parent_closed"))
+	assert_eq(trace, ["grant:scene.grant", "grant:def.a", "grant:def.b", "enter"])
+	assert_true(parent_entity.is_runtime_closing())
+	assert_false(parent_entity.is_queued_for_deletion())
+	assert_eq(parent_entity.get_child_count(), 0)
+	_assert_no_spawn_publication(router, "probe.enter_parent_closed")

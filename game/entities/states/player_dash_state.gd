@@ -25,6 +25,7 @@ func enter(context: Dictionary = {}) -> void:
 	var runner := Mkit.actions()
 	current_action = action
 	action.completed.connect(_on_action_completed)
+	action.cancelled.connect(_on_action_cancelled)
 	if runner == null or runner.start_action(action, ctx) == null:
 		_clear_action("start_rejected")
 		request_transition("Player/Idle", {"reason": "start_rejected"})
@@ -35,14 +36,21 @@ func exit(context: Dictionary = {}) -> void:
 
 
 func _on_action_completed(action: GameAction) -> void:
+	_on_action_terminal(action, "dash_finished")
+
+
+func _on_action_cancelled(action: GameAction, _reason: String) -> void:
+	_on_action_terminal(action, "dash_cancelled")
+
+
+func _on_action_terminal(action: GameAction, reason: String) -> void:
+	if action != current_action:
+		return
 	var root := owner as EntityRoot
-	if action != current_action or root == null or not root.is_runtime_ready():
-		return
 	var sm := machine
-	if sm == null or not sm.is_in("Player/Dash"):
-		return
-	_clear_action("completed")
-	request_transition("Player/Idle", {"reason": "dash_finished"})
+	_clear_action(reason)
+	if root != null and root.is_runtime_ready() and sm != null and sm.is_in("Player/Dash"):
+		request_transition("Player/Idle", {"reason": reason})
 
 
 func _clear_action(reason: String) -> void:
@@ -52,5 +60,7 @@ func _clear_action(reason: String) -> void:
 		return
 	if action.completed.is_connected(_on_action_completed):
 		action.completed.disconnect(_on_action_completed)
+	if action.cancelled.is_connected(_on_action_cancelled):
+		action.cancelled.disconnect(_on_action_cancelled)
 	if not action.is_finished():
 		action.cancel(reason)

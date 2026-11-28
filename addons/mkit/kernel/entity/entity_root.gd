@@ -70,15 +70,24 @@ func get_state_machine() -> StateMachine:
 func is_runtime_ready() -> bool:
 	return (
 		_runtime_phase == _RuntimePhase.READY
-		and EntityContract.is_live_node(self)
+		and _has_live_runtime_attachment()
 		and (_machine != null or not _machine_required)
 		and (_machine == null or (not _machine.is_faulted() and not _machine.get_current_path().is_empty()))
 	)
 
 
-## 显式关闭或不再处于有效树生命周期。关闭不表示已完成 teardown。
+## 自身或上层实体显式关闭，或不再处于有效树生命周期。关闭不表示已完成 teardown。
 func is_runtime_closing() -> bool:
-	return _runtime_phase == _RuntimePhase.CLOSING or not EntityContract.is_live_node(self)
+	return _runtime_phase == _RuntimePhase.CLOSING or not _has_live_runtime_attachment()
+
+
+func _has_live_runtime_attachment() -> bool:
+	if not EntityContract.is_live_node(self):
+		return false
+	# A parent entity can close synchronously without queue_free. Every enclosing
+	# entity must still admit this attachment, including after initial enter.
+	var parent_root := EntityContract.resolve_entity_root(get_parent())
+	return parent_root == null or not parent_root.is_runtime_closing()
 
 
 ## 尚未进入树的 spawner 候选启用外部初始化，并持有同步装配 hold。
@@ -93,7 +102,7 @@ func begin_external_initialization() -> bool:
 
 ## 是否仍处于有效装配阶段；spawner 在每个同步授予通知后重新检查。
 func is_runtime_initializing() -> bool:
-	return _runtime_phase == _RuntimePhase.INITIALIZING and EntityContract.is_live_node(self)
+	return _runtime_phase == _RuntimePhase.INITIALIZING and _has_live_runtime_attachment()
 
 
 ## 初始化阶段由组件报告不可发布的失败；失败不退化为无状态机的 ready 实体。
@@ -114,7 +123,7 @@ func finalize_runtime() -> bool:
 		return is_runtime_ready()
 	if not _components_ready or _runtime_phase != _RuntimePhase.INITIALIZING:
 		return false
-	if not EntityContract.is_live_node(self):
+	if not _has_live_runtime_attachment():
 		fail_runtime_initialization("invalid_attachment")
 		return false
 	_finalizing = true
@@ -126,8 +135,7 @@ func finalize_runtime() -> bool:
 		or (_machine != null and _machine.can_accept_command())
 	)
 	var accepted := (
-		configured and machine_ready and _runtime_phase == _RuntimePhase.INITIALIZING
-		and EntityContract.is_live_node(self)
+		configured and machine_ready and is_runtime_initializing()
 	)
 	if accepted:
 		# No user hook between publishing ready and registering the receiver.

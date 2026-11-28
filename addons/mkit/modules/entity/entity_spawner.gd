@@ -25,13 +25,9 @@ func spawn_entity(
 ) -> Node:
 	if definition_id.strip_edges().is_empty():
 		return _fail(definition_id, "empty_definition_id")
-	if not is_instance_valid(parent):
-		return _fail(definition_id, "missing_parent")
-	if not EntityContract.is_live_node(parent):
-		return _fail(definition_id, "parent_not_live")
-	var parent_root := EntityContract.resolve_entity_root(parent)
-	if parent_root != null and parent_root.is_runtime_closing():
-		return _fail(definition_id, "parent_closing")
+	var parent_failure := _parent_failure(parent)
+	if not parent_failure.is_empty():
+		return _fail(definition_id, parent_failure)
 	var definition := _get_definition(definition_id)
 	if definition == null:
 		return _fail(definition_id, "missing_definition")
@@ -53,13 +49,18 @@ func spawn_entity(
 	_initialize_identity(entity, definition, runtime_id)
 	_initialize_command_receiver(entity)
 	_initialize_stats(entity, definition)
+	parent_failure = _parent_failure(parent)
+	if not parent_failure.is_empty():
+		entity.end_runtime_operation()
+		entity.free()
+		return _fail(definition_id, parent_failure)
 	parent.add_child(entity)
 	var initialized := entity.is_runtime_initializing()
 	if initialized:
 		entity.global_position = position
 		initialized = _initialize_abilities(entity, definition)
 	if initialized:
-		initialized = entity.finalize_runtime()
+		initialized = entity.is_runtime_initializing() and entity.finalize_runtime()
 	entity.end_runtime_operation()
 	if not initialized or not entity.is_runtime_ready():
 		if entity.prepare_for_detach():
@@ -72,6 +73,17 @@ func spawn_entity(
 		return _fail(definition_id, "runtime_initialization_failed")
 	entity_spawned.emit(entity, definition_id)
 	return entity
+
+
+func _parent_failure(parent: Node) -> String:
+	if not is_instance_valid(parent):
+		return "missing_parent"
+	if not EntityContract.is_live_node(parent):
+		return "parent_not_live"
+	var parent_root := EntityContract.resolve_entity_root(parent)
+	if parent_root != null and parent_root.is_runtime_closing():
+		return "parent_closing"
+	return ""
 
 
 func _fail(definition_id: String, reason: String) -> Node:
@@ -142,8 +154,11 @@ func _initialize_abilities(entity: EntityRoot, definition: EntityDefinition) -> 
 	if not is_instance_valid(abilities):
 		return false
 	for ability_id in ids:
-		if not entity.is_runtime_initializing() or not EntityContract.is_live_node(abilities):
+		if not entity.is_runtime_initializing() or not abilities.can_grant_initial_abilities():
 			return false
 		if not abilities.register_ability(ability_id):
 			return false
-	return entity.is_runtime_initializing() and EntityContract.is_live_node(abilities)
+		if not abilities.can_grant_initial_abilities():
+			entity.fail_runtime_initialization("definition_ability_grant_interrupted: " + ability_id)
+			return false
+	return entity.is_runtime_initializing() and abilities.can_grant_initial_abilities()

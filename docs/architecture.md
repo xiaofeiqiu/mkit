@@ -91,7 +91,7 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 
 | 模块 | 服务 | requires | optional |
 |---|---|---|---|
-| core | events、content、random、ids、save、time、actions | — | effects |
+| core | events、content、random、ids、save、time、wall_clock、actions | — | effects |
 | effects | effects | — | pool |
 | commands | commands | — | — |
 | scenes | scenes | — | — |
@@ -147,7 +147,8 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 | `EventService.SERVICE_ID` | `"events"` | `EventService` | 领域事件广播与订阅 |
 | `ContentService.SERVICE_ID` | `"content"` | `ContentService` | ContentDefinition 注册与按 ID 查询 |
 | `RandomService.SERVICE_ID` | `"random"` | `RandomService` | 有种子随机数，支持复现 |
-| `TimeService.SERVICE_ID` | `"time"` | `TimeService` | delta / 帧管理 |
+| `TimeService.SERVICE_ID` | `"time"` | `TimeService` | 旧帧驱动 delta / 暂停管理 |
+| `WallClock.SERVICE_ID` | `"wall_clock"` | `WallClock` | 独立现实时间（Unix 秒），支持测试注入 |
 | `ActionService.SERVICE_ID` | `"actions"` | `ActionService` | GameAction 生命周期管理 |
 | `EffectService.SERVICE_ID` | `"effects"` | `EffectService` | GameEffect 执行链，含 trace |
 | `CommandService.SERVICE_ID` | `"commands"` | `CommandService` | GameCommand 路由分发 |
@@ -166,7 +167,31 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 | `UIManager.SERVICE_ID` | `"ui"` | `UIManager` | UIManager.open_screen 与 UI 生命周期；由场景中的 UIManager 自注册 |
 
 > `*` 是 modules 层的模块服务，游戏在 `_register_modules()` 中登记 `MkitModules` 后才能组合。`IdService.SERVICE_ID`（`"ids"`，`IdService`，可持久化的实例 ID 序列）随 core 组合。
-> `random`、`ids`、`time`、`effects`、`combat`、`loot` 是 `RefCounted` 服务，不作为 `ServiceRegistry` 子节点加入场景树；其他内置服务是 `Node`，由 `ServiceRegistry.adopt_services()` 挂到 `ServiceRegistry` 下。`ui` 不由任何模块提供，由游戏场景里的 `UIManager` 节点自注册。
+> `random`、`ids`、`time`、`wall_clock`、`effects`、`combat`、`loot` 是 `RefCounted` 服务，不作为 `ServiceRegistry` 子节点加入场景树；其他内置服务是 `Node`，由 `ServiceRegistry.adopt_services()` 挂到 `ServiceRegistry` 下。`ui` 不由任何模块提供，由游戏场景里的 `UIManager` 节点自注册。
+
+---
+
+## Addon 脚本资源标识
+
+框架脚本与稳定的 UID sidecar 一同纳入版本控制；下游严格按上游 Git tree 同步，不在游戏工程重新生成另一份 UID。唯一 UID 门禁 `make uid-check` 基于 Git index 检查跟踪的脚本/着色器 sidecar、孤儿 UID 及 `.gdignore` 缺失豁免，并校验跟踪的 addon GDScript/sidecar 对的 ResourceUID 格式、63 位数值范围及唯一性（读取 index 内容）。
+
+## 模拟逻辑时间与驱动
+
+`SimulationClock` 按 (due_ms, order, enqueue_seq) 使用索引最小堆调度。advance(0) 处理当前逻辑毫秒；周期任务按上次计划时刻重排。TaskScope 组织取消生命周期，TaskHandle 只弱引用时钟；同刻保护和暂停原因属于实例而非帧。RealtimeDriver 从时钟获取唯一推进权，只累积有效帧，暂停/恢复混合帧及绑定首帧不产生时间债务；离树立即撤权，不销毁 Simulation。
+
+手动 headless 驱动使用 advance 或 run_until；两者共享同一单任务执行路径。run_until 的非负时间/任务预算按入口计算，直接跳到下一任务时刻，不空跑帧。D1 已由项目负责人批准：StopReason 包含 CONDITION_MET、PAUSED、IDLE、TIME_LIMIT、TASK_LIMIT、SAME_TIME_LIMIT、INVALID_CALL、DISPOSED。只有 CONDITION_MET 代表目标条件达成。合法运行中的检查优先级为销毁 → sticky fault → stop 条件 → 暂停/中断 → 空队列 → 下一任务超出 inclusive horizon → task budget。非法参数、无效谓词、重入或缺少推进权报错返回 INVALID_CALL；对已销毁的 clock 调用报错返回 DISPOSED。stop 为无参、只读、返回 bool 的谓词；销毁后不再调用它。
+
+**D5 安全退出与执行门禁**：clock.is_advancing() 从合法外层 advance/run_until 入口覆盖任务、谓词与同步 advance_completed 交接；无效/重入调用不产生通知。交接前捕获返回值、完成时间与诊断写入，busy 保持到交接返回。授权 owner 可以取消、解绑、dispose；普通观察者只读，交接不执行任务、不新增调度或暂停变更、不允许重新推进/绑定。关闭中的旧 clock 保留只读 sticky fault 快照（reason/now_ms/due_ms/task_id/order），通过 get_fault_diagnostic() 返回独立值；内部原生 `_advance_completed` signal 不作为公开连接入口；仅 `connect_advance_completed(callback)` / `disconnect_advance_completed(callback)` 受支持，不暴露 flags。登记要求未关闭且非推进中、有效零参 Callable（允许 bind），重复、忙时、无效或关闭后登记拒绝并报错；解除仅在未关闭且实际存在连接时成功，含交接中解除自身连接。空闲关闭立即释放所有连接，活跃关闭保留最后同步交接并在返回后释放。EventBus.is_publishing() 由共享发布深度派生，覆盖应用原生通知、可控 listener、嵌套及 close 后未返回的活跃栈；Registry blocker 使用同一事实来源。RealtimeDriver.is_processing_frame() 覆盖整个 process（不同于 Node.is_processing() 的启用状态） 与退出写回，禁止忙时换绑/倍速修改，保留授权即时撤权。游戏外部控制还需检查业务、machine 和所有相关核心门禁，不直接暴露写入口；MKit 不承担业务终止规则。失效任务在时间 horizon 内同步退休但不调用、不跳时、不占执行预算或同刻 cap；仅实际调用计数。EventBus listener 的有效未绑定参数数量须为 1，保留合法 bind 形式。
+
+## 应用事件与模拟事件
+
+`EventService` 保留 Node、原生信号及应用事件对象身份，持有唯一的 `EventBus` 分发实现；`Simulation` 则持有绑定本地时钟和 ID 的 EventBus，不使用应用服务。精确类型订阅先于通配；两组在原生通知前固定快照。退订或关闭立即使尚未调用的登记失效。应用发布的同步嵌套栈内，Registry shutdown / clear 通过已有 blocker 原子拒绝，退出后由 owner 显式重试。
+
+模拟事件只接受值 payload，拒绝循环、对象、非有限浮点和调用方指定的 sim_time_ms；分配本地 ID，注入整数逻辑毫秒。每位订阅者和历史查询获得独立值快照，不共享可变事件。DomainEvent / GameCommand 的 create_at 接收显式元数据，不读取 tick；旧应用 factory 保持原行为。
+
+## 独立随机流与 ID 序列
+
+`RandomStreams` 和 `IdSequence` 是无节点、无 Registry 依赖的独立所有权容器；应用级 `RandomService`、`IdService` 分别继承相同实现，由 core 组合管理。需要确定性局部随机源时显式以 seed 构造 `RandomStreams`，命名流以显式 seed 创建；局部 ID 使用独立 `IdSequence`，不消耗应用持久计数。命名 RNG 的 seed/state 继续以十进制字符串保存。owner 结束时显式 close，关闭不可逆；core 应用服务由 Registry shutdown 关闭。默认 seed 的唯一权威来源是默认 RNG 自身的 seed，容器的 `seed_value` 只读并即时查询。模拟内借用默认或命名 RNG 时禁止系统随机化；已经借出的裸 RNG 不能被撤销，关闭后只允许作为隔离的旧引用，不得转交给新的 owner。
 
 ---
 

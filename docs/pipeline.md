@@ -566,8 +566,8 @@ sequenceDiagram
     Note over Caller,ES: [mkit 内部]
     Caller->>ES: emit_domain_event(CombatEvents.damage_applied(result))
     ES->>ES: recent_events.append(event)  (上限 100)
-    ES->>ES: _dispatch_to_subscribers(event)
     ES->>ES: domain_event_emitted.emit(event)  (debug firehose)
+    ES->>ES: EventBus 精确类型 / 通配订阅快照分发
     Note over Sub: [你/模块] subscribe(damage_applied 或 ANY_EVENT)
     ES-->>Sub: 订阅回调
 ```

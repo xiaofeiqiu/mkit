@@ -24,10 +24,18 @@ var payload: Dictionary = {}
 static func create(
 	type: String, source: String = "", target: String = "", data: Dictionary = {}
 ) -> DomainEvent:
+	return create_at(type, source, target, data, "%s_%d" % [type, Time.get_ticks_usec()], Time.get_ticks_msec() / 1000.0)
+
+
+## Construct an event with explicit metadata; no clock read or ID allocation.
+## This factory does not authorize publication to any bus.
+static func create_at(
+	type: String, source: String, target: String, data: Dictionary, id: String, timestamp_seconds: float
+) -> DomainEvent:
 	var e := DomainEvent.new()
 	e.event_type = type
-	e.event_id = "%s_%d" % [type, Time.get_ticks_usec()]
-	e.timestamp = Time.get_ticks_msec() / 1000.0
+	e.event_id = id
+	e.timestamp = timestamp_seconds
 	e.source_id = source
 	e.target_id = target
 	e.payload = data

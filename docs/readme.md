@@ -102,9 +102,10 @@ sequenceDiagram
 addons/mkit/
     kernel/
     bootstrap/        # GameBootstrap、MkitModule、ModuleCatalog、KernelModules — 显式模块组合与启动
-    services/         # ServiceRegistry, TimeService, RandomService,
+    services/         # ServiceRegistry, TimeService, WallClock, RandomService,
                       # SceneService, PoolService, AudioService
-    events/           # DomainEvent, EventService
+    events/           # DomainEvent, EventService, EventBus
+    simulation/       # Simulation, SimulationClock, TaskScope, TaskHandle, RealtimeDriver
     commands/         # GameCommand, CommandService, CommandReceiver, BuiltinCommands
     context/          # GameplayContext, Blackboard, ActionContext
     registry/         # ContentDefinition, ContentService, ResourceDatabase

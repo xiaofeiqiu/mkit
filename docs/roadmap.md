@@ -16,7 +16,7 @@
 
 - 不承诺 `addons/mkit/` 自动扫描并加载任意第三方模块。
 - 不承诺自动 module discovery、动态加载、运行时增删模块、复杂版本管理或额外的服务容器；模块组合只在启动时按声明完成一次。
-- 不承诺新增 `MkitRuntimeContext` 或第二套 service port container；服务访问继续以 `ServiceRegistry` + `Mkit` 门面为边界。
+- `Simulation` 是固定字段、显式传递的实例所有权聚合（clock/random/events/ids），不是第二套 service port container；应用服务访问继续以 `ServiceRegistry` + `Mkit` 门面为边界，不引入 `MkitRuntimeContext`。
 - 不承诺通用 event DSL、事件 catalog compiler 或另一套事件描述语言；公共事件继续由 `DomainEvent`、typed signal 和模块事件工厂表达。
 - 不承诺通用 save schema / migration framework；当前维护的是 `roots` / `entities` / `scopes` envelope 和当前 schema 版本，不把旧档兼容作为默认能力。
 - 不承诺 ECS 或 component registry 替代 `EntityRoot` / `EntityContract` 场景契约。

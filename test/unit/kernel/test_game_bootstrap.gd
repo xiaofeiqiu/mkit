@@ -493,7 +493,7 @@ func test_success_with_initial_scene_accepts_the_entry_request() -> void:
 	assert_eq(bootstrap.composition, PackedStringArray(["core", "alpha", "beta", "gamma", "scenes"]))
 	var expected_owned := PackedStringArray([
 		EventService.SERVICE_ID, ContentService.SERVICE_ID, RandomService.SERVICE_ID, IdService.SERVICE_ID,
-		SaveService.SERVICE_ID, TimeService.SERVICE_ID, ActionService.SERVICE_ID,
+		SaveService.SERVICE_ID, TimeService.SERVICE_ID, WallClock.SERVICE_ID, ActionService.SERVICE_ID,
 		"alpha.a", "alpha.r", "beta.b", "gamma.c", SceneService.SERVICE_ID,
 	])
 	assert_eq(ServiceRegistry.get_owned_service_ids(), expected_owned, "initialization order follows composition")
@@ -503,6 +503,31 @@ func test_success_with_initial_scene_accepts_the_entry_request() -> void:
 	assert_true(scenes.is_transition_pending(), "entry request accepted, not yet entered")
 	await wait_for_signal(scenes.scene_changed, 2.0)
 	assert_eq(get_tree().current_scene.name, "BootEntry")
+
+
+func test_owned_random_and_id_services_close_on_shutdown() -> void:
+	var bootstrap := _make_bootstrap()
+	assert_true(_boot(bootstrap))
+	var random := ServiceRegistry.get_port(RandomService.SERVICE_ID) as RandomService
+	var ids := ServiceRegistry.get_port(IdService.SERVICE_ID) as IdService
+	assert_not_null(random)
+	assert_not_null(ids)
+	var local_random := RandomStreams.new(17)
+	var local_ids := IdSequence.new()
+	random.set_seed(17)
+	random.create_stream("profile", 99)
+	ids.next_id("item")
+	local_ids.next_id("actor")
+
+	assert_true(ServiceRegistry.shutdown_owned_services())
+	assert_true(random.is_closed)
+	assert_true(ids.is_closed)
+	assert_false(local_random.is_closed)
+	assert_false(local_ids.is_closed)
+	assert_eq(local_ids.next_id("actor"), "actor_2")
+	assert_eq(local_random.randf(), RandomStreams.new(17).randf())
+	local_random.close()
+	local_ids.close()
 
 
 func test_explicit_shutdown_after_success_releases_owned_and_keeps_others() -> void:

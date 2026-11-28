@@ -75,9 +75,6 @@ class DeterministicRandom:
 	var default_randf: float = 0.0
 	var default_randi: int = 0
 
-	func set_seed(value: int) -> void:
-		seed_value = value
-
 	func randf() -> float:
 		if not randf_values.is_empty():
 			return float(randf_values.pop_front())
@@ -99,7 +96,7 @@ class DeterministicRandom:
 		return clampi(default_randi, from, to)
 
 
-## Every built-in module; composing them all reproduces the former ModuleBootstrap service set plus ids.
+## Every built-in module; composing them all reproduces the former ModuleBootstrap service set plus ids and wall_clock.
 const ALL_BUILTIN_MODULES: PackedStringArray = [
 	"commands", "effects", "pool", "audio", "scenes",
 	"combat", "progression", "loot", "death_loot", "quest", "shop", "dialogue", "world",

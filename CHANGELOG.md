@@ -8,6 +8,18 @@ allowed but must be listed.
 
 ### Breaking
 
+- Owner-approved D5: expose clock advancement, shared bus publication and driver processing guards, immutable sticky-fault diagnostics and one synchronous completion handoff at the end of every admitted outer clock operation. Use `connect_advance_completed(callback)` / `disconnect_advance_completed(callback)` only; the native signal is internal. Duplicate, invalid, busy or closed registration is rejected, and closing releases every connection immediately when idle or after the final active handoff. Preserve result and ownership through teardown; reject reentry and speed changes during driver processing. Retire invalid scheduled callbacks without consuming execution budgets; reject event listeners without one effective unbound event argument.
+
+- Owner-approved D1: `SimulationClock.run_until()` provides bounded event-driven execution with eight distinct `StopReason` values. `INVALID_CALL` distinguishes invalid invocations and predicates from budget exhaustion; `DISPOSED` distinguishes irreversible disposal from pause. Only `CONDITION_MET` is successful condition completion.
+
+- SimulationClock owns an integer-millisecond indexed task heap, nested cancellation scopes, and pause revisions. RealtimeDriver obtains one exclusive binding and translates accepted frame time to the same clock advance path; no frame-time debt or shared simulation service is introduced.
+
+- Application EventService delegates to EventBus. Registration snapshots cover both precise and wildcard groups before notification; retired registrations cannot rejoin the active publication. Registry shutdown and clear refuse active synchronous event publication, including nesting. Shutdown permanently closes the adapter. Simulation events use local clock/IDs, finite acyclic value payloads and isolated observer snapshots; they do not publish on the application bus.
+
+- `TimeService.get_unix_time()` is removed. Use core `WallClock` (`Mkit.wall_clock().now_unix()`) for real Unix seconds; test overrides accept a nonnegative integer, a valid zero-argument Callable, or null. A bad dynamic value returns -1 and reports an error, never silently falls back to system time. `DomainEvent.create_at()` and `GameCommand.create_at()` accept explicit metadata without reading ticks; application factories keep their existing behavior.
+
+- `RandomService` and `IdService` reuse the instance-owned `RandomStreams` and `IdSequence` primitives. Core-owned containers close at application shutdown. Random seed and RNG properties are read-only; use `set_seed()` rather than assigning them. The application default RNG remains randomized; its seed getter reads the actual default generator seed. Closed containers reject draws, allocations and snapshot/restore operations. Borrowed RNG objects are not revoked; do not reuse them across owners or use system randomization inside simulations.
+
 - The single pure-object `StateMachine` / `State` replaces the five legacy node-based state machine classes. Explicitly register and start, use String guards (empty allows), FIFO transitions, stable-path snapshot/restore, and weak ownership. Entity scenes no longer contain a StateMachine child: derived EntityRoot configures the machine during runtime finalization.
 - Entity command admission now distinguishes rejection from valid unhandled commands; receiver registration occurs after complete initialization. Duplicate route registrations are rejected rather than overwritten.
 - GameAction instances represent one accepted execution. ActionService validates the bound source and runner before a synchronous commit and rechecks source lifecycle before each update and completion. AbilityController requires its canonical entity source; rejected casts are not charged, accepted-then-cancelled casts do not replay/refund their committed payment.
@@ -83,7 +95,8 @@ allowed but must be listed.
   service access in `addons/mkit` against the module requires/optional declarations.
 - `make uid-check` (part of `make check`): `tools/check_script_uids.py` fails when a tracked
   script or shader has no tracked `.uid` file, or a tracked `.uid` has no source file.
-  `.gdignore` directories are exempt from the first rule only.
+  `.gdignore` directories are exempt from the missing-sidecar rule only. The same gate validates
+  tracked addon GDScript UID values for format, signed 63-bit range and uniqueness using index bytes.
 - `ServiceRegistry.is_registered_instance()`.
 - `EventService.get_subscription_count()`; lifecycle hooks for `EventService`, `QuestService`,
   `DeathLootService`, `WorldService`, `ActionService` and `SceneService`.

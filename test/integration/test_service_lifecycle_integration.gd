@@ -140,3 +140,92 @@ func test_shutdown_before_the_native_call_cancels_the_entry() -> void:
 func _try_shutdown_after_native_call(outcome: Dictionary) -> void:
 	outcome["result"] = ServiceRegistry.shutdown_owned_services()
 	outcome["owned"] = ServiceRegistry.get_owned_service_ids()
+
+
+func test_registry_shutdown_and_clear_refuse_full_nested_event_publication() -> void:
+	_boot()
+	var events := ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
+	var nonowned := Node.new()
+	add_child_autofree(nonowned)
+	assert_true(ServiceRegistry.register_service("m0.5.nonowned", nonowned))
+	var delivered: Array[String] = []
+	events.domain_event_emitted.connect(func(event: DomainEvent) -> void:
+		if event.event_type == "m0.5.outer":
+			delivered.append("signal")
+			_assert_shutdown_refused_during_publication(events, false)
+			_assert_shutdown_refused_during_publication(events, true)
+	)
+	events.subscribe("m0.5.outer", func(_event: DomainEvent) -> void:
+		delivered.append("outer_before")
+		events.emit_event("m0.5.inner")
+		delivered.append("outer_after")
+		_assert_shutdown_refused_during_publication(events, false)
+		_assert_shutdown_refused_during_publication(events, true)
+	)
+	events.subscribe("m0.5.inner", func(_event: DomainEvent) -> void:
+		delivered.append("inner")
+		_assert_shutdown_refused_during_publication(events, false)
+		_assert_shutdown_refused_during_publication(events, true)
+	)
+	events.emit_event("m0.5.outer")
+	assert_eq(delivered, ["signal", "outer_before", "inner", "outer_after"] as Array[String])
+	var event_node_id := events.get_instance_id()
+	assert_true(ServiceRegistry.shutdown_owned_services())
+	assert_false(is_instance_id_valid(event_node_id))
+	assert_same(ServiceRegistry.get_port("m0.5.nonowned"), nonowned)
+	assert_true(ServiceRegistry.clear())
+	assert_false(ServiceRegistry.has_service("m0.5.nonowned"))
+
+
+func _assert_shutdown_refused_during_publication(events: EventService, clear_all: bool) -> void:
+	var owned := ServiceRegistry.get_owned_service_ids()
+	var registered := ServiceRegistry.get_registered_service_ids()
+	var objects: Dictionary = {}
+	for id in registered:
+		objects[id] = ServiceRegistry.get_port(id)
+	var subscriptions := events.get_subscription_count()
+	var recent := events.recent_events.duplicate()
+	var parent := events.get_parent()
+	var result: bool = ServiceRegistry.clear() if clear_all else ServiceRegistry.shutdown_owned_services()
+	assert_false(result)
+	assert_push_error("events: event publication is in progress")
+	assert_eq(ServiceRegistry.get_owned_service_ids(), owned)
+	assert_eq(ServiceRegistry.get_registered_service_ids(), registered)
+	for id in registered:
+		assert_same(ServiceRegistry.get_port(id), objects[id])
+	assert_eq(events.get_subscription_count(), subscriptions)
+	assert_eq(events.recent_events, recent)
+	assert_same(events.get_parent(), parent)
+
+
+func test_simulation_event_and_rng_id_state_are_isolated_from_composed_application() -> void:
+	_boot()
+	var app_events := ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
+	var app_random := ServiceRegistry.get_port(RandomService.SERVICE_ID) as RandomService
+	var app_ids := ServiceRegistry.get_port(IdService.SERVICE_ID) as IdService
+	app_random.set_seed(41)
+	app_random.create_stream("loot", 42).randi()
+	app_ids.next_id("actor")
+	var app_rng_before := app_random.to_save_data()
+	var app_ids_before := app_ids.to_save_data()
+	var app_default_before: int = app_random.rng.state
+	var app_history := app_events.recent_events.duplicate()
+	var delivered: Array[DomainEvent] = []
+	app_events.subscribe(EventService.ANY_EVENT, func(event: DomainEvent) -> void: delivered.append(event))
+	var sim := Simulation.new(41)
+	var local: Array[DomainEvent] = []
+	sim.events.subscribe("m0.5.local", func(event: DomainEvent) -> void: local.append(event))
+	sim.random.create_stream("loot", 42).randi()
+	sim.random.randf()
+	assert_eq(sim.ids.next_id("actor"), "actor_1")
+	sim.clock.at(5, func() -> void: sim.events.emit_event("m0.5.local"))
+	sim.clock.advance(10)
+	assert_eq(local.size(), 1)
+	assert_eq(local[0].payload["sim_time_ms"], 5)
+	assert_true(delivered.is_empty())
+	assert_eq(app_events.recent_events, app_history)
+	sim.dispose()
+	assert_eq(app_random.to_save_data(), app_rng_before)
+	assert_eq(app_random.rng.state, app_default_before)
+	assert_eq(app_ids.to_save_data(), app_ids_before)
+	assert_true(ServiceRegistry.shutdown_owned_services())

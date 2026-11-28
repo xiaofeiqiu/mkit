@@ -126,3 +126,79 @@ func test_tc_er_13_any_event_subscriber_receives_all_events_once() -> void:
 	assert_eq(_received.size(), 2)
 	assert_eq((_received[0] as DomainEvent).event_type, "entity_died")
 	assert_eq((_received[1] as DomainEvent).event_type, "room_cleared")
+
+
+func test_signal_and_both_groups_are_snapshotted_before_notification() -> void:
+	var log: Array[String] = []
+	var precise := func(_event: DomainEvent) -> void: log.append("precise")
+	var replaced := func(_event: DomainEvent) -> void: log.append("replaced")
+	var late := func(_event: DomainEvent) -> void: log.append("late")
+	var wildcard := func(_event: DomainEvent) -> void: log.append("wildcard")
+	events.subscribe("x", precise)
+	events.subscribe("x", replaced)
+	events.subscribe(EventService.ANY_EVENT, precise)
+	events.subscribe(EventService.ANY_EVENT, wildcard)
+	events.domain_event_emitted.connect(func(_event: DomainEvent) -> void:
+		log.append("signal")
+		events.unsubscribe("x", replaced)
+		events.subscribe("x", replaced)
+		events.subscribe(EventService.ANY_EVENT, late)
+	, CONNECT_ONE_SHOT)
+	events.emit_event("x")
+	assert_eq(log, ["signal", "precise", "wildcard"] as Array[String])
+	log.clear()
+	events.emit_event("x")
+	assert_eq(log, ["precise", "replaced", "wildcard", "late"] as Array[String])
+
+
+func test_controlled_listener_can_retire_later_registration_before_turn() -> void:
+	var log: Array[String] = []
+	var later := func(_event: DomainEvent) -> void: log.append("later")
+	events.subscribe("x", func(_event: DomainEvent) -> void:
+		log.append("first")
+		events.unsubscribe("x", later)
+	)
+	events.subscribe("x", later)
+	events.emit_event("x")
+	assert_eq(log, ["first"] as Array[String])
+
+
+func test_cache_limit_changes_trim_existing_history() -> void:
+	events.emit_event("first")
+	events.emit_event("second")
+	events.emit_event("third")
+	events.max_recent_events = 1
+	assert_eq(events.recent_events.size(), 1)
+	assert_eq(events.recent_events[0].event_type, "third")
+	events.max_recent_events = 0
+	events.emit_event("fourth")
+	assert_true(events.recent_events.is_empty())
+
+
+func test_freed_listener_is_retired_before_dispatch() -> void:
+	var target := Node.new()
+	var listener := Callable(target, "set_name")
+	events.subscribe("x", listener)
+	assert_eq(events.get_subscription_count(), 1)
+	target.free()
+	events.emit_event("x")
+	assert_eq(events.get_subscription_count(), 0)
+
+
+
+func _record_with_tag(event: DomainEvent, tag: String, records: Array[String]) -> void:
+	records.append(tag + ":" + event.event_type)
+
+
+func test_listener_arity_admission_rejects_zero_and_two_accepts_bound_callable() -> void:
+	var log: Array[String] = []
+	events.subscribe("x", func() -> void: pass)
+	assert_push_error("EventBus.subscribe: listener must accept exactly one unbound event argument")
+	events.subscribe("x", func(_event: DomainEvent, _other: int) -> void: pass)
+	assert_push_error("EventBus.subscribe: listener must accept exactly one unbound event argument")
+	assert_eq(events.get_subscription_count(), 0)
+	events.subscribe("x", _record_with_tag.bind("bound", log))
+	events.subscribe("x", func(event: DomainEvent) -> void: log.append("plain:" + event.event_type))
+	events.emit_event("x")
+	assert_eq(log, ["bound:x", "plain:x"] as Array[String])
+	assert_eq(events.get_subscription_count(), 2)

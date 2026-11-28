@@ -261,3 +261,50 @@ func _schedule_authoritative_fixture(sim: Simulation) -> Array[Dictionary]:
 			sim.events.emit_event("step", "", "", entry)
 		)
 	return trace
+
+
+
+func test_d5_simulation_publication_gate_survives_nested_close_until_outer_exit() -> void:
+	var sim := Simulation.new(5)
+	var bus := sim.events
+	var log: Array[String] = []
+	assert_false(bus.is_publishing())
+	bus.subscribe("outer", func(_event: DomainEvent) -> void:
+		assert_true(bus.is_publishing())
+		log.append("outer")
+		assert_true(bus.emit_event("inner"))
+		assert_true(bus.is_publishing(), "nested close must not clear outer publication gate")
+		log.append("outer_exit")
+	)
+	bus.subscribe("inner", func(_event: DomainEvent) -> void:
+		assert_true(bus.is_publishing())
+		log.append("inner")
+		sim.dispose()
+		assert_true(bus.is_publishing(), "logical close cannot release active publication gate")
+	)
+	bus.subscribe(EventBus.ANY_EVENT, func(_event: DomainEvent) -> void: log.append("unexpected"))
+	assert_true(bus.emit_event("outer"))
+	assert_false(bus.is_publishing())
+	assert_true(bus.is_closed)
+	assert_eq(log, ["outer", "inner", "outer_exit"] as Array[String])
+	assert_eq(bus.get_subscription_count(), 0)
+
+
+func test_simulation_listener_arity_and_bound_callback_use_shared_admission() -> void:
+	var sim := Simulation.new(5)
+	var bus := sim.events
+	var log: Array[String] = []
+	bus.subscribe("x", func() -> void: pass)
+	assert_push_error("EventBus.subscribe: listener must accept exactly one unbound event argument")
+	bus.subscribe("x", func(_event: DomainEvent, _extra: int) -> void: pass)
+	assert_push_error("EventBus.subscribe: listener must accept exactly one unbound event argument")
+	assert_eq(bus.get_subscription_count(), 0)
+	bus.subscribe("x", _record_bound_event.bind(log))
+	assert_true(bus.emit_event("x"))
+	assert_eq(log, ["event_1"] as Array[String])
+	assert_false(bus.is_publishing())
+	sim.dispose()
+
+
+func _record_bound_event(event: DomainEvent, log: Array[String]) -> void:
+	log.append(event.event_id)

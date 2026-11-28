@@ -12,7 +12,6 @@ const SERVICE_ID: String = "events"
 const ANY_EVENT: String = EventBus.ANY_EVENT
 
 var _bus: EventBus
-var _publication_depth: int = 0
 
 ## Original application cache array and DomainEvent identities, for existing callers.
 var recent_events: Array[DomainEvent]:
@@ -48,9 +47,7 @@ func emit_domain_event(event: DomainEvent) -> void:
 	if event == null:
 		push_warning("EventService.emit_domain_event: event is null")
 		return
-	_publication_depth += 1
 	_bus._dispatch_event(event)
-	_publication_depth -= 1
 
 
 ## Construct and publish using the legacy application metadata factory.
@@ -92,11 +89,11 @@ func _notify_application(event: DomainEvent) -> void:
 
 
 func _services_shutdown_blocker() -> String:
-	return "event publication is in progress" if _publication_depth > 0 else ""
+	return "event publication is in progress" if _bus != null and _bus.is_publishing() else ""
 
 
 func _on_services_shutdown() -> void:
-	if _publication_depth > 0:
+	if _bus != null and _bus.is_publishing():
 		push_error("EventService: cannot shut down during publication")
 		return
 	if _bus != null:

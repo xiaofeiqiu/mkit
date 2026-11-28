@@ -26,6 +26,7 @@ var _clock: SimulationClock
 var _ids: IdSequence
 var _simulation_mode: bool = false
 var _closed: bool = false
+var _publication_depth: int = 0
 var _max_recent_events: int = 100
 
 ## True after irreversible close.
@@ -106,12 +107,17 @@ func emit_event(event_type: String, source_id: String = "", target_id: String = 
 	return true
 
 
-## Subscribe a listener. Duplicate registration of the same Callable for a type is a no-op.
+## Subscribe a valid Callable with exactly one effective unbound event argument.
+## Bound Callables are supported; the argument must accept DomainEvent.
+## Duplicate registration of the same Callable for a type is a no-op.
 func subscribe(event_type: String, callable: Callable) -> void:
 	if not _require_open():
 		return
 	if event_type.is_empty() or not callable.is_valid():
 		push_warning("EventBus.subscribe: invalid event_type or callable")
+		return
+	if not _valid_listener(callable):
+		push_error("EventBus.subscribe: listener must accept exactly one unbound event argument")
 		return
 	if _find_registration(event_type, callable) != null:
 		return
@@ -132,6 +138,12 @@ func unsubscribe(event_type: String, callable: Callable) -> void:
 ## True only while the listener is registered for this event type.
 func is_subscribed(event_type: String, callable: Callable) -> bool:
 	return not _closed and _find_registration(event_type, callable) != null
+
+
+## True throughout synchronous dispatch, including native notification, nested
+## publication, and any remaining active callback after logical close.
+func is_publishing() -> bool:
+	return _publication_depth > 0
 
 
 ## Number of registrations, including separate precise and wildcard registrations.
@@ -165,6 +177,10 @@ func _require_open() -> bool:
 	return true
 
 
+func _valid_listener(callback: Callable) -> bool:
+	return callback.is_valid() and callback.get_argument_count() == 1
+
+
 func _find_registration(event_type: String, callable: Callable) -> Registration:
 	var group: Array = _subscribers.get(event_type, [])
 	for registration: Registration in group:
@@ -190,6 +206,7 @@ func _trim_cache() -> void:
 func _dispatch_event(event: DomainEvent) -> void:
 	if not _require_open():
 		return
+	_publication_depth += 1
 	# Freeze both groups before notification. Retired registration identities cannot
 	# rejoin a snapshot, even if their original Callable was immediately re-subscribed.
 	var snapshot: Array = []
@@ -203,17 +220,18 @@ func _dispatch_event(event: DomainEvent) -> void:
 	var delivered: Array[Callable] = []
 	for registration: Registration in snapshot:
 		if _closed:
-			return
+			break
 		if not registration.active:
 			continue
 		var callback: Callable = registration.callback
-		if not callback.is_valid():
+		if not _valid_listener(callback):
 			_remove_registration(registration)
 			continue
 		if delivered.has(callback):
 			continue
 		delivered.append(callback)
 		callback.call(_copy_event(event) if _simulation_mode else event)
+	_publication_depth -= 1
 
 
 func _copy_event(event: DomainEvent) -> DomainEvent:

@@ -181,6 +181,8 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 
 手动 headless 驱动使用 advance 或 run_until；两者共享同一单任务执行路径。run_until 的非负时间/任务预算按入口计算，直接跳到下一任务时刻，不空跑帧。D1 已由项目负责人批准：StopReason 包含 CONDITION_MET、PAUSED、IDLE、TIME_LIMIT、TASK_LIMIT、SAME_TIME_LIMIT、INVALID_CALL、DISPOSED。只有 CONDITION_MET 代表目标条件达成。合法运行中的检查优先级为销毁 → sticky fault → stop 条件 → 暂停/中断 → 空队列 → 下一任务超出 inclusive horizon → task budget。非法参数、无效谓词、重入或缺少推进权报错返回 INVALID_CALL；对已销毁的 clock 调用报错返回 DISPOSED。stop 为无参、只读、返回 bool 的谓词；销毁后不再调用它。
 
+**D5 安全退出与执行门禁**：clock.is_advancing() 从合法外层 advance/run_until 入口覆盖任务、谓词与同步 advance_completed 交接；无效/重入调用不产生通知。交接前捕获返回值、完成时间与诊断写入，busy 保持到交接返回。授权 owner 可以取消、解绑、dispose；普通观察者只读，交接不执行任务、不新增调度或暂停变更、不允许重新推进/绑定。关闭中的旧 clock 保留只读 sticky fault 快照（reason/now_ms/due_ms/task_id/order），通过 get_fault_diagnostic() 返回独立值；关闭后释放交接连接。EventBus.is_publishing() 由共享发布深度派生，覆盖应用原生通知、可控 listener、嵌套及 close 后未返回的活跃栈；Registry blocker 使用同一事实来源。RealtimeDriver.is_processing() 覆盖整个 process 与退出写回，禁止忙时换绑/倍速修改，保留授权即时撤权。游戏外部控制还需检查业务、machine 和所有相关核心门禁，不直接暴露写入口；MKit 不承担业务终止规则。失效任务在时间 horizon 内同步退休但不调用、不跳时、不占执行预算或同刻 cap；仅实际调用计数。EventBus listener 的有效未绑定参数数量须为 1，保留合法 bind 形式。
+
 ## 应用事件与模拟事件
 
 `EventService` 保留 Node、原生信号及应用事件对象身份，持有唯一的 `EventBus` 分发实现；`Simulation` 则持有绑定本地时钟和 ID 的 EventBus，不使用应用服务。精确类型订阅先于通配；两组在原生通知前固定快照。退订或关闭立即使尚未调用的登记失效。应用发布的同步嵌套栈内，Registry shutdown / clear 通过已有 blocker 原子拒绝，退出后由 owner 显式重试。

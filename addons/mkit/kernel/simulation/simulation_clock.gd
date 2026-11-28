@@ -22,6 +22,16 @@ enum StopReason {
 	DISPOSED, ## The clock was permanently closed before or during this run.
 }
 
+## One synchronous lifecycle handoff per admitted outer advance/run_until operation.
+## Tasks and predicates have returned, the result is fixed, and is_advancing() stays true.
+## The authorized owner may disconnect, cancel, unbind or dispose here. Other observers
+## are read-only; do not start gameplay, publish authoritative events or reenter advancement.
+## Connections are released at close, or after this final handoff if closing in flight.
+signal advance_completed
+
+## Internal outcomes distinguish execution budgets from retiring an invalid queue record.
+enum _StepResult { EXECUTED, RETIRED_INVALID, TASK_LIMIT, SAME_TIME_LIMIT }
+
 class TaskRecord:
 	extends RefCounted
 	var id: int
@@ -45,6 +55,8 @@ var _tasks_at_now: int = 0
 var _pause_reasons: Dictionary = {}
 var _pause_revision: int = 0
 var _advancing: bool = false
+var _completing: bool = false
+var _fault_diagnostic: Dictionary = {}
 var _interrupted: bool = false
 var _driver_ref: WeakRef
 var _binding_token: int = 0
@@ -137,7 +149,7 @@ func run_until(stop: Callable, max_ms: int, max_tasks: int) -> StopReason:
 	_advancing = true
 	_interrupted = false
 	var reason: StopReason = _run_until(stop, _now_ms + max_ms, max_tasks)
-	_advancing = false
+	_finish_advance()
 	return reason
 
 
@@ -147,22 +159,24 @@ func _valid_stop(stop: Callable) -> bool:
 
 func _run_until(stop: Callable, horizon: int, max_tasks: int) -> StopReason:
 	var executed: int = 0
+	var check_stop: bool = true
 	# A disposed or faulted clock must not evaluate a potentially released owner.
 	while not _closed and not is_faulted():
-		if not _valid_stop(stop):
-			push_error("SimulationClock: run_until predicate is no longer valid")
-			return StopReason.INVALID_CALL
-		var satisfied: Variant = stop.call()
-		# Disposal and sticky fault outrank the result, including a true predicate.
-		if _closed:
-			return StopReason.DISPOSED
-		if is_faulted():
-			return StopReason.SAME_TIME_LIMIT
-		if typeof(satisfied) != TYPE_BOOL:
-			push_error("SimulationClock: run_until predicate must return bool")
-			return StopReason.INVALID_CALL
-		if satisfied:
-			return StopReason.CONDITION_MET
+		if check_stop:
+			if not _valid_stop(stop):
+				push_error("SimulationClock: run_until predicate is no longer valid")
+				return StopReason.INVALID_CALL
+			var satisfied: Variant = stop.call()
+			# Disposal and sticky fault outrank the result, including a true predicate.
+			if _closed:
+				return StopReason.DISPOSED
+			if is_faulted():
+				return StopReason.SAME_TIME_LIMIT
+			if typeof(satisfied) != TYPE_BOOL:
+				push_error("SimulationClock: run_until predicate must return bool")
+				return StopReason.INVALID_CALL
+			if satisfied:
+				return StopReason.CONDITION_MET
 		if _interrupted or is_paused():
 			return StopReason.PAUSED
 		if _heap.is_empty():
@@ -170,11 +184,18 @@ func _run_until(stop: Callable, horizon: int, max_tasks: int) -> StopReason:
 		if _heap[0].due_ms > horizon:
 			_move_to(horizon)
 			return StopReason.TIME_LIMIT
-		if executed >= max_tasks:
-			return StopReason.TASK_LIMIT
-		if not _execute_next():
-			return StopReason.SAME_TIME_LIMIT
-		executed += 1
+		var step: _StepResult = _execute_next(executed < max_tasks)
+		match step:
+			_StepResult.TASK_LIMIT:
+				return StopReason.TASK_LIMIT
+			_StepResult.SAME_TIME_LIMIT:
+				return StopReason.SAME_TIME_LIMIT
+			_StepResult.EXECUTED:
+				executed += 1
+				check_stop = true
+			_StepResult.RETIRED_INVALID:
+				# Retirement did not invoke a task or change the logical time.
+				check_stop = false
 	# Loop exit is only possible on permanent disposal or a sticky same-time fault.
 	return StopReason.DISPOSED if _closed else StopReason.SAME_TIME_LIMIT
 
@@ -209,9 +230,21 @@ func is_paused() -> bool:
 	return not _pause_reasons.is_empty()
 
 
-## True when the sticky same-time limit fault has been entered.
+## True for the complete admitted outer operation, including its exit handoff.
+## Independent of pause/fault state and remains true through in-flight disposal.
+func is_advancing() -> bool:
+	return _advancing
+
+
+## True when the sticky same-time limit fault has been entered, even after close.
 func is_faulted() -> bool:
-	return _pause_reasons.has(_FAULT)
+	return not _fault_diagnostic.is_empty()
+
+
+## Independent value-only snapshot of the first sticky fault, or an empty dictionary.
+## Includes reason, now_ms, due_ms, task_id and order; retained after disposal.
+func get_fault_diagnostic() -> Dictionary:
+	return _fault_diagnostic.duplicate()
 
 
 func _can_add(base: int, delta: int) -> bool:
@@ -236,7 +269,7 @@ func _owns_active_scope(scope: TaskScope) -> bool:
 
 
 func _create_child(parent: TaskScope) -> TaskScope:
-	if _closed or not _owns_active_scope(parent):
+	if _closed or _completing or is_faulted() or not _owns_active_scope(parent):
 		push_error("SimulationClock: invalid or closed parent scope")
 		return null
 	var scope := TaskScope.new(self, parent)
@@ -247,6 +280,8 @@ func _create_child(parent: TaskScope) -> TaskScope:
 func _schedule(due: int, period: int, callback: Callable, scope: TaskScope, order: int) -> TaskHandle:
 	if _closed:
 		return _invalid_handle("clock is closed")
+	if _completing or is_faulted():
+		return _invalid_handle("cannot schedule during exit handoff or sticky fault")
 	if due < _now_ms:
 		return _invalid_handle("cannot schedule in the past")
 	if not callback.is_valid() or callback.get_argument_count() != 0:
@@ -316,7 +351,7 @@ func _cancel_scope(scope: TaskScope) -> void:
 
 
 func _valid_pause_reason(reason: StringName) -> bool:
-	if _closed or reason == &"" or reason == _FAULT:
+	if _closed or _completing or reason == &"" or reason == _FAULT:
 		push_error("SimulationClock: invalid pause reason or closed clock")
 		return false
 	return true
@@ -336,43 +371,56 @@ func _move_to(time_ms: int) -> void:
 		_tasks_at_now = 0
 
 
-func _execute_next() -> bool:
+# Shared indexed-heap selection and execution for both advancement modes.
+# Invalid head records are retired within the time horizon before checking the
+# execution budget or same-time cap. They invoke no callback and advance no time.
+func _execute_next(can_execute: bool = true) -> _StepResult:
 	var record := _heap[0]
-	_move_to(record.due_ms)
-	if _tasks_at_now >= _max_tasks_per_time:
-		if _pause_reasons.is_empty():
-			_bump_pause_revision()
-		_pause_reasons[_FAULT] = true
-		_interrupted = true
-		push_error("SimulationClock: same-time task limit at %d order=%d task=%d" % [record.due_ms, record.order, record.id])
-		return false
-	_tasks_at_now += 1
-	_heap_remove(0)
 	var callback: Callable = record.callback
 	if not callback.is_valid() or callback.get_argument_count() != 0:
 		push_error("SimulationClock: task callback is no longer valid")
 		_cancel_task(record.id)
-		return true
+		return _StepResult.RETIRED_INVALID
+	if not can_execute:
+		return _StepResult.TASK_LIMIT
+	_move_to(record.due_ms)
+	if _tasks_at_now >= _max_tasks_per_time:
+		if _pause_reasons.is_empty():
+			_bump_pause_revision()
+		# Latch value-only diagnostics before any notification or error logging.
+		_fault_diagnostic = {
+			"reason": "same_time_limit",
+			"now_ms": _now_ms,
+			"due_ms": record.due_ms,
+			"task_id": record.id,
+			"order": record.order,
+		}
+		_pause_reasons[_FAULT] = true
+		_interrupted = true
+		push_error("SimulationClock: same-time task limit at %d order=%d task=%d" % [record.due_ms, record.order, record.id])
+		return _StepResult.SAME_TIME_LIMIT
+	_tasks_at_now += 1
+	_heap_remove(0)
 	callback.call()
 	# Cancellation or disposal may have retired this record synchronously.
 	if not _tasks.has(record.id):
-		return true
+		return _StepResult.EXECUTED
 	if record.period_ms == 0:
 		_cancel_task(record.id)
-		return true
+		return _StepResult.EXECUTED
 	if not _can_add(record.due_ms, record.period_ms) or _last_seq == _MAX_INT:
 		push_error("SimulationClock: periodic due time or queue sequence overflow")
 		_cancel_task(record.id)
-		return true
+		return _StepResult.EXECUTED
 	if not record.callback.is_valid() or record.callback.get_argument_count() != 0:
 		push_error("SimulationClock: periodic callback is no longer valid")
 		_cancel_task(record.id)
-		return true
+		return _StepResult.EXECUTED
 	record.due_ms += record.period_ms
 	_last_seq += 1
 	record.enqueue_seq = _last_seq
 	_heap_push(record)
-	return true
+	return _StepResult.EXECUTED
 
 
 func _advance(delta_ms: int, owner: Object, token: int) -> int:
@@ -382,21 +430,36 @@ func _advance(delta_ms: int, owner: Object, token: int) -> int:
 	if not _authorized(owner, token):
 		push_error("SimulationClock: advance without current driver authority")
 		return 0
-	if is_paused():
-		return 0
 	var initial: int = _now_ms
 	var target: int = initial + delta_ms
 	_advancing = true
 	_interrupted = false
-	while not _heap.is_empty() and _heap[0].due_ms <= target:
-		if not _execute_next():
-			break
-		if _closed or _interrupted or is_paused() or not _authorized(owner, token):
+	while not _closed and not _interrupted and not is_paused() and _authorized(owner, token) and not _heap.is_empty() and _heap[0].due_ms <= target:
+		if _execute_next() == _StepResult.SAME_TIME_LIMIT:
 			break
 	if not _closed and not _interrupted and not is_paused() and _authorized(owner, token):
 		_move_to(target)
+	var advanced: int = _now_ms - initial
+	_finish_advance()
+	return advanced
+
+
+# Both public modes and the authorized real-time path use exactly this tail.
+# No task, predicate or time write follows notification; only release the busy gate.
+func _finish_advance() -> void:
+	_completing = true
+	advance_completed.emit()
+	if _closed:
+		_disconnect_completion_listeners()
+	_completing = false
 	_advancing = false
-	return _now_ms - initial
+
+
+func _disconnect_completion_listeners() -> void:
+	for connection: Dictionary in advance_completed.get_connections():
+		var callback: Callable = connection["callable"]
+		if advance_completed.is_connected(callback):
+			advance_completed.disconnect(callback)
 
 
 func _current_driver() -> Object:
@@ -438,6 +501,9 @@ func _close() -> void:
 	_binding_token = 0
 	_cancel_scope(_root_scope)
 	_pause_reasons.clear()
+	# In-flight close retains only the final handoff until the active stack exits.
+	if not _advancing:
+		_disconnect_completion_listeners()
 
 
 func _less(a: TaskRecord, b: TaskRecord) -> bool:

@@ -528,3 +528,159 @@ func test_run_until_invalidated_predicate_is_reported_without_running_later_task
 	assert_eq(clock.run_until(_never_stop, 1, 1), SimulationClock.StopReason.IDLE)
 	assert_eq(log, [5, 6] as Array[int])
 	clock._close()
+
+
+
+func test_retired_invalid_tasks_do_not_consume_same_time_or_run_budget() -> void:
+	for use_run_until: bool in [false, true]:
+		var clock := SimulationClock.new(1)
+		var target := Node.new()
+		var invalid := clock.at(0, Callable(target, "get_instance_id"))
+		var called: Array[int] = []
+		var valid := clock.at(0, func() -> void: called.append(clock.now_ms))
+		target.free()
+		if use_run_until:
+			assert_eq(clock.run_until(_never_stop, 0, 1), SimulationClock.StopReason.IDLE)
+		else:
+			assert_eq(clock.advance(0), 0)
+		assert_push_error("SimulationClock: task callback is no longer valid")
+		assert_eq(called, [0] as Array[int])
+		assert_false(invalid.is_pending())
+		assert_false(valid.is_pending())
+		assert_false(clock.is_faulted())
+		assert_true(clock.get_fault_diagnostic().is_empty())
+		clock._close()
+
+
+func test_invalid_retirement_after_budget_exhausted_does_not_jump_or_recheck_predicate() -> void:
+	var clock := SimulationClock.new(1)
+	var checks: Array[int] = []
+	var called: Array[int] = []
+	clock.at(3, func() -> void: called.append(3))
+	var dead := Node.new()
+	var invalid := clock.at(5, Callable(dead, "get_instance_id"))
+	clock.at(7, func() -> void: called.append(7))
+	dead.free()
+	var stop := func() -> bool:
+		checks.append(clock.now_ms)
+		return false
+	assert_eq(clock.run_until(stop, 10, 1), SimulationClock.StopReason.TASK_LIMIT)
+	assert_push_error("SimulationClock: task callback is no longer valid")
+	assert_eq(clock.now_ms, 3)
+	assert_eq(clock.next_due_ms(), 7)
+	assert_eq(checks, [0, 3] as Array[int])
+	assert_eq(called, [3] as Array[int])
+	assert_false(invalid.is_pending())
+	assert_eq(clock.run_until(_never_stop, 4, 1), SimulationClock.StopReason.IDLE)
+	assert_eq(called, [3, 7] as Array[int])
+	clock._close()
+
+
+func test_invalid_head_does_not_advance_time_with_zero_execution_budget() -> void:
+	var clock := SimulationClock.new()
+	var target := Node.new()
+	var invalid := clock.at(5, Callable(target, "get_instance_id"))
+	target.free()
+	assert_eq(clock.run_until(_never_stop, 4, 0), SimulationClock.StopReason.TIME_LIMIT)
+	assert_eq(clock.now_ms, 4)
+	assert_true(invalid.is_pending())
+	assert_eq(clock.run_until(_never_stop, 1, 0), SimulationClock.StopReason.IDLE)
+	assert_push_error("SimulationClock: task callback is no longer valid")
+	assert_eq(clock.now_ms, 4)
+	assert_false(invalid.is_pending())
+	clock._close()
+
+
+func test_d5_completion_busy_gate_and_result_capture_for_manual_modes() -> void:
+	var clock := SimulationClock.new()
+	var log: Array[String] = []
+	clock.advance_completed.connect(func() -> void:
+		assert_true(clock.is_advancing())
+		log.append("tail:%d" % clock.now_ms)
+		assert_eq(clock.advance(0), 0)
+		assert_push_error("SimulationClock: invalid or reentrant advance")
+		assert_eq(clock.run_until(_never_stop, 0, 0), SimulationClock.StopReason.INVALID_CALL)
+		assert_push_error("SimulationClock: invalid or reentrant run_until")
+		assert_false(clock.after(0, func() -> void: pass).is_pending())
+		assert_push_error("SimulationClock: cannot schedule during exit handoff or sticky fault")
+	)
+	assert_false(clock.is_advancing())
+	clock.at(3, func() -> void:
+		assert_true(clock.is_advancing())
+		log.append("task")
+	)
+	assert_eq(clock.advance(4), 4)
+	assert_false(clock.is_advancing())
+	assert_eq(log, ["task", "tail:4"] as Array[String])
+	clock.pause(&"ui")
+	assert_eq(clock.advance(10), 0)
+	assert_false(clock.is_advancing())
+	assert_eq(clock.run_until(_never_stop, 5, 0), SimulationClock.StopReason.PAUSED)
+	clock.resume(&"ui")
+	assert_eq(clock.run_until(func() -> bool:
+		assert_true(clock.is_advancing())
+		log.append("stop")
+		return true
+	, 0, 0), SimulationClock.StopReason.CONDITION_MET)
+	assert_eq(log, ["task", "tail:4", "tail:4", "tail:4", "stop", "tail:4"] as Array[String])
+	assert_false(clock.is_advancing())
+	assert_eq(clock.advance(-1), 0)
+	assert_push_error("SimulationClock: invalid or reentrant advance")
+	assert_eq(log.size(), 6)
+	clock._close()
+	assert_true(clock.advance_completed.get_connections().is_empty())
+
+
+func test_d5_sticky_fault_diagnostic_and_safe_dispose_preserve_run_result() -> void:
+	var sim := Simulation.new(7, 1)
+	var clock := sim.clock
+	var bus := sim.events
+	var calls: Array[int] = []
+	var diagnostics: Array[Dictionary] = []
+	clock.at(5, func() -> void: calls.append(1))
+	clock.at(5, func() -> void: calls.append(2), null, 3)
+	clock.advance_completed.connect(func() -> void:
+		assert_true(clock.is_advancing())
+		assert_false(bus.is_publishing())
+		assert_true(clock.is_faulted())
+		var snapshot := clock.get_fault_diagnostic()
+		assert_eq(snapshot, {"reason": "same_time_limit", "now_ms": 5, "due_ms": 5, "task_id": 2, "order": 3})
+		diagnostics.append(snapshot.duplicate())
+		snapshot["now_ms"] = -1
+		assert_eq(clock.get_fault_diagnostic()["now_ms"], 5)
+		sim.dispose()
+		assert_true(clock.is_advancing())
+		assert_true(clock.is_closed)
+	)
+	assert_eq(clock.run_until(_never_stop, 100, 10), SimulationClock.StopReason.SAME_TIME_LIMIT)
+	assert_push_error("SimulationClock: same-time task limit")
+	assert_eq(calls, [1] as Array[int])
+	assert_eq(diagnostics.size(), 1)
+	assert_true(sim.is_disposed)
+	assert_false(clock.is_advancing())
+	assert_true(clock.is_faulted())
+	assert_eq(clock.get_fault_diagnostic(), diagnostics[0])
+	assert_true(clock.advance_completed.get_connections().is_empty())
+	assert_eq(clock.run_until(_never_stop, 1, 1), SimulationClock.StopReason.DISPOSED)
+	assert_push_error("SimulationClock: run_until on disposed clock")
+	assert_eq(diagnostics.size(), 1)
+
+
+func test_d5_dispose_from_task_keeps_final_handoff_and_does_not_call_predicate_again() -> void:
+	var sim := Simulation.new(4)
+	var clock := sim.clock
+	var log: Array[String] = []
+	clock.advance_completed.connect(func() -> void:
+		assert_true(clock.is_advancing())
+		assert_true(clock.is_closed)
+		log.append("tail")
+	)
+	clock.at(7, func() -> void:
+		log.append("task")
+		sim.dispose()
+		assert_true(clock.is_advancing())
+	)
+	assert_eq(clock.advance(100), 7)
+	assert_eq(log, ["task", "tail"] as Array[String])
+	assert_false(clock.is_advancing())
+	assert_true(clock.advance_completed.get_connections().is_empty())

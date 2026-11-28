@@ -62,8 +62,17 @@ func unbind() -> void:
 		current.clock._unbind_driver(self, token)
 
 
-## Accept only finite positive speed multipliers; pause through the clock's reason set.
+## True for the entire admitted _process call, including old-binding exit writes.
+func is_processing() -> bool:
+	return _processing_frame
+
+
+## Accept only finite positive speed multipliers outside an active process.
+## Pause through the clock's reason set; trusted unbind remains immediately available.
 func set_speed(multiplier: float) -> bool:
+	if _processing_frame:
+		push_error("RealtimeDriver: cannot change speed during process")
+		return false
 	if not is_finite(multiplier) or multiplier <= 0.0:
 		push_error("RealtimeDriver: speed must be finite and positive")
 		return false
@@ -91,6 +100,12 @@ func _process(delta: float) -> void:
 	if _processing_frame:
 		push_error("RealtimeDriver: reentrant frame")
 		return
+	_processing_frame = true
+	_process_frame(delta)
+	_processing_frame = false
+
+
+func _process_frame(delta: float) -> void:
 	var current := simulation
 	if current == null:
 		_clear_binding()
@@ -122,9 +137,7 @@ func _process(delta: float) -> void:
 	if not clock._can_add(clock.now_ms, budget):
 		push_error("RealtimeDriver: logical target overflow")
 		return
-	_processing_frame = true
 	var advanced: int = clock._advance(budget, self, token)
-	_processing_frame = false
 	# Do not write an old frame into a revoked/disposed binding, even if the
 	# returned integer happened to equal the requested budget.
 	if _token != token or not clock._driver_matches(self, token) or simulation != current:

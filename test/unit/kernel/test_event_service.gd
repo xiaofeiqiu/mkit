@@ -183,3 +183,22 @@ func test_freed_listener_is_retired_before_dispatch() -> void:
 	target.free()
 	events.emit_event("x")
 	assert_eq(events.get_subscription_count(), 0)
+
+
+
+func _record_with_tag(event: DomainEvent, tag: String, records: Array[String]) -> void:
+	records.append(tag + ":" + event.event_type)
+
+
+func test_listener_arity_admission_rejects_zero_and_two_accepts_bound_callable() -> void:
+	var log: Array[String] = []
+	events.subscribe("x", func() -> void: pass)
+	assert_push_error("EventBus.subscribe: listener must accept exactly one unbound event argument")
+	events.subscribe("x", func(_event: DomainEvent, _other: int) -> void: pass)
+	assert_push_error("EventBus.subscribe: listener must accept exactly one unbound event argument")
+	assert_eq(events.get_subscription_count(), 0)
+	events.subscribe("x", _record_with_tag.bind("bound", log))
+	events.subscribe("x", func(event: DomainEvent) -> void: log.append("plain:" + event.event_type))
+	events.emit_event("x")
+	assert_eq(log, ["bound:x", "plain:x"] as Array[String])
+	assert_eq(events.get_subscription_count(), 2)

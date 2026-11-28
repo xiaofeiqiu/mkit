@@ -8,6 +8,8 @@ allowed but must be listed.
 
 ### Breaking
 
+- Owner-approved D5: expose clock advancement, shared bus publication and driver processing guards, immutable sticky-fault diagnostics and one synchronous `advance_completed` handoff at the end of every admitted outer clock operation. Preserve result and ownership through teardown; reject reentry and speed changes during driver processing. Retire invalid scheduled callbacks without consuming execution budgets; reject event listeners without one effective unbound event argument.
+
 - Owner-approved D1: `SimulationClock.run_until()` provides bounded event-driven execution with eight distinct `StopReason` values. `INVALID_CALL` distinguishes invalid invocations and predicates from budget exhaustion; `DISPOSED` distinguishes irreversible disposal from pause. Only `CONDITION_MET` is successful condition completion.
 
 - SimulationClock owns an integer-millisecond indexed task heap, nested cancellation scopes, and pause revisions. RealtimeDriver obtains one exclusive binding and translates accepted frame time to the same clock advance path; no frame-time debt or shared simulation service is introduced.

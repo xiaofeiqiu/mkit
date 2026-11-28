@@ -18,7 +18,7 @@ class TestSceneRouter:
 	extends SceneService
 	var host: Node = null
 
-	func change_scene(scene_path: String) -> bool:
+	func change_scene(scene_path: String, _boot_entry: bool = false) -> bool:
 		if scene_path == "" or host == null:
 			scene_change_failed.emit(scene_path, "invalid")
 			return false
@@ -56,9 +56,13 @@ func test_tc_int_world_01_portal_navigation_places_player_and_advances_quest() -
 	_save_village_scene()
 	_save_field_scene()
 
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := IntTestHelpers.make_bootstrap(["world", "quest", "progression"])
 	bootstrap.resource_databases = [_make_database()]
 	bootstrap.save_path = SAVE_PATH
+	bootstrap.replacements = [
+		IntTestHelpers.module_with("scenes", SceneService.SERVICE_ID, TestSceneRouter),
+		IntTestHelpers.module_with("audio", AudioService.SERVICE_ID, AudioProbe),
+	]
 	add_child_autofree(bootstrap)
 
 	var content := ServiceRegistry.get_port("content") as ContentService
@@ -73,20 +77,13 @@ func test_tc_int_world_01_portal_navigation_places_player_and_advances_quest() -
 	var host := Node2D.new()
 	host.name = "WorldHost"
 	add_child_autofree(host)
-	var router := TestSceneRouter.new()
+	var router := ServiceRegistry.get_port("scenes") as TestSceneRouter
 	router.host = host
-	add_child_autofree(router)
-	ServiceRegistry.unregister_service("scenes")
-	ServiceRegistry.register_service("scenes", router)
-
-	var audio := AudioProbe.new()
-	add_child_autofree(audio)
-	ServiceRegistry.unregister_service("audio")
-	ServiceRegistry.register_service("audio", audio)
+	var audio := ServiceRegistry.get_port("audio") as AudioProbe
 
 	var world := ServiceRegistry.get_port("world") as WorldService
 	assert_not_null(world)
-	world.scene_router = null
+	assert_eq(world.scene_router, router, "WorldService uses the composed router")
 
 	var player := _make_player()
 	var inventory := player.get_node("Controllers/InventoryController") as InventoryController

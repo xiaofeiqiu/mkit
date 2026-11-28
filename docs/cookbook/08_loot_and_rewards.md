@@ -197,7 +197,7 @@ func _on_choosing_reward(options: Array[RewardOption]) -> void:
 | `loot_table_ids` | `["loot.field_beast"]` |
 | `stop_after_match` | `false` |
 
-`ModuleBootstrap` 默认注册 `DeathLootService`。敌人死亡时：
+组合 `death_loot` 模块后会创建 `DeathLootService`。敌人死亡时：
 
 ```text
 HealthComponent.die()

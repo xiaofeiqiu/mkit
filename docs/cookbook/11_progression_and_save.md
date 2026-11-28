@@ -16,7 +16,7 @@
 | 创建 `ExperienceCurve` (.tres) 定义升级阈值 | `ExperienceComponent.add_xp()` 累计、跨级、发 `level_up` |
 | 监听 `entity_died`，给玩家 `add_xp()` | — |
 | 给玩家挂 `EntitySaveAgent`，设置稳定 `entity_id` | `SaveService` 收集 `Saveable` 到 `roots`，收集 `EntitySaveAgent` 到 `entities`，并写入 scope 用于缺场景树恢复 |
-| 按键调 `save_game()` / `load_game()` | `GameBootstrap` 启动时若有存档自动 `load_game()` |
+| 按键调 `save_game()` / `load_game()` | `GameBootstrap` 启动时（`load_profile_on_boot` 为真）若有存档自动 `load_game()` |
 
 ## 本篇路径
 
@@ -202,7 +202,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 ### 步骤 6：启动自动载入
 
-无需额外代码：`GameBootstrap._load_profile()` 在 boot 流程里，若 `save.save_path` 文件存在就自动 `load_game(tree.root)`。所以下次启动游戏，进度自动回到上次存档点。
+无需额外代码：`load_profile_on_boot` 为真（默认）时，boot 流程在内容校验之后读档：若 `save.save_path` 文件存在就自动 `load_game(tree.root)`；读档结果为 `blocked`（主档与备份都无法读取）时启动失败。所以下次启动游戏，进度自动回到上次存档点。
 
 ## 运行验证
 

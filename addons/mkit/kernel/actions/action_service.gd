@@ -12,15 +12,26 @@ signal action_started(action: GameAction)
 signal action_completed(action: GameAction)
 ## 当 `ActionService` 发生 `action cancelled` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal action_cancelled(action: GameAction, reason: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `ActionService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `ActionService`。
 const SERVICE_ID: String = "actions"
 ## ActionService 当前推进中的动作实例；动作完成或取消后会从列表移除。
 var active_actions: Array[GameAction] = []
 var _time: TimeService = null
 
 
-func _on_services_ready() -> void:
-	_resolve_time_service()
+## 初始化钩子：取得 TimeService（core）；缺失时返回 `ERR_UNCONFIGURED`。
+func _on_services_ready() -> Error:
+	_time = ServiceRegistry.get_port(TimeService.SERVICE_ID) as TimeService
+	return OK if _time != null else ERR_UNCONFIGURED
+
+
+## 关闭钩子：断开并清空进行中的动作（不执行取消效果），释放缓存的 TimeService；任何状态下都可以安全调用。
+func _on_services_shutdown() -> void:
+	for action in active_actions:
+		if action != null and action.cancelled.is_connected(_on_action_cancelled):
+			action.cancelled.disconnect(_on_action_cancelled)
+	active_actions.clear()
+	_time = null
 
 
 ## 启动 GameAction 并加入 active_actions；会连接取消信号、调用 action.start() 并发 `action_started`。

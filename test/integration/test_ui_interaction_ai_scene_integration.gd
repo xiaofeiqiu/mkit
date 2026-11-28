@@ -136,21 +136,21 @@ func test_tc_int_ui_03_scene_router_emits_success_and_failure_paths() -> void:
 	assert_signal_emitted_with_parameters(router, "scene_change_failed", ["", "empty_scene_path"])
 
 	assert_true(router.change_scene(SCENE_TARGET_PATH))
-	assert_eq(router.current_scene_path, SCENE_TARGET_PATH)
+	assert_true(router.is_transition_pending())
 	assert_signal_emitted_with_parameters(
 		router, "scene_change_requested", [SCENE_TARGET_PATH]
 	)
-	assert_signal_emitted_with_parameters(router, "scene_changed", [SCENE_TARGET_PATH])
-	for _i in 2:
-		await get_tree().process_frame
-	_cleanup_current_scene()
-
-	router.transition_locked = true
+	assert_signal_not_emitted(router, "scene_changed")
 	assert_false(router.change_scene(SCENE_TARGET_PATH))
 	assert_signal_emitted_with_parameters(
-		router, "scene_change_failed", [SCENE_TARGET_PATH, "transition_locked"]
+		router, "scene_change_failed", [SCENE_TARGET_PATH, "transition_pending"]
 	)
-	router.transition_locked = false
+	await wait_for_signal(router.scene_changed, 2.0)
+	assert_false(router.is_transition_pending())
+	assert_eq(router.current_scene_path, SCENE_TARGET_PATH)
+	assert_signal_emit_count(router, "scene_changed", 1)
+	assert_eq(get_tree().current_scene.name, "SceneRouterTarget")
+	_cleanup_current_scene()
 
 
 func test_tc_int_ui_04_modal_ui_pauses_and_closes_to_resume_time() -> void:
@@ -186,8 +186,8 @@ func test_tc_int_ui_05_ui_manager_registers_ui_service() -> void:
 	assert_eq(ServiceRegistry.get_port("ui"), ui)
 
 
-func _boot_runtime() -> ModuleBootstrap:
-	var bootstrap := ModuleBootstrap.new()
+func _boot_runtime() -> GameBootstrap:
+	var bootstrap := IntTestHelpers.make_bootstrap()
 	bootstrap.save_path = SAVE_PATH
 	add_child_autofree(bootstrap)
 	return bootstrap

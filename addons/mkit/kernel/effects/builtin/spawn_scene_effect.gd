@@ -11,6 +11,7 @@ extends GameEffect
 ## 是否把生成场景放在上下文 target 的位置；关闭时使用 source 或效果自身约定的位置。
 @export var spawn_at_target: bool = false
 ## 是否优先通过 PoolService 复用场景实例；关闭时直接实例化新节点。
+## pool 是 effects 模块的可选依赖（等价回退）：没有组合 pool 时直接实例化，生成结果相同，只是不复用实例。
 @export var use_pool: bool = false
 
 
@@ -22,7 +23,7 @@ func _apply_impl(context: GameplayContext) -> EffectResult:
 	if tree == null or tree.current_scene == null:
 		return EffectResult.fail(effect_id, "no_scene_tree")
 	var pool: PoolService = null
-	if use_pool:
+	if use_pool and ServiceRegistry.has_service(PoolService.SERVICE_ID):
 		pool = ServiceRegistry.get_port(PoolService.SERVICE_ID) as PoolService
 	var instance := _create_spawn_instance(tree.current_scene, pool)
 	if instance == null:

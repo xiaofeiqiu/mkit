@@ -14,7 +14,7 @@ signal load_completed(path: String)
 signal save_failed(path: String, reason: String)
 ## 当 `SaveService` 发生 `load failed` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal load_failed(path: String, reason: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `SaveService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `SaveService`。
 const SERVICE_ID: String = "save"
 ## 默认 scope 名；Saveable 未提供专用 scope 时会归入这个存档范围。
 const DEFAULT_SCOPE: String = "global"
@@ -460,10 +460,7 @@ func _is_inactive_service_registry_child(node: Node) -> bool:
 		return false
 	if node.get_parent() != ServiceRegistry:
 		return false
-	for service_id in ServiceRegistry.get_registered_service_ids():
-		if ServiceRegistry.get_port(service_id) == node:
-			return false
-	return true
+	return not ServiceRegistry.is_registered_instance(node)
 
 
 func _format_errors(errors: Array[String]) -> String:

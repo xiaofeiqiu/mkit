@@ -1,0 +1,82 @@
+# Changelog
+
+All notable public behaviour changes of mkit are recorded here (see
+[docs/compatibility.md](docs/compatibility.md)). mkit is `0.x`: breaking changes are
+allowed but must be listed.
+
+## Unreleased
+
+### Breaking
+
+- `SceneService.change_scene(scene_path, boot_entry := false)` now uses Godot's native
+  `SceneTree.change_scene_to_node()`: it validates, loads and instantiates synchronously,
+  returns true when the request is accepted, and performs the native change at the next
+  idle time. `scene_changed` is emitted only after the new scene has become
+  `SceneTree.current_scene` (it used to be emitted in the same call); `current_scene_path`
+  updates at that point. A second request while one is pending is rejected with
+  `scene_change_failed(path, "transition_pending")`. An accepted request that does not
+  enter reports `superseded` or `not_entered`. Subclasses overriding `change_scene()` must
+  take the new `boot_entry` parameter.
+- `SceneService.transition_locked` is removed; use `is_transition_pending()`.
+- Explicit module composition replaces `ModuleBootstrap` and `GameBootstrap._build_services()`
+  (both removed). A game lists module ids in `GameBootstrap.modules`; `MkitModule` declares
+  each module's `requires`, `optional` and service classes; `ModuleCatalog` completes
+  dependencies and orders them (core first, then depth-first post-order). Kernel modules
+  (core, effects, commands, scenes, pool, audio) register automatically; gameplay modules are
+  registered with `MkitModules.register(catalog)` in the new virtual
+  `GameBootstrap._register_modules(catalog)`. `ModuleCatalog.replace()` swaps an
+  implementation before boot (same service ids, same or derived classes, requires kept).
+  `IdService` (`ids`) is now part of core.
+- `GameBootstrap.boot()` returns `bool` and requires an empty `ServiceRegistry`. It creates every
+  service before registering any, then initializes in order; any failure at initialization,
+  content, profile or entry shuts down every composed service. `failed_step`, `boot_errors`,
+  `composition`, `profile_load_attempted`, `save_backup_count` and `load_profile_on_boot` are
+  new. A second `boot()` fails at PRECONDITION instead of being skipped.
+- `_on_services_ready()` must return `Error`; anything else (including no return value) fails
+  the boot. `QuestService`, `DeathLootService` and `WorldService` no longer initialize in
+  `_ready()`; tests that construct them directly call the hooks explicitly.
+- `ServiceRegistry` owns the composed services: `unregister_service()` (now returns `bool`) and
+  `replace_service()` refuse owned ids. New `adopt_services()`, `get_owned_service_ids()`,
+  `is_shutting_down()` and `shutdown_owned_services()`; `clear()` returns `bool` and shuts the
+  owned services down first. Explicit shutdown queries `_services_shutdown_blocker()`, then
+  calls `_on_services_stopping()` and `_on_services_shutdown()` in reverse initialization order
+  before releasing; at application exit only `_on_services_shutdown()` runs and the engine frees
+  the nodes. Ownership protection stays active during shutdown.
+- `SceneService` refuses explicit shutdown while a native change it cannot cancel is in flight,
+  and unloads the business scene it entered before services shut down.
+- `Mkit` accessors report `Mkit.<name>(): module '<id>' is not composed` (push_error) instead of a
+  missing-service warning; `Mkit.ui()` stays optional.
+- `UIManager` and `DebugOverlay` register on `_enter_tree()` and unregister themselves on
+  `_exit_tree()`.
+- `GameAction` reports an error when it has effects to run but the `effects` module is not
+  composed (it used to skip them silently). `SpawnSceneEffect` uses the pool only when the
+  `pool` module is composed and otherwise instantiates directly. `DeathLootService` reads its
+  required dependencies directly. `HitboxComponent`, `DealDamageEffect` and
+  `LootService.apply_selected()` no longer construct a private CombatService/EffectService when
+  their module's service is missing; the facade reports the missing module and the hit, effect or
+  selection fails.
+
+### Changed
+
+- Target engine documented as Godot `4.7.dev5` (`4.7.dev5.official.a8643700c`) instead of
+  4.6.3 stable. Consumers follow the engine version recorded with their mkit lock. CI's
+  ability to install this dev snapshot is unverified.
+- `make docs-xml` (and therefore `make docs-check`) now refreshes the import cache first,
+  so `make check` no longer fails on a stale cache.
+
+### Added
+
+- `Mkit.ids()`.
+- `make modules-check` (part of `make check`): `tools/check_module_requires.py` checks every
+  service access in `addons/mkit` against the module requires/optional declarations.
+- `ServiceRegistry.is_registered_instance()`.
+- `EventService.get_subscription_count()`; lifecycle hooks for `EventService`, `QuestService`,
+  `DeathLootService`, `WorldService`, `ActionService` and `SceneService`.
+
+- Test sandbox: automated test targets (`ut-*`, `int`, `demo-test`, `forest-test`) run
+  Godot through `tools/godot_sandbox.sh`, which points the user directory at a throwaway
+  directory. GUT refuses to run unless user:// resolves inside that sandbox (pre-run
+  guard in `res://.gutconfig.json`); non-GUT runs enter through
+  `res://test/support/sandbox_entry.tscn`, which performs the same check before the game
+  starts. `make ut` also proves that the guard refuses outside a sandbox. Verified on
+  macOS only; Linux and Windows are unverified.

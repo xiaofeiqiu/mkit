@@ -70,9 +70,7 @@ func after_each() -> void:
 func test_tc_int_cmb_01_hitbox_damage_status_and_feedback_event() -> void:
 	var tick_probe := ProbeTickEffect.new()
 	tick_probe.effect_id = "fx.int.status_tick"
-	_boot_with_database(_make_database(tick_probe))
-	ServiceRegistry.unregister_service("random")
-	ServiceRegistry.register_service("random", FixedRandom.new())
+	_boot_with_database(_make_database(tick_probe), true)
 	var events := ServiceRegistry.get_port("events") as EventService
 	var feedback := _make_feedback_system()
 	var damage_numbers := feedback.get_node("DamageNumbers") as ProbeDamageNumberSystem
@@ -238,10 +236,12 @@ func test_tc_int_cmb_05_debug_overlay_registers_debug_service_and_reads_target()
 	assert_true(text.contains("Recent events: debug_probe"))
 
 
-func _boot_with_database(database: ResourceDatabase) -> ModuleBootstrap:
-	var bootstrap := ModuleBootstrap.new()
+func _boot_with_database(database: ResourceDatabase, fixed_random: bool = false) -> GameBootstrap:
+	var bootstrap := IntTestHelpers.make_bootstrap(["combat", "quest"])  # QuestService turns entity_died into enemy_killed
 	bootstrap.resource_databases = [database]
 	bootstrap.save_path = SAVE_PATH
+	if fixed_random:
+		bootstrap.replacements = [IntTestHelpers.module_with("core", RandomService.SERVICE_ID, FixedRandom)]
 	add_child_autofree(bootstrap)
 	return bootstrap
 

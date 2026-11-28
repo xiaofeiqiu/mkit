@@ -4,4 +4,6 @@
 
 [node name="WhisperingForestBootstrap" type="Node"]
 script = ExtResource("1")
+modules = PackedStringArray("commands", "scenes", "combat", "quest")
 initial_scene_path = "res://game/whispering_forest/village.tscn"
+load_profile_on_boot = false

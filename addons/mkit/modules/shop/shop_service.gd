@@ -1,7 +1,7 @@
 class_name ShopService
 extends Node
 ## 说明：`ShopService` 是 商店系统 的运行时服务，负责集中处理该领域的跨节点规则和查询。
-## 上游：通常由 GameBootstrap、ModuleBootstrap、Mkit 门面或其他领域服务创建或调用。
+## 上游：通常由 GameBootstrap、Mkit 门面或其他领域服务创建或调用。
 ## 下游：会连接 ContentService、EventService、组件、定义资源或场景节点，不直接依赖具体游戏内容。
 ## 使用：当项目需要从多个节点共享同一套领域规则或查询入口时使用它。
 ## 示例：`ServiceRegistry.register_service(ShopService.SERVICE_ID, ShopService.new())`
@@ -14,7 +14,7 @@ signal item_purchased(item_id: String, quantity: int, total_cost: int)
 signal item_sold(item_id: String, quantity: int, total_gain: int)
 ## 当 `ShopService` 发生 `transaction failed` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal transaction_failed(item_id: String, reason: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `ShopService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `ShopService`。
 const SERVICE_ID: String = "shop"
 ## 当前打开或操作的商店定义；没有商店会话时为 null。
 var current_shop: ShopDefinition = null

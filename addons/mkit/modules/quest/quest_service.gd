@@ -1,7 +1,7 @@
 class_name QuestService
 extends Saveable
 ## 说明：`QuestService` 是 任务系统 的运行时服务，负责集中处理该领域的跨节点规则和查询。
-## 上游：通常由 GameBootstrap、ModuleBootstrap、Mkit 门面或其他领域服务创建或调用。
+## 上游：通常由 GameBootstrap、Mkit 门面或其他领域服务创建或调用。
 ## 下游：会连接 ContentService、EventService、组件、定义资源或场景节点，不直接依赖具体游戏内容。
 ## 使用：当项目需要从多个节点共享同一套领域规则或查询入口时使用它。
 ## 示例：`ServiceRegistry.register_service(QuestService.SERVICE_ID, QuestService.new())`
@@ -16,7 +16,7 @@ signal objective_advanced(quest_id: String, objective_id: String, current: int, 
 signal quest_completed(quest_id: String)
 ## 当 `QuestService` 发生 `quest turned in` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal quest_turned_in(quest_id: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `QuestService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `QuestService`。
 const SERVICE_ID: String = "quest"
 ## QuestService 持有的任务日志状态。
 var log: QuestLog = QuestLog.new()
@@ -29,22 +29,30 @@ var _effects: EffectService = null
 func _ready() -> void:
 	if save_id == "":
 		save_id = "quest"
-	_on_services_ready()
 
 
-func _on_services_ready() -> void:
+## 初始化钩子：取得必需依赖（content、events、effects）并订阅 `ANY_EVENT` 与 `entity_died`；依赖缺失时返回 `ERR_UNCONFIGURED`。
+func _on_services_ready() -> Error:
 	_content = Mkit.content()
 	_events = Mkit.events()
 	_effects = Mkit.effects()
-	_connect_events()
+	if _content == null or _events == null or _effects == null:
+		return ERR_UNCONFIGURED
+	_events.subscribe(EventService.ANY_EVENT, notify_event)
+	_events.subscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
+	return OK
 
 
-func _connect_events() -> void:
-	var events := _get_events()
-	if events == null:
-		return
-	events.subscribe(EventService.ANY_EVENT, notify_event)
-	events.subscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
+## 关闭钩子：退订初始化时的两个事件并释放缓存的服务引用；任何状态下都可以安全调用。
+func _on_services_shutdown() -> void:
+	if _events != null and is_instance_valid(_events):
+		if _events.is_subscribed(EventService.ANY_EVENT, notify_event):
+			_events.unsubscribe(EventService.ANY_EVENT, notify_event)
+		if _events.is_subscribed(CombatEvents.ENTITY_DIED, _on_entity_died):
+			_events.unsubscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
+	_content = null
+	_events = null
+	_effects = null
 
 
 ## 检查 quest definition、现有状态、前置任务和 accept_conditions；不会修改 QuestLog。

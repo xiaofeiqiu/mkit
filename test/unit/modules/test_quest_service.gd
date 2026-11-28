@@ -57,9 +57,13 @@ func before_each() -> void:
 	quest = QuestService.new()
 	add_child_autofree(quest)
 	ServiceRegistry.register_service("quest", quest)
+	# Constructed without GameBootstrap, so the lifecycle hooks are called explicitly.
+	assert_eq(quest._on_services_ready(), OK)
 
 
 func after_each() -> void:
+	quest._on_services_shutdown()
+	assert_eq(events.get_subscription_count(), 0, "QuestService leaves no subscription behind")
 	ServiceRegistry.clear()
 
 

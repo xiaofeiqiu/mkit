@@ -13,9 +13,9 @@
 
 | 你写的 | mkit 处理的 |
 |--------|------------|
-| 服务类（`extends Saveable`，定义 `SERVICE_ID`）| `GameBootstrap` 把 Node 服务挂到 `ServiceRegistry` 下并注册 |
+| 服务类（`extends Saveable`，定义 `SERVICE_ID`）| `GameBootstrap` 创建服务并交给 `ServiceRegistry` 拥有，Node 服务挂到它下面 |
 | 事件目录类（常量 + 静态构造 `DomainEvent`）| `EventService` 派发给订阅者、记录 `recent_events` |
-| 继承 `ModuleBootstrap`，override `_build_services()` 追加 | 服务注册完成后逐个回调 `_on_services_ready()` |
+| 一个 `MkitModule`（声明 requires 与服务），在 `_register_modules()` 中 `catalog.add()` | 按依赖顺序回调 `_on_services_ready()`，关闭时逆序回调 `_on_services_shutdown()` |
 | （可选）自己的类型化门面 `Game.reputation()` | `ServiceRegistry.get_port()` 提供底层查找 |
 
 ## 本篇路径
@@ -23,7 +23,7 @@
 ### Minimal path：已有调用点直接取服务
 
 1. 先按步骤 1 / 2 写好 `ReputationEvents` 和 `ReputationService`。
-2. 按步骤 3 让你的 bootstrap 继承 `ModuleBootstrap`，并在 `_build_services()` 里注册 `ReputationService.SERVICE_ID`。
+2. 按步骤 3 把 `ReputationService` 声明成一个模块，在 bootstrap 的 `_register_modules()` 中登记，并把它列进 `modules`。
 3. 运行 bootstrap 后，在任意脚本里取服务并检查：
 
 ```gdscript
@@ -123,6 +123,26 @@ func _ready() -> void:
         save_id = "reputation"
 
 
+## 跨服务初始化放在这里（不放 _ready）；返回值不是 OK 时启动失败并回滚。
+func _on_services_ready() -> Error:
+    var quest_events := Mkit.events()
+    if quest_events == null:
+        return ERR_UNCONFIGURED
+    quest_events.subscribe("quest_completed", _on_quest_completed)
+    return OK
+
+
+## 撤销初始化与运行期间的外部影响；任何状态下都要能安全调用。
+func _on_services_shutdown() -> void:
+    var events := ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
+    if events != null and events.is_subscribed("quest_completed", _on_quest_completed):
+        events.unsubscribe("quest_completed", _on_quest_completed)
+
+
+func _on_quest_completed(_event: DomainEvent) -> void:
+    add_reputation("faction.village", 25)
+
+
 func add_reputation(faction_id: String, amount: int) -> void:
     if faction_id.strip_edges() == "" or amount == 0:
         return
@@ -153,25 +173,21 @@ func from_save_data(data: Dictionary) -> void:
 
 要点和内置服务一致：节点信号给直连方（UI），领域事件给解耦方（任务、成就）；`Saveable` + 唯一 `save_id`，`SaveService.save_game()` 自动收进 `roots.reputation`。
 
-### 步骤 3：通过自定义 bootstrap 注册
-
-继承 `ModuleBootstrap`（保留全部内置模块服务），追加自己的：
+### 步骤 3：声明模块并在 bootstrap 中登记
 
 ```gdscript
 # res://game/game_bootstrap.gd
-class_name MyGameBootstrap
-extends ModuleBootstrap
+extends GameBootstrap
 
 
-func _build_services() -> Dictionary:
-    var services := super()
-    services[ReputationService.SERVICE_ID] = ReputationService.new()
-    return services
+func _register_modules(catalog: ModuleCatalog) -> void:
+    MkitModules.register(catalog)
+    catalog.add(MkitModule.define("reputation", ["quest"], {ReputationService.SERVICE_ID: ReputationService}))
 ```
 
-把 bootstrap 场景里的节点脚本从 `ModuleBootstrap` 换成它（`resource_databases` / `initial_scene_path` 配置不变）。Node 服务会被挂到 `ServiceRegistry` 节点下、随其生命周期管理；替换内置实现也是同一个口子（如 `services[LootService.SERVICE_ID] = MyLootService.new()`）。
+bootstrap 场景挂这个脚本，`modules` 写 `["reputation"]`（quest、effects 自动补齐）。服务归 `ServiceRegistry` 所有，运行期不能注销或替换；替换内置实现在启动前用 `catalog.replace()`（服务 id 相同、类是原类的子类，如 `catalog.replace(MkitModule.define("loot", ["effects"], {LootService.SERVICE_ID: MyLootService}))`）。
 
-> 服务之间要互相拿引用，别在 `_ready` 里抢时序——实现 `_on_services_ready()`，bootstrap 在**全部服务注册完**后逐个回调它。
+> 服务之间要互相拿引用，别在 `_ready` 里抢时序——实现 `_on_services_ready() -> Error`，bootstrap 在**全部服务登记完**后按依赖顺序逐个回调它；被依赖的模块总是先初始化。可选依赖（模块的 `optional`）不参与排序，只在启动完成后的运行期取用。
 
 ### 步骤 4：访问服务
 
@@ -196,12 +212,7 @@ static func reputation() -> ReputationService:
 
 声望来源——任务完成加声望（订阅 quest 事件，无需改 mkit 代码）：
 
-```gdscript
-# 任意常驻脚本
-Mkit.events().subscribe("quest_completed", func(event: DomainEvent):
-    Game.reputation().add_reputation("faction.village", 25)
-)
-```
+服务自己在 `_on_services_ready()` 中订阅（见步骤 2），关闭钩子里退订。场景脚本订阅时，在 `_exit_tree()` 中退订。
 
 声望消费——UI 显示与达标提示：
 
@@ -236,15 +247,16 @@ Mkit.events().subscribe(ReputationEvents.REPUTATION_RANK_REACHED, func(event: Do
 
 | 现象 | 原因 | 修复 |
 |------|------|------|
-| `get_port` 返回 null | bootstrap 场景还挂着 `ModuleBootstrap`，没用你的子类 | 换成 `MyGameBootstrap` |
-| 服务 `_ready` 里取别的服务为 null | 注册顺序未保证 | 改用 `_on_services_ready()` 钩子 |
+| `get_port` 返回 null / `Mkit.xxx(): module '…' is not composed` | 模块没有登记或没有列进 `modules` | 在 `_register_modules()` 中登记，并把模块 id 写进 `modules` |
+| 服务 `_ready` 里取别的服务为 null | `_ready` 不保证依赖已初始化 | 改用 `_on_services_ready()` 钩子，并在模块 `requires` 中声明依赖 |
+| 启动报 `_on_services_ready() returned no Error value` | 钩子写成了 `-> void` | 返回 `OK` 或错误码 |
 | 事件没人收到 | 订阅的字符串和目录常量拼写不一致 | 始终引用 `ReputationEvents.REPUTATION_CHANGED`，不要手写字符串 |
 | 声望没存上 | 服务 `extends Node` 而非 `Saveable`，或 `save_id` 与别人重复 | `extends Saveable`，`save_id` 全局唯一 |
-| 重启后服务重复注册错误 | bootstrap 场景被二次加载，或手动注册了同一个 service id | `initial_scene_path` 别指向 bootstrap 自己所在场景；确实要替换时用显式替换流程 |
+| 启动报 `ServiceRegistry must be empty before boot` | bootstrap 场景被二次加载，或启动前手动注册了服务 | `initial_scene_path` 别指向 bootstrap 自己所在场景；不要在启动前手动注册服务 |
 
 ## 延伸阅读
 
-- [GameBootstrap ref](../generated/html/classes/GameBootstrap.html) · [ModuleBootstrap ref](../generated/html/classes/ModuleBootstrap.html) — `_build_services` 的两层组合根
+- [GameBootstrap ref](../generated/html/classes/GameBootstrap.html) · [MkitModule ref](../generated/html/classes/MkitModule.html) · [ModuleCatalog ref](../generated/html/classes/ModuleCatalog.html) — 显式模块组合
 - [EventService ref](../generated/html/classes/EventService.html) · [DomainEvent ref](../generated/html/classes/DomainEvent.html)
 - [architecture.md](../architecture.md) — 分层与组合根 · [concepts.md](../concepts.md)
 - 内置事件目录源码：`addons/mkit/modules/*/{*_events.gd}` — 最好的参考样例

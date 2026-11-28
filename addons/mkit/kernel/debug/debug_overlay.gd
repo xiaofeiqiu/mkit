@@ -12,6 +12,8 @@ extends CanvasLayer
 @export var status_provider_path: NodePath
 ## 调试覆盖层是否在启动时可见；关闭后仍可由外部逻辑切换显示。
 @export var visible_on_start: bool = true
+## 场景自注册的服务 id；不由任何模块提供，不在组合范围内。
+const SERVICE_ID: String = "debug"
 ## 是否显示 ServiceRegistry 中已注册的服务列表。
 @export var show_registered_services: bool = true
 var _label: Label = null
@@ -24,8 +26,18 @@ func _ready() -> void:
 	visible = visible_on_start
 	if ServiceRegistry.has_service(EventService.SERVICE_ID):
 		_events = ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
-	if not ServiceRegistry.has_service("debug"):
-		ServiceRegistry.register_service("debug", self)
+
+
+# 场景自注册的服务归本节点所有：进入场景树时登记（已有其他 DebugOverlay 时不覆盖），离开时注销自己
+# （只在注册表仍指向自己时）。
+func _enter_tree() -> void:
+	if not ServiceRegistry.has_service(SERVICE_ID):
+		ServiceRegistry.register_service(SERVICE_ID, self)
+
+
+func _exit_tree() -> void:
+	if ServiceRegistry.has_service(SERVICE_ID) and ServiceRegistry.get_port(SERVICE_ID) == self:
+		ServiceRegistry.unregister_service(SERVICE_ID)
 
 
 func _process(_delta: float) -> void:

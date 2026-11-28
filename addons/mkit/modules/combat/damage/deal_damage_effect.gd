@@ -38,14 +38,17 @@ func _apply_impl(context: GameplayContext) -> EffectResult:
 	request.tags = hit_tags.duplicate()
 	request.on_hit_statuses = on_hit_statuses.duplicate()
 	var result := _resolve_combat(request)
+	if result == null:
+		return EffectResult.fail(effect_id, "combat_not_composed")
 	health.apply_damage(result)
 	return EffectResult.ok(
 		effect_id, {"final_amount": result.final_amount, "was_critical": result.was_critical}
 	)
 
 
+# combat 是本效果所属模块的服务：没有组合时门面报错，效果失败。
 func _resolve_combat(request: DamageRequest) -> DamageResult:
 	var resolver := Mkit.combat()
 	if resolver == null:
-		resolver = CombatService.new()
+		return null
 	return resolver.resolve(request)

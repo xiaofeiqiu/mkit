@@ -10,7 +10,7 @@
 
 ## 一、大改后的分层
 
-当前代码已经落地了大改后的核心分层。模块服务由 `ModuleBootstrap` 显式组合注册；当前没有运行时拓扑加载器或模块清单层。理解当前代码时按下面三层看：
+当前代码已经落地了大改后的核心分层。模块服务由 `GameBootstrap` 按 `modules` 列表显式组合（依赖自动补齐、按拓扑顺序初始化，见 [architecture.md](architecture.md#模块组合与服务生命周期)）。理解当前代码时按下面三层看：
 
 ```mermaid
 flowchart TB
@@ -32,7 +32,7 @@ flowchart TB
 
 | 主题 | 当前代码怎么做 |
 |------|----------------|
-| 服务访问 | `ServiceRegistry` 是唯一 autoload；`GameBootstrap` 启动时注册全部内置服务；新代码用类型化门面 `Mkit.xxx()` |
+| 服务访问 | `ServiceRegistry` 是唯一 autoload；`GameBootstrap` 启动时按 `modules` 组合模块，组合出的服务归 `ServiceRegistry` 所有；新代码用类型化门面 `Mkit.xxx()` |
 | 实体访问 | 默认仍有 `Components/` / `Controllers/`，但代码优先走 `EntityContract` |
 | 战斗 | 入口是 `DamageRequest`，`CombatService.resolve()` 直接结算并返回 `DamageResult` |
 | 可变数值 | 战斗资源用 `ResourceSet`，账号/货币用 `Wallet`，属性仍由 `StatsComponent` 管 modifier |
@@ -348,7 +348,7 @@ flowchart TB
         CD_impl["MyDefinition\nextends ContentDefinition\nget_content_id()"]
         SV_impl["MySave\nextends Saveable\nto_save_data / from_save_data"]
         SVC_impl["MyService\n任意类\n自定义逻辑"]
-        BS_impl["MyBootstrap\nextends GameBootstrap\n_register_kernel_services override"]
+        BS_impl["MyBootstrap\nextends GameBootstrap\n_register_modules(catalog)"]
     end
 
     GE_base --> GE_impl
@@ -376,8 +376,8 @@ flowchart TB
 | 自定义交互 | `Interactable` | `_interact_impl(interactor)` | 交互检测、触发时机 |
 | 自定义内容 | `ContentDefinition` | `get_content_id()` + `@export` 字段 | 注册、校验、按 ID 查询 |
 | 自定义存档 | `Saveable` / `SaveableComponent` | `to_save_data()` / `from_save_data()` | 序列化协调与场景重建 |
-| 自定义服务 | 任意类 | 服务逻辑 | `ServiceRegistry` 持有引用，按 ID 取用 |
-| Bootstrap 扩展 | `GameBootstrap` | override `_register_kernel_services` / `_load_profile` | 其余启动步骤 |
+| 自定义服务 | Node 或 RefCounted，声明在一个 `MkitModule` 中 | 服务逻辑；`_on_services_ready() -> Error` / `_on_services_shutdown()` | 按依赖顺序初始化、逆序关闭，`ServiceRegistry` 拥有并按 ID 取用 |
+| Bootstrap 扩展 | `GameBootstrap` | override `_register_modules(catalog)`；配置 `modules`、`load_profile_on_boot` | 解析、创建、初始化、内容、读档、进入初始场景与失败回滚 |
 
 ---
 

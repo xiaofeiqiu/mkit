@@ -407,7 +407,7 @@ func test_tc_int_game_06_equip_applies_and_unequip_reverts_stat_modifier() -> vo
 
 
 func _boot_gameplay() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := IntTestHelpers.make_bootstrap(["commands", "effects"])
 	bootstrap.resource_databases = [_make_database()]
 	bootstrap.save_path = SAVE_PATH
 	add_child_autofree(bootstrap)

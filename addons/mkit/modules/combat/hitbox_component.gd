@@ -79,15 +79,18 @@ func _try_hit(hurtbox: HurtboxComponent) -> void:
 	request.tags.append_array(hurtbox.damage_tags)
 	request.on_hit_statuses = on_hit_statuses.duplicate()
 	var result := _resolve_combat(request)
+	if result == null:
+		return
 	var health := EntityContract.get_component(target, "HealthComponent") as HealthComponent
 	if health != null:
 		health.apply_damage(result)
 
 
+# combat 是本组件所属模块的服务：没有组合时门面报错，本次命中不结算。
 func _resolve_combat(request: DamageRequest) -> DamageResult:
 	var resolver := Mkit.combat()
 	if resolver == null:
-		resolver = CombatService.new()
+		return null
 	return resolver.resolve(request)
 
 

@@ -6,7 +6,7 @@ on:
 
 jobs:
   checks:
-    name: Godot 4.6.3
+    name: Godot 4.7.dev5
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -17,21 +17,15 @@ jobs:
       - name: Setup Godot
         uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.6.3
+          version: 4.7.0-dev5
           use-dotnet: false
           include-templates: false
 
       - name: Verify Godot
-        run: godot --version
+        run: test "$(godot --version)" = "4.7.dev5.official.a8643700c"
 
-      - name: Static checks
-        run: make layering docs-check
+      - name: Full framework checks
+        run: make check GODOT=godot
 
-      - name: Kernel unit tests
-        run: make ut-kernel GODOT=godot
-
-      - name: Module unit tests
-        run: make ut-modules GODOT=godot
-
-      - name: Integration tests
-        run: make int GODOT=godot
+      - name: Whispering Forest regression
+        run: make forest-test GODOT=godot

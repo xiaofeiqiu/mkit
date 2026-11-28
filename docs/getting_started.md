@@ -6,7 +6,7 @@
 
 ## 前置条件
 
-- Godot 4.6.3 stable（本 repo 当前目标版本）
+- Godot 4.7.dev5（本 repo 当前目标版本，见 [compatibility](compatibility.md)）
 - 一个空白 Godot 项目（或现有项目）
 
 ---
@@ -59,21 +59,19 @@ res://addons/mkit/
 **预期输出（顺序可能不同）：**
 
 ```
-[mkit] GameBootstrap runtime services: actions, audio, commands, content,
-effects, events, pool, random, save, scenes, time
+[mkit] GameBootstrap modules: core
+[mkit] GameBootstrap services: events, content, random, ids, save, time, actions
 ```
 
-看到上述输出说明 Bootstrap 成功运行，kernel 服务在线。若你改用 `ModuleBootstrap`，还会看到 `combat`、`death_loot`、`dialogue`、`loot`、`progression`、`quest`、`shop`、`world`。`ui` 服务由场景中的 `UIManager` 节点自注册，所以只有游戏场景包含 UIManager 且已进入该场景后才会出现。
+看到上述输出说明 Bootstrap 成功运行，core 服务在线。在 `modules` 中列出的模块（例如登记 `MkitModules` 后的 `combat`、`quest`）及其依赖会追加在后面；设置了 `initial_scene_path` 时，确认进入后还会打印 `[mkit] application ready: entered <path>`。`ui` 服务由场景中的 `UIManager` 节点自注册，所以只有游戏场景包含 UIManager 且已进入该场景后才会出现。
 
 这一步只是安装验证，不是最终体验。下一步应该让你看到一个能移动、能交互、能触发 mkit command/effect 的可玩切片。
 
 ### 运行后建议的收口验证
 
-改动 addon 代码或文档时，建议额外跑三项门禁：
-- `make ut`
-- `make int`
-- `make docs-api`（改了公开 API 或 `##` doc comment 时）
-- `make docs-check`
+改动 addon 代码或文档时，运行完整门禁 `make check`（layering、modules-check、contract-check、docs-check、单元、集成与示例测试）；改了公开 API 或 `##` doc comment 时先运行 `make docs-api`。
+
+自动化测试目标经 `tools/godot_sandbox.sh` 启动 Godot，用户目录（`user://`）落在临时沙盒中：GUT 由 `res://.gutconfig.json` 的 pre-run 守卫检查实际解析出的 `user://`，不在沙盒内时一个测试也不运行并以退出码 1 结束；示例自动运行等非 GUT 入口经 `res://test/support/sandbox_entry.tscn` 在游戏代码与读档之前做同样的检查。只在 macOS 上实测，Linux 与 Windows 未验证。`run`、`editor` 等手动游玩目标不经沙盒。
 
 > **没看到输出？** 确认 `bootstrap.tscn` 已设为主场景（Project Settings → Application → Run → Main Scene），且 `GameBootstrap` 节点存在于场景根节点下。
 

@@ -99,11 +99,53 @@ class DeterministicRandom:
 		return clampi(default_randi, from, to)
 
 
+## Every built-in module; composing them all reproduces the former ModuleBootstrap service set plus ids.
+const ALL_BUILTIN_MODULES: PackedStringArray = [
+	"commands", "effects", "pool", "audio", "scenes",
+	"combat", "progression", "loot", "death_loot", "quest", "shop", "dialogue", "world",
+]
+
+
+## GameBootstrap that registers the built-in gameplay modules, then test-specific modules and replacements.
+class ModulesBootstrap:
+	extends GameBootstrap
+	var extra_modules: Array[MkitModule] = []
+	var replacements: Array[MkitModule] = []
+
+	func _register_modules(catalog: ModuleCatalog) -> void:
+		MkitModules.register(catalog)
+		for module in extra_modules:
+			catalog.add(module)
+		for module in replacements:
+			catalog.replace(module)
+
+
+## Copy of a built-in module's declaration with one service class swapped (for ModulesBootstrap.replacements).
+static func module_with(module_id: String, service_id: String, service_class: Script) -> MkitModule:
+	var catalog := ModuleCatalog.new()
+	KernelModules.register(catalog)
+	MkitModules.register(catalog)
+	var original := catalog.get_module(module_id)
+	var services := original.services.duplicate()
+	services[service_id] = service_class
+	return MkitModule.define(module_id, original.requires, services, original.optional)
+
+
+## Bootstrap composing `modules` (dependencies are added automatically). Boots when added to the tree.
+static func make_bootstrap(modules: PackedStringArray = ALL_BUILTIN_MODULES) -> ModulesBootstrap:
+	var bootstrap := ModulesBootstrap.new()
+	bootstrap.modules = modules
+	return bootstrap
+
+
+## Shuts down and releases the composed services, then drops every other registration and frees
+## leftover nodes tests parented to the registry. Fails the running test (push_error) if shutdown is refused.
 static func cleanup_service_registry() -> void:
 	remove_file("user://save.json")
+	if not ServiceRegistry.clear():
+		push_error("IntTestHelpers.cleanup_service_registry: ServiceRegistry.clear() was refused")
 	for child in ServiceRegistry.get_children():
 		child.queue_free()
-	ServiceRegistry.clear()
 
 
 static func remove_file(path: String) -> void:

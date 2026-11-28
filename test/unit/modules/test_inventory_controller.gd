@@ -22,10 +22,16 @@ var content: StubContent
 var entity: EntityRoot
 
 
+var events: EventService = null
+
+
 func before_each() -> void:
 	content = StubContent.new()
 	add_child_autofree(content)
 	ServiceRegistry.register_service("content", content)
+	events = EventService.new()
+	add_child_autofree(events)
+	ServiceRegistry.register_service("events", events)
 	entity = _make_entity_root()
 	inv = InventoryController.new()
 	inv.capacity = 5
@@ -309,9 +315,6 @@ func test_tc_inv_20_count_zero_for_absent_definition() -> void:
 
 
 func test_tc_inv_21_add_item_triggers_inventory_changed_event() -> void:
-	var events := EventService.new()
-	add_child_autofree(events)
-	ServiceRegistry.register_service("events", events)
 	content._defs["key"] = _make_item_def("key")
 	watch_signals(events)
 	inv.add_item(ItemInstance.create("key", 1))

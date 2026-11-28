@@ -18,7 +18,7 @@ func after_each() -> void:
 
 
 func test_tc_int_dialogue_01_interact_choice_accepts_quest_then_talk_completes() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := IntTestHelpers.make_bootstrap(["dialogue", "quest", "progression"])
 	bootstrap.resource_databases = [_make_database()]
 	bootstrap.save_path = SAVE_PATH
 	add_child_autofree(bootstrap)

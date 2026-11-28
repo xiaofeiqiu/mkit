@@ -51,6 +51,11 @@ func test_tc_int_boot_01_boot_registers_all_services() -> void:
 	assert_true(ServiceRegistry.get_port("dialogue") is DialogueService)
 	assert_true(ServiceRegistry.get_port("world") is WorldService)
 	assert_true(ServiceRegistry.get_port("audio") is AudioService)
+	assert_true(ServiceRegistry.get_port("ids") is IdService)
+	assert_true(ServiceRegistry.get_port("combat") is CombatService)
+	assert_true(ServiceRegistry.get_port("loot") is LootService)
+	assert_true(ServiceRegistry.get_port("death_loot") is DeathLootService)
+	assert_eq(ServiceRegistry.get_owned_service_ids().size(), 20, "19 former ModuleBootstrap services plus ids")
 
 	var events := ServiceRegistry.get_port("events") as EventService
 	watch_signals(events)
@@ -164,16 +169,20 @@ func test_tc_int_boot_03_boot_loads_tres_resource_path_and_validation_passes() -
 	assert_true(content.validate_all().success)
 
 
-func test_tc_int_boot_04_boot_is_idempotent_when_services_already_registered() -> void:
+func test_tc_int_boot_04_second_boot_is_refused_and_keeps_the_running_composition() -> void:
 	var bootstrap := _boot_with_databases()
 	var events := ServiceRegistry.get_port("events")
 	var actions := ServiceRegistry.get_port("actions")
+	var owned := ServiceRegistry.get_owned_service_ids()
 	var child_count := ServiceRegistry.get_child_count()
 
-	bootstrap.boot()
+	assert_false(bootstrap.boot())
 
+	assert_push_error("ServiceRegistry must be empty before boot")
+	assert_eq(bootstrap.failed_step, GameBootstrap.BootStep.PRECONDITION)
 	assert_eq(ServiceRegistry.get_port("events"), events)
 	assert_eq(ServiceRegistry.get_port("actions"), actions)
+	assert_eq(ServiceRegistry.get_owned_service_ids(), owned)
 	assert_eq(ServiceRegistry.get_child_count(), child_count)
 
 
@@ -298,8 +307,8 @@ func test_tc_int_boot_08_save_service_roots_entities_roundtrip() -> void:
 func _boot_with_databases(
 	databases: Array[ResourceDatabase] = [],
 	profile_save_path: String = ""
-) -> ModuleBootstrap:
-	var bootstrap := ModuleBootstrap.new()
+) -> GameBootstrap:
+	var bootstrap := IntTestHelpers.make_bootstrap()
 	bootstrap.resource_databases = databases
 	bootstrap.save_path = profile_save_path if profile_save_path != "" else _save_path
 	add_child_autofree(bootstrap)

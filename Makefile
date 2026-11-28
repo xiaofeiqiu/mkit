@@ -8,9 +8,13 @@ KERNEL_LOG ?= /tmp/mkit_godot_kernel.log
 MODULE_LOG ?= /tmp/mkit_godot_modules.log
 INT_LOG ?= /tmp/mkit_godot_int.log
 DEMO_LOG ?= /tmp/mkit_demo_auto.log
+# Automated test targets run Godot through the sandbox wrapper so user:// never
+# resolves to the real user directory. Manual targets (run, editor, forest-sample)
+# use $(GODOT) directly.
+SANDBOX_GODOT := GODOT_BIN="$(GODOT)" $(CURDIR)/tools/godot_sandbox.sh
 
-# Full local gate: dependency layering, runtime contract validation, docs validation, and every test gate.
-check: layering contract-check docs-check test
+# Full local gate: dependency layering, module dependency declarations, runtime contract validation, docs validation, and every test gate.
+check: layering modules-check contract-check docs-check test
 
 # Run all test gates: unit tests, integration tests, and demo auto-run smoke.
 test: ut int demo-test
@@ -39,24 +43,28 @@ reimport:
 	@rm -f test/integration/tmp_mkit_int_*.tscn
 	$(GODOT) --headless --import
 
-# Run addon unit tests after the layering check: kernel first, then modules.
-ut: layering ut-kernel ut-modules
+# Run addon unit tests after the layering check: sandbox guard reverse checks, kernel, then modules.
+ut: layering sandbox-guard-check ut-kernel ut-modules
+
+# Prove the GUT sandbox guard refuses to run outside a marked sandbox (throwaway HOMEs only).
+sandbox-guard-check: reimport
+	GODOT_BIN="$(GODOT)" sh tools/check_sandbox_guard.sh res://test/unit/kernel
 
 # Run GUT unit tests under test/unit/kernel.
 ut-kernel: reimport
-	$(GODOT) --headless --log-file $(KERNEL_LOG) -s $(GUT) -gdir=res://test/unit/kernel -gexit
+	$(SANDBOX_GODOT) --headless --log-file $(KERNEL_LOG) -s $(GUT) -gdir=res://test/unit/kernel -gexit
 
 # Run GUT unit tests under test/unit/modules.
 ut-modules: reimport
-	$(GODOT) --headless --log-file $(MODULE_LOG) -s $(GUT) -gdir=res://test/unit/modules -gexit
+	$(SANDBOX_GODOT) --headless --log-file $(MODULE_LOG) -s $(GUT) -gdir=res://test/unit/modules -gexit
 
 # Run integration tests under test/integration after layering and reimport.
 int: layering reimport
-	$(GODOT) --headless --log-file $(INT_LOG) -s $(GUT) -gdir=res://test/integration -gexit
+	$(SANDBOX_GODOT) --headless --log-file $(INT_LOG) -s $(GUT) -gdir=res://test/integration -gexit
 
-# Run the playable demo headlessly with --demo-auto-run.
+# Run the playable demo headlessly with --demo-auto-run through the sandbox entry; fails on any error output.
 demo-test:
-	$(GODOT) --headless --log-file $(DEMO_LOG) --path . res://game/bootstrap.tscn --demo-auto-run
+	GODOT_BIN="$(GODOT)" python3 tools/run_demo_test.py --log-file $(DEMO_LOG)
 
 # Serve docs/ locally on DOCS_PORT, default 8060.
 docs-server:
@@ -64,7 +72,7 @@ docs-server:
 	python3 -m http.server $(DOCS_PORT) --directory docs
 
 # Regenerate Godot doctool XML for res://addons/mkit.
-docs-xml:
+docs-xml: reimport
 	@rm -rf $(DOC_XML_DIR)
 	@mkdir -p $(DOC_XML_DIR)
 	$(GODOT) --headless --log-file $(DOC_XML_LOG) --path . --doctool $(DOC_XML_DIR) --gdscript-docs res://addons/mkit
@@ -87,6 +95,11 @@ docs-check:
 layering:
 	python3 tools/check_layering.py
 
+# Check that service accesses in addons/mkit match the module requires/optional declarations.
+modules-check:
+	python3 tools/test_check_module_requires.py
+	python3 tools/check_module_requires.py
+
 # Check stable runtime ids and entity scene contracts.
 contract-check:
 	python3 tools/check_runtime_contracts.py
@@ -96,10 +109,10 @@ cookbook-fields:
 	sh tools/audit_cookbook_fields.sh
 
 .NOTPARALLEL:
-.PHONY: check test run editor clean clean-cache reimport ut ut-kernel ut-modules int demo-test docs-server docs-xml docs-html docs-api docs-check layering contract-check cookbook-fields
+.PHONY: check test run editor clean clean-cache reimport ut sandbox-guard-check ut-kernel ut-modules int demo-test docs-server docs-xml docs-html docs-api docs-check layering modules-check contract-check cookbook-fields
 .PHONY: forest-sample forest-test
 forest-sample:
 	$(GODOT) --path . --rendering-method gl_compatibility --resolution 1280x720 --scene res://game/whispering_forest/bootstrap.tscn
 
-forest-test:
-	GODOT="$(GODOT)" python3 game/whispering_forest/tools/verify.py
+forest-test: reimport
+	GODOT_BIN="$(GODOT)" GODOT="$(CURDIR)/tools/godot_sandbox.sh" python3 game/whispering_forest/tools/verify.py

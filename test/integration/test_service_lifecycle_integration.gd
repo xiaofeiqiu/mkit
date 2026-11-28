@@ -1,0 +1,142 @@
+extends GutTest
+## Service lifecycle with every built-in module composed: no subscription or save scope survives
+## shutdown, the business scene leaves the tree while services are still alive, and explicit
+## shutdown is refused while a native scene change cannot be cancelled.
+
+const WORK_DIR := "user://tests/service_lifecycle"
+const BUSINESS_SCENE := WORK_DIR + "/business.tscn"
+const BUSINESS_SCRIPT := WORK_DIR + "/business.gd"
+const BUSINESS_SOURCE := """extends Node
+
+func _ready() -> void:
+	get_tree().get_meta("lifecycle_log").append("ready")
+
+
+func _exit_tree() -> void:
+	var events := Mkit.events()
+	var quest := Mkit.quest()
+	var alive := events != null and quest != null and is_instance_valid(events)
+	var not_shut_down := alive and events.is_subscribed(EventService.ANY_EVENT, quest.notify_event)
+	get_tree().get_meta("lifecycle_log").append("exit:alive=%s:not_shut_down=%s" % [alive, not_shut_down])
+"""
+
+
+## Initialized right after core, so it receives its shutdown hook after every non-core service.
+class ProbeService:
+	extends Node
+	static var report: Dictionary = {}
+
+	func _on_services_ready() -> Error:
+		var events := ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
+		var save := ServiceRegistry.get_port(SaveService.SERVICE_ID) as SaveService
+		report["subscriptions_at_ready"] = events.get_subscription_count()
+		report["scopes_at_ready"] = save.get_registered_scope_snapshot()
+		return OK
+
+	func _on_services_shutdown() -> void:
+		var events := ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
+		var save := ServiceRegistry.get_port(SaveService.SERVICE_ID) as SaveService
+		report["subscriptions_at_shutdown"] = events.get_subscription_count()
+		report["scopes_at_shutdown"] = save.get_registered_scope_snapshot()
+
+
+func before_all() -> void:
+	DirAccess.make_dir_recursive_absolute(WORK_DIR)
+	var script := GDScript.new()
+	script.source_code = BUSINESS_SOURCE
+	ResourceSaver.save(script, BUSINESS_SCRIPT)
+	var root := Node.new()
+	root.name = "BusinessScene"
+	root.set_script(load(BUSINESS_SCRIPT))
+	var packed := PackedScene.new()
+	packed.pack(root)
+	ResourceSaver.save(packed, BUSINESS_SCENE)
+	root.free()
+
+
+func after_all() -> void:
+	DirAccess.remove_absolute(BUSINESS_SCENE)
+	DirAccess.remove_absolute(BUSINESS_SCRIPT)
+
+
+func before_each() -> void:
+	ProbeService.report = {}
+	get_tree().set_meta("lifecycle_log", [])
+
+
+func after_each() -> void:
+	IntTestHelpers.cleanup_service_registry()
+	get_tree().unload_current_scene()
+	get_tree().remove_meta("lifecycle_log")
+
+
+func _boot(initial_scene := "") -> IntTestHelpers.ModulesBootstrap:
+	var modules := PackedStringArray(["probe"])
+	modules.append_array(IntTestHelpers.ALL_BUILTIN_MODULES)
+	var bootstrap := IntTestHelpers.make_bootstrap(modules)
+	bootstrap.extra_modules = [MkitModule.define("probe", [], {"probe": ProbeService})]
+	bootstrap.initial_scene_path = initial_scene
+	bootstrap.load_profile_on_boot = false
+	add_child_autofree(bootstrap)
+	assert_eq(bootstrap.failed_step, GameBootstrap.BootStep.NONE, "boot succeeds")
+	return bootstrap
+
+
+func test_shutdown_leaves_no_subscription_or_save_scope_behind() -> void:
+	var bootstrap := _boot()
+	assert_eq(bootstrap.composition[0], "core")
+	assert_eq(bootstrap.composition[1], "probe", "the probe initializes first after core")
+	var events := ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
+	assert_true(events.get_subscription_count() > ProbeService.report["subscriptions_at_ready"], "modules subscribed")
+
+	assert_true(ServiceRegistry.shutdown_owned_services())
+
+	assert_eq(ProbeService.report["subscriptions_at_shutdown"], ProbeService.report["subscriptions_at_ready"])
+	assert_eq(ProbeService.report["scopes_at_shutdown"], ProbeService.report["scopes_at_ready"])
+	assert_eq(ServiceRegistry.get_owned_service_ids(), PackedStringArray())
+
+
+func test_business_scene_leaves_the_tree_before_services_shut_down() -> void:
+	_boot(BUSINESS_SCENE)
+	var scenes := ServiceRegistry.get_port(SceneService.SERVICE_ID) as SceneService
+	await wait_for_signal(scenes.scene_changed, 2.0)
+	var scene_id := get_tree().current_scene.get_instance_id()
+
+	assert_true(ServiceRegistry.shutdown_owned_services())
+
+	var log: Array = get_tree().get_meta("lifecycle_log")
+	assert_eq(log, ["ready", "exit:alive=true:not_shut_down=true"], "the scene exits while services are intact")
+	assert_false(is_instance_id_valid(scene_id), "the business scene is freed")
+	assert_null(get_tree().current_scene)
+	await wait_process_frames(3)
+	assert_eq(get_tree().get_meta("lifecycle_log").size(), 2, "nothing enters after shutdown")
+
+
+func test_shutdown_is_refused_while_a_native_change_cannot_be_cancelled() -> void:
+	_boot(BUSINESS_SCENE)
+	var scenes := ServiceRegistry.get_port(SceneService.SERVICE_ID) as SceneService
+	var outcome := {}
+	_try_shutdown_after_native_call.call_deferred(outcome)
+
+	await wait_for_signal(scenes.scene_changed, 2.0)
+
+	assert_eq(outcome.get("result"), false, "shutdown was refused while the change was in flight")
+	assert_push_error("native scene change to %s is in progress and cannot be cancelled" % BUSINESS_SCENE)
+	assert_eq(outcome.get("owned"), ServiceRegistry.get_owned_service_ids(), "nothing changed")
+	assert_eq(get_tree().current_scene.name, "BusinessScene", "the scene entered with services alive")
+	assert_true(ServiceRegistry.shutdown_owned_services(), "shutdown succeeds after entry is confirmed")
+
+
+func test_shutdown_before_the_native_call_cancels_the_entry() -> void:
+	_boot(BUSINESS_SCENE)
+
+	assert_true(ServiceRegistry.shutdown_owned_services())
+
+	await wait_process_frames(3)
+	assert_null(get_tree().current_scene)
+	assert_eq(get_tree().get_meta("lifecycle_log"), [], "the cancelled scene never ran")
+
+
+func _try_shutdown_after_native_call(outcome: Dictionary) -> void:
+	outcome["result"] = ServiceRegistry.shutdown_owned_services()
+	outcome["owned"] = ServiceRegistry.get_owned_service_ids()

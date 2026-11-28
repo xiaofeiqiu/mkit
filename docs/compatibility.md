@@ -1,6 +1,8 @@
 # Compatibility
 
-Mkit 当前目标 Godot 版本是 **Godot 4.6.3 stable**。本仓库的 CI、`project.godot` feature tag 和入门文档都以这个版本为准。
+Mkit 当前目标 Godot 版本是 **Godot 4.7.dev5**（`godot --version` 输出 `4.7.dev5.official.a8643700c`）。本仓库的 `project.godot` feature tag 和入门文档以这个版本为准；使用方项目以自己锁定 mkit 时记录的引擎版本（例如 Petbound 的 `mkit.lock`）为准。
+
+CI 使用 `chickensoft-games/setup-godot` 安装 4.7.0-dev5，实际运行已确认输出 `4.7.dev5.official.a8643700c`。CI 校验精确版本并执行 `make check` 与 Whispering Forest 示例回归。
 
 ---
 
@@ -8,7 +10,7 @@ Mkit 当前目标 Godot 版本是 **Godot 4.6.3 stable**。本仓库的 CI、`pr
 
 | 项目 | 当前值 | 说明 |
 |------|--------|------|
-| Godot | `4.6.3 stable` | 开发、测试和 CI 的目标版本 |
+| Godot | `4.7.dev5`（`4.7.dev5.official.a8643700c`） | 开发与 CI 测试的目标版本 |
 | Addon | `0.1.0` | `addons/mkit/plugin.cfg` 中的插件版本 |
 | Save schema | `2` | `SaveService.CURRENT_SCHEMA_VERSION` |
 
@@ -18,6 +20,6 @@ Mkit 当前目标 Godot 版本是 **Godot 4.6.3 stable**。本仓库的 CI、`pr
 
 ## 升级规则
 
-- Godot patch 版本升级（如 `4.6.3` → `4.6.x`）应先跑 `make ut`、`make int`、`make demo-test` 和 `make docs-check`。
-- Godot minor 版本升级（如 `4.6` → `4.7`）需要同步更新 `project.godot`、`.github/workflows/ci.yml`、`docs/getting_started.md`、`docs/readme.md`、`addons/mkit/README.md` 和 `addons/mkit/plugin.cfg`。
+- Godot 版本升级（dev 快照之间、patch 或 minor）都应先跑 `make check`。
+- Godot 版本变化需要同步更新 `project.godot`、`.github/workflows/ci.yml`、`docs/getting_started.md`、`docs/readme.md`、`addons/mkit/README.md` 和 `addons/mkit/plugin.cfg`。
 - 若存档 schema 升级，必须补 `_migrate_save_envelope()` 迁移测试，并在 `SaveService` 源码 `##` doc comment 中记录 envelope 变化，再运行 `make docs-api` 更新生成 reference。

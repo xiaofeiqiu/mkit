@@ -45,28 +45,7 @@ const TRIAL_REWARD_UI_SCENE := preload("res://game/scenes/trial_reward_selection
 const DEMO_AUTO_RUN_VERIFIER_SCRIPT := preload("res://game/demo_auto_run_verifier.gd")
 const DEMO_SAVE_PAYLOAD_VERIFIER_SCRIPT := preload("res://game/demo_save_payload_verifier.gd")
 const HIT_VFX_SCENE := "res://game/ui/hit_vfx.tscn"
-
-
-class EmbeddedSceneRouter:
-	extends SceneService
-
-	var host: Node = null
-
-	func change_scene(scene_path: String) -> bool:
-		if scene_path == "" or host == null:
-			scene_change_failed.emit(scene_path, "invalid_embedded_scene")
-			return false
-		var packed := load(scene_path) as PackedScene
-		if packed == null:
-			scene_change_failed.emit(scene_path, "load_failed")
-			return false
-		for child in host.get_children():
-			host.remove_child(child)
-			child.queue_free()
-		host.add_child(packed.instantiate())
-		current_scene_path = scene_path
-		scene_changed.emit(scene_path)
-		return true
+const EmbeddedSceneRouter := preload("res://game/embedded_scene_router.gd")
 
 
 @onready var _world_host: Node2D = $WorldHost
@@ -103,10 +82,8 @@ var _progression: ProgressionService = null
 var _audio: AudioService = null
 var _save_manager: SaveService = null
 var _entity_spawner: EntitySpawner = null
-var _scene_router := EmbeddedSceneRouter.new()
 var _auto_run_verifier: Variant = DEMO_AUTO_RUN_VERIFIER_SCRIPT.new()
 var _save_payload_verifier: Variant = DEMO_SAVE_PAYLOAD_VERIFIER_SCRIPT.new()
-var _previous_scene_router: SceneService = null
 var _log_lines: Array[String] = []
 var _field_beast_ref: EntityRoot = null
 var _field_beast_looted: bool = false
@@ -229,14 +206,10 @@ func _input(event: InputEvent) -> void:
 func _exit_tree() -> void:
 	_clear_hit_vfx()
 	_cleanup_audio_players()
-	if ServiceRegistry.has_service("scenes"):
-		var current := Mkit.scenes()
-		if current == _scene_router:
-			ServiceRegistry.unregister_service("scenes")
-			if _previous_scene_router != null:
-				ServiceRegistry.register_service("scenes", _previous_scene_router)
-	if _world != null and _world.scene_router == _scene_router:
-		_world.scene_router = _previous_scene_router
+	# Zone scenes live under this scene's WorldHost only while the demo is in the tree.
+	var router := _embedded_router()
+	if router != null and router.host == _world_host:
+		router.host = null
 
 
 func _resolve_services() -> void:
@@ -264,17 +237,20 @@ func _configure_entity_spawner() -> void:
 	add_child(_entity_spawner)
 
 
+# The embedded router is composed into the `scenes` module before boot (demo_bootstrap.gd);
+# the demo only points it at its WorldHost.
 func _configure_embedded_router() -> void:
-	_scene_router.name = "DemoEmbeddedSceneRouter"
-	_scene_router.host = _world_host
-	add_child(_scene_router)
-	_previous_scene_router = null
-	if ServiceRegistry.has_service("scenes"):
-		_previous_scene_router = Mkit.scenes()
-	ServiceRegistry.unregister_service("scenes")
-	ServiceRegistry.register_service("scenes", _scene_router)
-	if _world != null:
-		_world.scene_router = _scene_router
+	var router := _embedded_router()
+	if router == null:
+		push_error("Village demo: the scenes module must use game/embedded_scene_router.gd (boot through game/bootstrap.tscn)")
+		return
+	router.host = _world_host
+
+
+func _embedded_router() -> EmbeddedSceneRouter:
+	if not ServiceRegistry.has_service(SceneService.SERVICE_ID):
+		return null
+	return Mkit.scenes() as EmbeddedSceneRouter
 
 
 func _reset_demo_state() -> void:

@@ -1,14 +1,14 @@
 class_name WorldService
 extends Saveable
 ## 说明：`WorldService` 是 世界与场景系统 的运行时服务，负责集中处理该领域的跨节点规则和查询。
-## 上游：通常由 GameBootstrap、ModuleBootstrap、Mkit 门面或其他领域服务创建或调用。
+## 上游：通常由 GameBootstrap、Mkit 门面或其他领域服务创建或调用。
 ## 下游：会连接 ContentService、EventService、组件、定义资源或场景节点，不直接依赖具体游戏内容。
 ## 使用：当项目需要从多个节点共享同一套领域规则或查询入口时使用它。
 ## 示例：`ServiceRegistry.register_service(WorldService.SERVICE_ID, WorldService.new())`
 
 ## 当 `WorldService` 发生 `zone changed` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal zone_changed(from_zone_id: String, to_zone_id: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `WorldService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `WorldService`。
 const SERVICE_ID: String = "world"
 ## 场景切换后延迟查找 spawn point 的最大重试次数；只供 WorldService 内部 finalize 使用。
 const _MAX_FINALIZE_RETRIES: int = 1
@@ -21,17 +21,40 @@ var _pending_spawn_id: String = ""
 ## WorldService 使用的 SceneService 引用；切换区域时通过它加载场景。
 var scene_router: SceneService = null
 var _connected_scene_router: SceneService = null
+var _save: SaveService = null
 
 
 func _ready() -> void:
 	if save_id == "":
 		save_id = "world"
+
+
+## 初始化钩子：取得 SceneService 并连接其 `scene_changed`，向 SaveService 注册 `world.zone` scope；
+## 必需依赖 scenes 或 core 的 save 缺失时返回 `ERR_UNCONFIGURED`。
+func _on_services_ready() -> Error:
 	_resolve_services()
-	register_save_scopes()
+	_save = ServiceRegistry.get_port(SaveService.SERVICE_ID) as SaveService
+	if scene_router == null or _save == null:
+		return ERR_UNCONFIGURED
+	_save.register_saveable_scope(self)
+	return OK
 
 
-func _exit_tree() -> void:
-	unregister_save_scopes()
+## 关闭钩子：注销存档 scope、断开 `scene_changed` 并清除进行中的 zone 切换；任何状态下都可以安全调用。
+func _on_services_shutdown() -> void:
+	if _save != null and is_instance_valid(_save):
+		_save.unregister_saveable_scope(self)
+	_save = null
+	if (
+		_connected_scene_router != null
+		and is_instance_valid(_connected_scene_router)
+		and _connected_scene_router.scene_changed.is_connected(_on_scene_changed)
+	):
+		_connected_scene_router.scene_changed.disconnect(_on_scene_changed)
+	_connected_scene_router = null
+	scene_router = null
+	_pending_zone_id = ""
+	_pending_spawn_id = ""
 
 
 ## 声明 WorldService 写入 `scopes` 的 zone scope；由 SaveService.save_game 调用。

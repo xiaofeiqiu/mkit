@@ -24,6 +24,10 @@ func before_each() -> void:
 	ctx = GameplayContext.new()
 
 
+func after_each() -> void:
+	ServiceRegistry.clear()
+
+
 # --- execute (single) ---
 
 
@@ -175,6 +179,12 @@ func test_tc_ee_15_deal_damage_reduces_target_hp() -> void:
 	var effect := DealDamageEffect.new()
 	effect.base_amount = 30.0
 	effect.can_crit = false
+	# DealDamageEffect belongs to the combat module and resolves through its services.
+	var events := EventService.new()
+	add_child_autofree(events)
+	ServiceRegistry.register_service(EventService.SERVICE_ID, events)
+	ServiceRegistry.register_service(RandomService.SERVICE_ID, RandomService.new())
+	ServiceRegistry.register_service(CombatService.SERVICE_ID, CombatService.new())
 	var result := executor.execute(effect, ctx)
 	assert_true(result.success)
 	assert_true(health.current_hp < 80.0)

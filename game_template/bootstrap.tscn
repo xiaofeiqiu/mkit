@@ -1,7 +1,8 @@
 [gd_scene load_steps=2 format=3]
 
-[ext_resource type="Script" path="res://addons/mkit/modules/module_bootstrap.gd" id="1_module_bootstrap"]
+[ext_resource type="Script" path="res://game_template/starter_bootstrap.gd" id="1_starter_bootstrap"]
 
 [node name="StarterBootstrap" type="Node"]
-script = ExtResource("1_module_bootstrap")
+script = ExtResource("1_starter_bootstrap")
+modules = PackedStringArray("commands", "scenes", "quest")
 initial_scene_path = "res://game_template/starter_scene.tscn"

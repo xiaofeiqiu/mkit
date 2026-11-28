@@ -1,6 +1,6 @@
 # Mkit
 
-Mkit 是一个面向 Godot 4.6.3 stable 的可复用游戏运行时框架，专为 2D roguelike / RPG 设计。它提供可按需组合的轻路径与命令→状态→动作→效果→事件管线，以及战斗、对话、任务、存档、房间、商店、世界与战利品等可复用游戏系统。
+Mkit 是一个面向 Godot 4.7（当前为 `4.7.dev5`，见 [compatibility](compatibility.md)）的可复用游戏运行时框架，专为 2D roguelike / RPG 设计。它提供可按需组合的轻路径与命令→状态→动作→效果→事件管线，以及战斗、对话、任务、存档、房间、商店、世界与战利品等可复用游戏系统。
 
 ---
 
@@ -27,7 +27,7 @@ flowchart TB
 
 **依赖规则：** 依赖只能向下流动。`game/` 可以依赖 modules + kernel；modules 只依赖 kernel；kernel 不依赖任何上层。具体 boss、物品、房间、任务、商店价格、经济规则等内容必须留在 `game/`。
 
-当前代码已经完成大改后的核心分层：`ServiceRegistry` 是唯一 autoload，`GameBootstrap` 启动时把所有内置服务注册进它；实体访问走 `EntityContract`；战斗结算由 `CombatService.resolve()` 一步完成（`DamageRequest` → `DamageResult`）；资源与货币分别由 `ResourceSet` / `Wallet` 承载；存档支持显式 save scope。
+当前代码已经完成大改后的核心分层：`ServiceRegistry` 是唯一 autoload，`GameBootstrap` 按 `modules` 显式组合模块，组合出的服务归它所有；实体访问走 `EntityContract`；战斗结算由 `CombatService.resolve()` 一步完成（`DamageRequest` → `DamageResult`）；资源与货币分别由 `ResourceSet` / `Wallet` 承载；存档支持显式 save scope。
 
 ---
 
@@ -101,7 +101,7 @@ sequenceDiagram
 ```
 addons/mkit/
     kernel/
-    bootstrap/        # GameBootstrap — 启动编排，注册所有服务
+    bootstrap/        # GameBootstrap、MkitModule、ModuleCatalog、KernelModules — 显式模块组合与启动
     services/         # ServiceRegistry, TimeService, RandomService,
                       # SceneService, PoolService, AudioService
     events/           # DomainEvent, EventService

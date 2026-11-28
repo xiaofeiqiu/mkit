@@ -3,6 +3,8 @@ extends RefCounted
 ## 说明：`GameAction` 是动作管线的行为基类，负责统一启动、更新、取消、完成和附带效果触发。
 ## 上游：通常由需要前摇、持续时间、取消窗口或统一 effect 链的 controller、状态或内容资源创建。
 ## 下游：会通过 `EffectService` 触发配置好的 `GameEffect`，不直接依赖具体游戏内容。
+## effects 是 core 的可选依赖（用到时明确报错）：动作带有要执行的效果、而组合中没有 effects 时输出 error，这些效果不执行；
+## 没有效果的动作不需要 effects。
 ## 使用：当行为需要跨帧生命周期、可取消流程或数据驱动效果链时使用；普通同步查询或数值变化可直接调用组件、领域服务或 `EffectService`。
 ## 示例：`var instance := GameAction.new()`
 
@@ -81,16 +83,13 @@ func can_cancel_with(tag: String) -> bool:
 func _fire_effects(effects: Array[GameEffect]) -> void:
 	if effects.is_empty():
 		return
-	var svc := _get_effect_service()
-	if svc == null:
-		return
-	svc.execute_many(effects, context)
-
-
-func _get_effect_service() -> EffectService:
 	if not ServiceRegistry.has_service(EffectService.SERVICE_ID):
-		return null
-	return ServiceRegistry.get_port(EffectService.SERVICE_ID) as EffectService
+		push_error(
+			"GameAction %s: module 'effects' is not composed; %d effect(s) were not executed" % [action_id, effects.size()]
+		)
+		return
+	var svc := ServiceRegistry.get_port(EffectService.SERVICE_ID) as EffectService
+	svc.execute_many(effects, context)
 
 
 func _resolve_effects(_ctx: ActionContext) -> Array[GameEffect]:

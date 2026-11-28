@@ -37,7 +37,7 @@ class TestSceneRouter:
 	extends SceneService
 	var host: Node = null
 
-	func change_scene(scene_path: String) -> bool:
+	func change_scene(scene_path: String, _boot_entry: bool = false) -> bool:
 		if scene_path == "" or host == null:
 			scene_change_failed.emit(scene_path, "invalid")
 			return false
@@ -76,9 +76,15 @@ func test_tc_int_loop_01_full_village_rpg_loop() -> void:
 	_save_field_scene()
 
 	# boot the real kernel + modules against the loop content database
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := IntTestHelpers.make_bootstrap()
 	bootstrap.resource_databases = [_make_database()]
 	bootstrap.save_path = _save_path
+	# compose a test scene router (the native change would replace the GUT runner scene) and an
+	# audio probe so per-zone BGM can be asserted
+	bootstrap.replacements = [
+		IntTestHelpers.module_with("scenes", SceneService.SERVICE_ID, TestSceneRouter),
+		IntTestHelpers.module_with("audio", AudioService.SERVICE_ID, AudioProbe),
+	]
 	add_child_autofree(bootstrap)
 
 	var content := ServiceRegistry.get_port("content") as ContentService
@@ -102,25 +108,16 @@ func test_tc_int_loop_01_full_village_rpg_loop() -> void:
 	assert_true(content.validate_all().success)
 	save.save_path = _save_path
 
-	# swap in a test scene router; the real change_scene_to_file would replace the GUT runner scene
 	var host := Node2D.new()
 	host.name = "WorldHost"
 	add_child_autofree(host)
-	var router := TestSceneRouter.new()
+	var router := ServiceRegistry.get_port("scenes") as TestSceneRouter
 	router.host = host
-	add_child_autofree(router)
-	ServiceRegistry.unregister_service("scenes")
-	ServiceRegistry.register_service("scenes", router)
-
-	# probe the audio service so per-zone BGM can be asserted
-	var audio := AudioProbe.new()
-	add_child_autofree(audio)
-	ServiceRegistry.unregister_service("audio")
-	ServiceRegistry.register_service("audio", audio)
+	var audio := ServiceRegistry.get_port("audio") as AudioProbe
 
 	var world := ServiceRegistry.get_port("world") as WorldService
 	assert_not_null(world)
-	world.scene_router = null
+	assert_eq(world.scene_router, router, "WorldService uses the composed router")
 
 	var player := _make_player()
 	var inventory := player.get_node("Controllers/InventoryController") as InventoryController

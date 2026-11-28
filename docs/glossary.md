@@ -104,7 +104,9 @@
 
 **GameAction**：带时序生命周期的行为基类（`_on_start` / `_on_update` / `_on_cancel` / `_on_complete`），由 `ActionService` 管理，执行期间驱动动画和 Hitbox 开关。→ [generated/html/classes/GameAction.html](generated/html/classes/GameAction.html)
 
-**GameBootstrap**：启动编排节点，在 `_ready()` 中依次注册服务、加载内容、校验、加载存档、切换初始场景。→ [generated/html/classes/GameBootstrap.html](generated/html/classes/GameBootstrap.html)
+**MkitModule**：模块的静态声明（`id`、`requires`、`optional`、`services`），由 `ModuleCatalog` 补齐依赖并排序。→ [generated/html/classes/MkitModule.html](generated/html/classes/MkitModule.html)
+
+**GameBootstrap**：组合根，在 `_ready()` 中按 `modules` 解析并组合模块、创建并初始化服务、加载并校验内容、按 `load_profile_on_boot` 读档，然后请求进入初始场景；任一步失败都撤销本次启动。→ [generated/html/classes/GameBootstrap.html](generated/html/classes/GameBootstrap.html)
 
 **GameCommand**：意图封装对象（类型化的"玩家想做什么"），由 Input / AI / Script 创建，交给 `CommandReceiver` 或可选的 `CommandService` 路由到目标实体。→ [generated/html/classes/GameCommand.html](generated/html/classes/GameCommand.html)
 

@@ -1,12 +1,12 @@
 class_name ContentService
 extends Node
 ## 说明：`ContentService` 是 内容注册 的运行时服务，负责集中处理该领域的跨节点规则和查询。
-## 上游：通常由 GameBootstrap、ModuleBootstrap、Mkit 门面或其他领域服务创建或调用。
+## 上游：通常由 GameBootstrap、Mkit 门面或其他领域服务创建或调用。
 ## 下游：会连接 ContentService、EventService、组件、定义资源或场景节点，不直接依赖具体游戏内容。
 ## 使用：当项目需要从多个节点共享同一套领域规则或查询入口时使用它。
-## 示例：`ServiceRegistry.register_service(ContentService.SERVICE_ID, ContentService.new())`
+## 示例：`Mkit.content()`（由 GameBootstrap 组合）
 
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `ContentService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `ContentService`。
 const SERVICE_ID: String = "content"
 var _registration_errors: Array[String] = []
 var _by_id: Dictionary = {}

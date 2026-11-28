@@ -173,3 +173,13 @@ func test_cache_limit_changes_trim_existing_history() -> void:
 	events.max_recent_events = 0
 	events.emit_event("fourth")
 	assert_true(events.recent_events.is_empty())
+
+
+func test_freed_listener_is_retired_before_dispatch() -> void:
+	var target := Node.new()
+	var listener := Callable(target, "set_name")
+	events.subscribe("x", listener)
+	assert_eq(events.get_subscription_count(), 1)
+	target.free()
+	events.emit_event("x")
+	assert_eq(events.get_subscription_count(), 0)

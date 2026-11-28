@@ -139,3 +139,54 @@ func _keep_object(_value: RefCounted) -> void:
 
 func _keep_event_object(_event: DomainEvent, _value: RefCounted) -> void:
 	pass
+
+
+func test_thousand_isolated_simulation_lifetimes_have_identical_traces_and_release_components() -> void:
+	var reference := Simulation.new(772)
+	var expected := _schedule_isolation_fixture(reference)
+	reference.clock.advance(20)
+	assert_eq(expected.size(), 3)
+	reference.dispose()
+
+	for iteration in range(1000):
+		var a := Simulation.new(772)
+		var b := Simulation.new(772)
+		var a_log := _schedule_isolation_fixture(a)
+		var b_log := _schedule_isolation_fixture(b)
+		var clock_ref := weakref(a.clock) as WeakRef
+		var scope_ref := weakref(a.clock.root_scope) as WeakRef
+		var random_ref := weakref(a.random) as WeakRef
+		var ids_ref := weakref(a.ids) as WeakRef
+		var bus_ref := weakref(a.events) as WeakRef
+		a.clock.advance(3)
+		b.clock.advance(9)
+		a.clock.advance(17)
+		assert_eq(a_log, expected, "simulation A trace %d" % iteration)
+		a.dispose()
+		assert_null(clock_ref.get_ref())
+		assert_null(scope_ref.get_ref())
+		assert_null(random_ref.get_ref())
+		assert_null(ids_ref.get_ref())
+		assert_null(bus_ref.get_ref())
+		b.clock.advance(11)
+		assert_eq(b_log, expected, "simulation B trace %d" % iteration)
+		b.dispose()
+
+
+func _schedule_isolation_fixture(sim: Simulation) -> Array[Dictionary]:
+	var output: Array[Dictionary] = []
+	var scope := sim.clock.root_scope.child()
+	sim.random.create_stream("loot", 9223372036854775807)
+	sim.random.create_stream("encounter", -101)
+	sim.events.subscribe("sample", func(event: DomainEvent) -> void:
+		output.append(event.payload)
+	)
+	for due: int in [2, 7, 13]:
+		sim.clock.at(due, func() -> void:
+			sim.events.emit_event("sample", sim.ids.next_id("actor"), "", {
+				"actor": sim.ids.next_id("cast"),
+				"loot": sim.random.stream("loot").randi(),
+				"encounter": sim.random.stream("encounter").randi(),
+			})
+		, scope)
+	return output

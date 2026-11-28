@@ -247,3 +247,40 @@ func test_scope_cancellation_removes_callback_owner_and_weak_child_links() -> vo
 
 func _hold(_owner: RefCounted) -> void:
 	pass
+
+
+func test_running_parent_cancellation_retires_same_time_and_periodic_descendants() -> void:
+	var clock := SimulationClock.new()
+	var group := clock.root_scope.child()
+	var child := group.child()
+	var log: Array[String] = []
+	var periodic := clock.every(5, func() -> void:
+		log.append("current")
+		group.cancel()
+		, 0, child)
+	var next := clock.at(0, func() -> void: log.append("unexpected"), child)
+	clock.at(0, func() -> void: log.append("sibling"))
+	assert_eq(clock.advance(20), 20)
+	assert_eq(log, ["current", "sibling"] as Array[String])
+	assert_false(periodic.is_pending())
+	assert_false(next.is_pending())
+	assert_eq(group.pending_count(), 0)
+	assert_eq(clock.next_due_ms(), -1)
+	clock.root_scope.cancel()
+	assert_false(clock.after(0, func() -> void: pass).is_pending())
+	assert_push_error("SimulationClock: invalid or closed task scope")
+	assert_eq(clock.advance(1), 1, "root cancellation does not close logical time")
+	clock._close()
+
+
+func test_freed_callable_is_retired_without_invocation() -> void:
+	var clock := SimulationClock.new()
+	var target := Node.new()
+	var handle := clock.at(5, Callable(target, "get_instance_id"))
+	assert_true(handle.is_pending())
+	target.free()
+	assert_eq(clock.advance(10), 10)
+	assert_push_error("SimulationClock: task callback is no longer valid")
+	assert_false(handle.is_pending())
+	assert_eq(clock.root_scope.pending_count(), 0)
+	clock._close()

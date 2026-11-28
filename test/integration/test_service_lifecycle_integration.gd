@@ -196,3 +196,36 @@ func _assert_shutdown_refused_during_publication(events: EventService, clear_all
 	assert_eq(events.get_subscription_count(), subscriptions)
 	assert_eq(events.recent_events, recent)
 	assert_same(events.get_parent(), parent)
+
+
+func test_simulation_event_and_rng_id_state_are_isolated_from_composed_application() -> void:
+	_boot()
+	var app_events := ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
+	var app_random := ServiceRegistry.get_port(RandomService.SERVICE_ID) as RandomService
+	var app_ids := ServiceRegistry.get_port(IdService.SERVICE_ID) as IdService
+	app_random.set_seed(41)
+	app_random.create_stream("loot", 42).randi()
+	app_ids.next_id("actor")
+	var app_rng_before := app_random.to_save_data()
+	var app_ids_before := app_ids.to_save_data()
+	var app_default_before: int = app_random.rng.state
+	var app_history := app_events.recent_events.duplicate()
+	var delivered: Array[DomainEvent] = []
+	app_events.subscribe(EventService.ANY_EVENT, func(event: DomainEvent) -> void: delivered.append(event))
+	var sim := Simulation.new(41)
+	var local: Array[DomainEvent] = []
+	sim.events.subscribe("m0.5.local", func(event: DomainEvent) -> void: local.append(event))
+	sim.random.create_stream("loot", 42).randi()
+	sim.random.randf()
+	assert_eq(sim.ids.next_id("actor"), "actor_1")
+	sim.clock.at(5, func() -> void: sim.events.emit_event("m0.5.local"))
+	sim.clock.advance(10)
+	assert_eq(local.size(), 1)
+	assert_eq(local[0].payload["sim_time_ms"], 5)
+	assert_true(delivered.is_empty())
+	assert_eq(app_events.recent_events, app_history)
+	sim.dispose()
+	assert_eq(app_random.to_save_data(), app_rng_before)
+	assert_eq(app_random.rng.state, app_default_before)
+	assert_eq(app_ids.to_save_data(), app_ids_before)
+	assert_true(ServiceRegistry.shutdown_owned_services())

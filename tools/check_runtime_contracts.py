@@ -8,6 +8,8 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from check_layering import strip_comments_and_strings
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ADDON = ROOT / "addons" / "mkit"
@@ -309,12 +311,41 @@ def check_removed_machine_references(issues: list[str]) -> None:
                     add_issue(issues, "state-machine", path, f"line {line}: obsolete state machine reference")
 
 
+def check_simulation_boundaries(issues: list[str]) -> None:
+    """Reject direct authored wall-time reads and public bypasses of the internal event dispatch.
+
+    This is a source-level guard, not a sandbox or a replacement for semantic review.
+    The locked engine's third-party GUT scripts are outside the authored runtime roots.
+    """
+    wall_sources = {
+        "addons/mkit/kernel/services/wall_clock.gd",
+        "test/unit/kernel/test_wall_clock.gd",
+    }
+    dispatch_sources = {
+        "addons/mkit/kernel/events/event_bus.gd",
+        "addons/mkit/kernel/events/event_service.gd",
+    }
+    direct_wall = re.compile(r"\bTime\s*\.\s*get_unix_time_from_system\s*\(")
+    removed_wall = re.compile(r"\.\s*get_unix_time\s*\(")
+    internal_event = re.compile(r"\.\s*_dispatch_event\s*\(")
+    for directory in (ADDON, GAME, ROOT / "game_template", ROOT / "test"):
+        for path in sorted(directory.rglob("*.gd")):
+            relative = rel(path)
+            for line, source in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                code = strip_comments_and_strings(source)
+                if removed_wall.search(code) or (relative not in wall_sources and direct_wall.search(code)):
+                    add_issue(issues, "wall-clock", path, f"line {line}: use core WallClock instead of a legacy/direct wall-time read")
+                if relative not in dispatch_sources and internal_event.search(code):
+                    add_issue(issues, "event-bus", path, f"line {line}: internal event dispatch bypass; use the owning public publication API")
+
+
 def main() -> int:
     issues: list[str] = []
 
     check_service_ids(issues)
     check_entity_scenes(issues)
     check_removed_machine_references(issues)
+    check_simulation_boundaries(issues)
     check_addon_save_contracts(issues)
     check_game_scene_save_ids(issues)
 
@@ -324,7 +355,7 @@ def main() -> int:
             print(f"  {issue}")
         return 1
 
-    print("runtime-contracts passed: service ids, entity scenes, and save ids/scopes are stable.")
+    print("runtime-contracts passed: service IDs, entity scenes, save contracts and simulation boundaries.")
     return 0
 
 

@@ -43,5 +43,38 @@ class EntitySceneContracts(unittest.TestCase):
                 self.assertTrue(any("missing EntityRoot child EntityIdentity" in x for x in issues))
 
 
+class SimulationBoundaryContracts(unittest.TestCase):
+    def test_direct_wall_clock_and_private_event_dispatch_are_rejected(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = root / "game"
+            addon = root / "addons" / "mkit"
+            game.mkdir()
+            kernel = addon / "kernel"
+            (kernel / "services").mkdir(parents=True)
+            (kernel / "events").mkdir()
+            (kernel / "services" / "wall_clock.gd").write_text(
+                "func now_unix(): return Time.get_unix_time_from_system()\n"
+            )
+            (kernel / "events" / "event_service.gd").write_text(
+                "func emit(event): bus._dispatch_event(event)\n"
+            )
+            (game / "invalid.gd").write_text(
+                "# Time.get_unix_time_from_system()\n"
+                "var example = \"bus._dispatch_event(event)\"\n"
+                "func bad():\n"
+                "    Time.get_unix_time_from_system()\n"
+                "    Mkit.time().get_unix_time()\n"
+                "    bus._dispatch_event(event)\n"
+            )
+            with patch.multiple(contracts, ROOT=root, GAME=game, ADDON=addon):
+                issues = []
+                contracts.check_simulation_boundaries(issues)
+                self.assertEqual(len(issues), 3)
+                self.assertEqual(sum("[wall-clock]" in issue for issue in issues), 2)
+                self.assertEqual(sum("[event-bus]" in issue for issue in issues), 1)
+                self.assertTrue(all("game/invalid.gd" in issue for issue in issues))
+
+
 if __name__ == "__main__":
     unittest.main()

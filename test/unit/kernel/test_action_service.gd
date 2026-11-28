@@ -168,6 +168,7 @@ class LifecycleProbe:
 	var cancels: int = 0
 	var completes: int = 0
 	var on_tick: Callable
+	var on_finish: Callable
 
 	func _on_start() -> void:
 		starts += 1
@@ -183,6 +184,8 @@ class LifecycleProbe:
 
 	func _on_complete() -> void:
 		completes += 1
+		if on_finish.is_valid():
+			on_finish.call()
 
 
 func _context(source: Node) -> ActionContext:
@@ -269,3 +272,39 @@ func test_accepted_but_closed_commit_retires_without_hooks() -> void:
 	assert_eq(runner.active_actions.size(), 0)
 	assert_signal_emit_count(runner, "action_cancelled", 1)
 	assert_signal_not_emitted(runner, "action_started")
+
+
+func test_valid_completion_is_not_rolled_back_when_finish_hook_closes_source() -> void:
+	var source := Node.new()
+	add_child_autofree(source)
+	var action := LifecycleProbe.new()
+	action.on_finish = source.queue_free
+	watch_signals(runner)
+	assert_eq(runner.start_action(action, _context(source)), action)
+	runner._process(0.1)
+	assert_eq(action.updates, 1)
+	assert_eq(action.completes, 1)
+	assert_eq(action.cancels, 0)
+	assert_true(action.finished)
+	assert_signal_emit_count(runner, "action_completed", 1)
+	assert_signal_not_emitted(runner, "action_cancelled")
+	runner._process(0.1)
+	assert_signal_emit_count(runner, "action_completed", 1)
+
+
+func test_freed_source_is_not_treated_as_sourceless() -> void:
+	var source := Node.new()
+	add_child(source)
+	var action := LifecycleProbe.new()
+	assert_eq(runner.start_action(action, _context(source)), action)
+	source.free()
+	assert_eq(action.source_failure_reason(), "source_freed")
+	watch_signals(runner)
+	runner._process(0.0)
+	assert_true(action.cancelled_flag)
+	assert_eq(action.updates, 0)
+	assert_eq(action.completes, 0)
+	assert_eq(action.cancels, 0)
+	assert_eq(runner.active_actions.size(), 0)
+	assert_signal_emit_count(runner, "action_cancelled", 1)
+	assert_push_error("GameAction: source or context invalid during cancellation: source_freed")

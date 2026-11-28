@@ -489,3 +489,82 @@ func test_sm07_flat_unhandled_and_leaf_command_identity() -> void:
 	sm.update(0.25)
 	assert_eq(events, ["update:B"])
 	assert_eq(sm.get_current_path(), "B")
+
+
+func test_sm06_chain_limit_applies_to_transition_command_and_update() -> void:
+	var a := _add("A")
+	var b := _add("B")
+	var c := _add("C")
+	b.on_enter = func(_ctx):
+		assert_true(sm.request_transition("C"))
+	c.on_enter = func(_ctx):
+		assert_true(sm.request_transition("B"))
+	a.on_command = func():
+		assert_true(sm.request_transition("B"))
+	a.consumes = true
+	a.on_update = func():
+		assert_true(sm.request_transition("B"))
+	_observe()
+	for drive in ["transition", "command", "update"]:
+		assert_true(sm.start("A"))
+		events.clear()
+		match drive:
+			"transition":
+				assert_true(sm.transition_to("B"))
+			"command":
+				assert_true(sm.handle_command(_command()))
+			"update":
+				sm.update(0.1)
+		assert_true(sm.is_faulted(), drive)
+		assert_eq(sm.get_current_path(), "C", drive)
+		assert_eq(events.count("failed:C>B:chain_limit_exceeded"), 1, drive)
+		assert_eq(sm.snapshot(), {})
+		assert_true(sm.stop())
+
+
+func test_sm08_stable_snapshot_boundary_before_next_operation() -> void:
+	var initial := _add("Explore")
+	var boundary := _add("Boundary")
+	var next := _add("Encounter")
+	initial.consumes = true
+	initial.on_command = func():
+		assert_true(sm.request_transition("Boundary"))
+	boundary.on_enter = func(_ctx):
+		assert_eq(sm.snapshot(), {}, "No capture from an in-flight hook")
+	assert_true(sm.start("Explore"))
+	assert_true(sm.handle_command(_command()))
+	var checkpoint := sm.snapshot()
+	assert_eq(checkpoint, {"active_path": "Boundary"})
+	assert_true(sm.transition_to("Encounter"))
+	assert_eq(sm.snapshot(), {"active_path": "Encounter"})
+	assert_eq(checkpoint, {"active_path": "Boundary"})
+
+
+func test_sm08_fresh_and_reused_restore_rebuild_identical_transient_data() -> void:
+	var old_log: Array[String] = []
+	var fresh_log: Array[String] = []
+	var old := StateMachine.new()
+	var fresh := StateMachine.new()
+	var old_state := Probe.new("A", old_log)
+	var fresh_state := Probe.new("A", fresh_log)
+	assert_true(old.add_state(old_state))
+	assert_true(fresh.add_state(fresh_state))
+	old_state.on_restore = func():
+		old_state.blackboard.set_value("rebuilt", 7)
+	fresh_state.on_restore = func():
+		fresh_state.blackboard.set_value("rebuilt", 7)
+	assert_true(old.start("A"))
+	var saved := old.snapshot()
+	assert_true(old.stop())
+	old.blackboard.set_value("stale", 99)
+	old_log.clear()
+	assert_true(old.restore(saved).is_empty())
+	assert_true(fresh.restore(saved).is_empty())
+	assert_eq(old_log, fresh_log)
+	assert_eq(old.blackboard.to_debug_dict(), fresh.blackboard.to_debug_dict())
+	assert_false(old.blackboard.has_value("stale"))
+	assert_true(old.stop())
+	assert_true(fresh.stop())
+	# Remove the fixture's own self-capturing callables before releasing its states.
+	old_state.on_restore = Callable()
+	fresh_state.on_restore = Callable()

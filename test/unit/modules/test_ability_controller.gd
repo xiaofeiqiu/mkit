@@ -437,3 +437,27 @@ func test_queued_delayed_source_cannot_complete_or_cooldown() -> void:
 	assert_signal_not_emitted(ctrl, "cooldown_started")
 	assert_eq(ctrl.active_cast_actions.size(), 0)
 	assert_eq(actions.active_actions.size(), 0)
+
+
+func test_delayed_cast_raw_detach_cancels_and_reentry_is_clean() -> void:
+	_register_costed_ability(0.5)
+	assert_true(ctrl.cast("costed", ctx))
+	var action := ctrl.active_cast_actions[0]
+	watch_signals(ctrl)
+	watch_signals(actions)
+	remove_child(entity)
+	assert_false(entity.is_runtime_ready())
+	assert_true(action.cancelled_flag)
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+	actions._process(1.0)
+	assert_eq(actions.active_actions.size(), 0)
+	assert_signal_not_emitted(ctrl, "cooldown_started")
+	assert_signal_not_emitted(ctrl, "ability_cast_finished")
+	assert_signal_emit_count(actions, "action_cancelled", 1)
+	add_child(entity)
+	assert_true(entity.is_runtime_ready())
+	assert_true(ctrl.has_ability("costed"))
+	assert_true(ctrl.cast("costed", ctx))
+	actions._process(1.0)
+	assert_signal_emit_count(ctrl, "ability_cast_finished", 1)
+	assert_signal_emit_count(ctrl, "cooldown_started", 1)

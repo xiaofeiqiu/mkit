@@ -184,3 +184,108 @@ func _remove_file(path: String) -> void:
 	if not FileAccess.file_exists(path):
 		return
 	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+
+
+const SPAWN_PROBE_PATH := "res://test/support/m0_3_spawn_probe.tscn"
+const SpawnProbe = preload("res://test/support/m0_3_spawn_probe.gd")
+
+
+func _register_probe_content() -> CommandService:
+	for id in ["scene.grant", "def.a", "def.b", "def.close"]:
+		var ability := AbilityDefinition.new()
+		ability.ability_id = id
+		content._defs[id] = ability
+	var router := CommandService.new()
+	add_child_autofree(router)
+	ServiceRegistry.register_service("commands", router)
+	return router
+
+
+func _assert_not_admitted(observation: Dictionary) -> void:
+	assert_eq(observation, {
+		"ready": false, "direct": false, "routed": false, "cast": false,
+		"detach": false, "history": 0, "registered": false,
+	})
+
+
+func test_external_spawn_initial_enter_sees_complete_inputs() -> void:
+	var router := _register_probe_content()
+	var def := _make_def("probe", SPAWN_PROBE_PATH)
+	def.base_stats = {"attack_power": 37.0}
+	def.starting_ability_ids = ["def.a", "def.b"]
+	content._defs["probe"] = def
+	var transformed := Node2D.new()
+	transformed.position = Vector2(120, -50)
+	transformed.rotation = 0.3
+	transformed.scale = Vector2(2, 1.5)
+	parent_node.add_child(transformed)
+	watch_signals(spawner)
+	var target := Vector2(52, 81)
+	var entity := spawner.spawn_entity("probe", transformed, target, "probe.runtime") as SpawnProbe
+	assert_not_null(entity)
+	if entity == null:
+		return
+	assert_true(entity.is_runtime_ready())
+	assert_eq(entity.initial_enter_count, 1)
+	assert_almost_eq(entity.entered_position.x, target.x, 0.001)
+	assert_almost_eq(entity.entered_position.y, target.y, 0.001)
+	assert_eq(entity.entered_attack, 37.0)
+	assert_eq(entity.entered_abilities, ["def.a", "def.b", "scene.grant"])
+	assert_eq(entity.grant_observations.size(), 3)
+	for observation in entity.grant_observations:
+		_assert_not_admitted(observation)
+	_assert_not_admitted(entity.entry_admission)
+	assert_eq(router._receivers.get("probe.runtime"), entity.get_command_receiver_node())
+	assert_signal_emit_count(spawner, "entity_spawned", 1)
+	assert_signal_not_emitted(spawner, "entity_spawn_failed")
+	assert_true(entity.finalize_runtime())
+	assert_eq(entity.initial_enter_count, 1)
+
+
+func test_scene_authored_grant_cannot_detach_before_root_ready() -> void:
+	var router := _register_probe_content()
+	var entity := (load(SPAWN_PROBE_PATH) as PackedScene).instantiate() as SpawnProbe
+	parent_node.add_child(entity)
+	assert_true(entity.is_runtime_ready())
+	assert_eq(entity.initial_enter_count, 1)
+	assert_eq(entity.grant_observations.size(), 1)
+	_assert_not_admitted(entity.grant_observations[0])
+	_assert_not_admitted(entity.entry_admission)
+	assert_eq(router._receivers.get("probe.static"), entity.get_command_receiver_node())
+
+
+func test_spawn_failure_does_not_publish_partial_ability_grants_or_route() -> void:
+	var router := _register_probe_content()
+	var def := _make_def("probe", SPAWN_PROBE_PATH)
+	def.starting_ability_ids = ["def.a", "def.missing"]
+	content._defs["probe"] = def
+	watch_signals(spawner)
+	assert_null(spawner.spawn_entity("probe", parent_node, Vector2.ZERO, "probe.failed"))
+	assert_eq(parent_node.get_child_count(), 0)
+	assert_false(router._receivers.has("probe.failed"))
+	assert_signal_emit_count(spawner, "entity_spawn_failed", 1)
+	assert_signal_not_emitted(spawner, "entity_spawned")
+
+
+func test_queue_free_during_grant_does_not_publish_or_leave_entity() -> void:
+	var router := _register_probe_content()
+	var def := _make_def("probe", SPAWN_PROBE_PATH)
+	def.starting_ability_ids = ["def.close", "def.b"]
+	content._defs["probe"] = def
+	watch_signals(spawner)
+	assert_null(spawner.spawn_entity("probe", parent_node, Vector2.ZERO, "probe.closed"))
+	assert_eq(parent_node.get_child_count(), 0)
+	assert_false(router._receivers.has("probe.closed"))
+	assert_signal_emit_count(spawner, "entity_spawn_failed", 1)
+	assert_signal_not_emitted(spawner, "entity_spawned")
+
+
+func test_off_tree_parent_rejected_without_attaching_candidate() -> void:
+	var detached := Node.new()
+	autofree(detached)
+	content._defs["probe"] = _make_def("probe", SPAWN_PROBE_PATH)
+	watch_signals(spawner)
+	assert_null(spawner.spawn_entity("probe", detached))
+	assert_eq(detached.get_child_count(), 0)
+	assert_signal_emitted_with_parameters(spawner, "entity_spawn_failed", ["probe", "parent_not_live"])
+	assert_signal_not_emitted(spawner, "entity_spawned")

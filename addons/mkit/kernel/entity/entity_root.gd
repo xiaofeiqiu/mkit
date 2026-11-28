@@ -15,6 +15,7 @@ var _runtime_phase: _RuntimePhase = _RuntimePhase.DETACHED
 var _machine: StateMachine
 var _machine_required: bool = false
 var _components_ready: bool = false
+var _attaching: bool = false
 var _external_initialization: bool = false
 var _finalizing: bool = false
 var _operation_depth: int = 0
@@ -25,6 +26,7 @@ var _fault_reported: bool = false
 
 
 func _enter_tree() -> void:
+	_attaching = true
 	_runtime_phase = _RuntimePhase.INITIALIZING
 	_components_ready = false
 	_teardown_complete = false
@@ -37,6 +39,7 @@ func _ready() -> void:
 	_components_ready = true
 	if not _external_initialization:
 		finalize_runtime()
+	_attaching = false
 
 
 func _physics_process(delta: float) -> void:
@@ -49,6 +52,7 @@ func _exit_tree() -> void:
 	if not prepare_for_detach():
 		push_error("EntityRoot: raw detach during an active runtime operation: " + str(name))
 	_runtime_phase = _RuntimePhase.DETACHED
+	_attaching = false
 	_components_ready = false
 	_external_initialization = false
 	identity = null
@@ -188,7 +192,7 @@ func prepare_for_detach() -> bool:
 		return true
 	var receiver := get_command_receiver_node()
 	if (
-		_tearing_down or _operation_depth > 0 or (_machine != null and _machine.is_busy())
+		_tearing_down or _attaching or _operation_depth > 0 or (_machine != null and _machine.is_busy())
 		or (is_instance_valid(receiver) and receiver.is_dispatching())
 	):
 		return false

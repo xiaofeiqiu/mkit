@@ -91,7 +91,7 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 
 | 模块 | 服务 | requires | optional |
 |---|---|---|---|
-| core | events、content、random、ids、save、time、actions | — | effects |
+| core | events、content、random、ids、save、time、wall_clock、actions | — | effects |
 | effects | effects | — | pool |
 | commands | commands | — | — |
 | scenes | scenes | — | — |
@@ -147,7 +147,8 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 | `EventService.SERVICE_ID` | `"events"` | `EventService` | 领域事件广播与订阅 |
 | `ContentService.SERVICE_ID` | `"content"` | `ContentService` | ContentDefinition 注册与按 ID 查询 |
 | `RandomService.SERVICE_ID` | `"random"` | `RandomService` | 有种子随机数，支持复现 |
-| `TimeService.SERVICE_ID` | `"time"` | `TimeService` | delta / 帧管理 |
+| `TimeService.SERVICE_ID` | `"time"` | `TimeService` | 旧帧驱动 delta / 暂停管理 |
+| `WallClock.SERVICE_ID` | `"wall_clock"` | `WallClock` | 独立现实时间（Unix 秒），支持测试注入 |
 | `ActionService.SERVICE_ID` | `"actions"` | `ActionService` | GameAction 生命周期管理 |
 | `EffectService.SERVICE_ID` | `"effects"` | `EffectService` | GameEffect 执行链，含 trace |
 | `CommandService.SERVICE_ID` | `"commands"` | `CommandService` | GameCommand 路由分发 |
@@ -166,7 +167,7 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 | `UIManager.SERVICE_ID` | `"ui"` | `UIManager` | UIManager.open_screen 与 UI 生命周期；由场景中的 UIManager 自注册 |
 
 > `*` 是 modules 层的模块服务，游戏在 `_register_modules()` 中登记 `MkitModules` 后才能组合。`IdService.SERVICE_ID`（`"ids"`，`IdService`，可持久化的实例 ID 序列）随 core 组合。
-> `random`、`ids`、`time`、`effects`、`combat`、`loot` 是 `RefCounted` 服务，不作为 `ServiceRegistry` 子节点加入场景树；其他内置服务是 `Node`，由 `ServiceRegistry.adopt_services()` 挂到 `ServiceRegistry` 下。`ui` 不由任何模块提供，由游戏场景里的 `UIManager` 节点自注册。
+> `random`、`ids`、`time`、`wall_clock`、`effects`、`combat`、`loot` 是 `RefCounted` 服务，不作为 `ServiceRegistry` 子节点加入场景树；其他内置服务是 `Node`，由 `ServiceRegistry.adopt_services()` 挂到 `ServiceRegistry` 下。`ui` 不由任何模块提供，由游戏场景里的 `UIManager` 节点自注册。
 
 ---
 

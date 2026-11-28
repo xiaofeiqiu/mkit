@@ -23,9 +23,14 @@ static func random() -> RandomService:
 	return _composed("random", RandomService.SERVICE_ID, "core") as RandomService
 
 
-## 返回 TimeService，供系统读取缩放 delta、暂停状态和时间戳。
+## 返回旧帧驱动 TimeService，供旧系统读取缩放 delta 与暂停状态。
 static func time() -> TimeService:
 	return _composed("time", TimeService.SERVICE_ID, "core") as TimeService
+
+
+## 返回 core WallClock，提供与逻辑时间、暂停及倍速独立的 Unix 秒。
+static func wall_clock() -> WallClock:
+	return _composed("wall_clock", WallClock.SERVICE_ID, "core") as WallClock
 
 
 ## 返回 ActionService，用于启动、更新和取消 GameAction 流程。

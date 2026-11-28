@@ -8,6 +8,8 @@ allowed but must be listed.
 
 ### Breaking
 
+- `TimeService.get_unix_time()` is removed. Use core `WallClock` (`Mkit.wall_clock().now_unix()`) for real Unix seconds; test overrides accept a nonnegative integer, a valid zero-argument Callable, or null. A bad dynamic value returns -1 and reports an error, never silently falls back to system time. `DomainEvent.create_at()` and `GameCommand.create_at()` accept explicit metadata without reading ticks; application factories keep their existing behavior.
+
 - `RandomService` and `IdService` reuse the instance-owned `RandomStreams` and `IdSequence` primitives. Core-owned containers close at application shutdown. Random seed and RNG properties are read-only; use `set_seed()` rather than assigning them. The application default RNG remains randomized; its seed getter reads the actual default generator seed. Closed containers reject draws, allocations and snapshot/restore operations. Borrowed RNG objects are not revoked; do not reuse them across owners or use system randomization inside simulations.
 
 - The single pure-object `StateMachine` / `State` replaces the five legacy node-based state machine classes. Explicitly register and start, use String guards (empty allows), FIFO transitions, stable-path snapshot/restore, and weak ownership. Entity scenes no longer contain a StateMachine child: derived EntityRoot configures the machine during runtime finalization.

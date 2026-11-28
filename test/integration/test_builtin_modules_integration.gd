@@ -1,6 +1,6 @@
 extends GutTest
 ## Every built-in module boots on its own (dependencies are added automatically), and composing
-## all of them yields the former ModuleBootstrap service set plus ids.
+## all of them yields the former ModuleBootstrap service set plus ids and wall_clock.
 
 const FORMER_MODULE_BOOTSTRAP_SERVICES := [
 	"events", "content", "random", "time", "actions", "effects", "commands", "scenes", "pool",
@@ -37,10 +37,11 @@ func test_dependencies_are_completed_and_uncomposed_services_are_absent() -> voi
 		assert_false(ServiceRegistry.has_service(absent), "%s is not composed" % absent)
 
 
-func test_all_builtin_modules_yield_the_former_service_set_plus_ids() -> void:
+func test_all_builtin_modules_yield_the_former_service_set_plus_new_core_services() -> void:
 	_boot(IntTestHelpers.ALL_BUILTIN_MODULES)
 	var expected: Array = FORMER_MODULE_BOOTSTRAP_SERVICES.duplicate()
 	expected.append("ids")
+	expected.append("wall_clock")
 	expected.sort()
 	var owned := Array(ServiceRegistry.get_owned_service_ids())
 	owned.sort()

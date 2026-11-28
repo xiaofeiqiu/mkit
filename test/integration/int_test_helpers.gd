@@ -96,7 +96,7 @@ class DeterministicRandom:
 		return clampi(default_randi, from, to)
 
 
-## Every built-in module; composing them all reproduces the former ModuleBootstrap service set plus ids.
+## Every built-in module; composing them all reproduces the former ModuleBootstrap service set plus ids and wall_clock.
 const ALL_BUILTIN_MODULES: PackedStringArray = [
 	"commands", "effects", "pool", "audio", "scenes",
 	"combat", "progression", "loot", "death_loot", "quest", "shop", "dialogue", "world",

@@ -493,7 +493,7 @@ func test_success_with_initial_scene_accepts_the_entry_request() -> void:
 	assert_eq(bootstrap.composition, PackedStringArray(["core", "alpha", "beta", "gamma", "scenes"]))
 	var expected_owned := PackedStringArray([
 		EventService.SERVICE_ID, ContentService.SERVICE_ID, RandomService.SERVICE_ID, IdService.SERVICE_ID,
-		SaveService.SERVICE_ID, TimeService.SERVICE_ID, ActionService.SERVICE_ID,
+		SaveService.SERVICE_ID, TimeService.SERVICE_ID, WallClock.SERVICE_ID, ActionService.SERVICE_ID,
 		"alpha.a", "alpha.r", "beta.b", "gamma.c", SceneService.SERVICE_ID,
 	])
 	assert_eq(ServiceRegistry.get_owned_service_ids(), expected_owned, "initialization order follows composition")

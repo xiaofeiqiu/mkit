@@ -39,6 +39,7 @@ func test_tc_int_boot_01_boot_registers_all_services() -> void:
 	assert_true(ServiceRegistry.get_port("content") is ContentService)
 	assert_true(ServiceRegistry.get_port("random") is RandomService)
 	assert_true(ServiceRegistry.get_port("time") is TimeService)
+	assert_true(ServiceRegistry.get_port("wall_clock") is WallClock)
 	assert_true(ServiceRegistry.get_port("actions") is ActionService)
 	assert_true(ServiceRegistry.get_port("effects") is EffectService)
 	assert_true(ServiceRegistry.get_port("commands") is CommandService)
@@ -55,7 +56,7 @@ func test_tc_int_boot_01_boot_registers_all_services() -> void:
 	assert_true(ServiceRegistry.get_port("combat") is CombatService)
 	assert_true(ServiceRegistry.get_port("loot") is LootService)
 	assert_true(ServiceRegistry.get_port("death_loot") is DeathLootService)
-	assert_eq(ServiceRegistry.get_owned_service_ids().size(), 20, "19 former ModuleBootstrap services plus ids")
+	assert_eq(ServiceRegistry.get_owned_service_ids().size(), 21, "19 former ModuleBootstrap services plus ids and wall_clock")
 
 	var events := ServiceRegistry.get_port("events") as EventService
 	watch_signals(events)

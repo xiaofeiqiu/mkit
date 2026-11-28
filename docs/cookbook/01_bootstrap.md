@@ -34,7 +34,7 @@ func _ready() -> void:
     print(ServiceRegistry.get_owned_service_ids())
 ```
 
-5. 运行 `res://game/bootstrap.tscn`，看到 `events`、`content`、`random`、`ids`、`save`、`time`、`actions` 出现在输出里，就说明本篇完成。
+5. 运行 `res://game/bootstrap.tscn`，看到 `events`、`content`、`random`、`ids`、`save`、`time`、`wall_clock`、`actions` 出现在输出里，就说明本篇完成。
 
 本篇还没有实体输入、AI、`CommandReceiver`、`CommandService` 或 `GameAction`；这些从 Recipe 02 开始进入。
 
@@ -120,7 +120,7 @@ func _verify_services() -> void:
 
 ```
 [mkit] GameBootstrap modules: core
-[mkit] GameBootstrap services: events, content, random, ids, save, time, actions
+[mkit] GameBootstrap services: events, content, random, ids, save, time, wall_clock, actions
 === mkit services online ===
   [OK] events
   [OK] content
@@ -128,6 +128,7 @@ func _verify_services() -> void:
   [OK] ids
   [OK] save
   [OK] time
+  [OK] wall_clock
   [OK] actions
 ============================
 ```

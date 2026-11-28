@@ -6,7 +6,7 @@ extends RefCounted
 ## 使用：游戏不需要调用；要组合这些模块，在 `GameBootstrap.modules` 中列出它们的 id（core 总是组合）。
 ## 示例：`KernelModules.register(catalog)`
 ##
-## - core：events、content、random、ids、save、time、actions；可选 effects（`GameAction` 执行效果时需要，缺失时报错）。
+## - core：events、content、random、ids、save、time、wall_clock、actions；可选 effects（`GameAction` 执行效果时需要，缺失时报错）。
 ## - effects：可选 pool（`SpawnSceneEffect` 没有 pool 时直接实例化，结果相同）。
 ## - commands：`CommandReceiver` 位于本模块目录；没有 commands 时在本地处理命令。
 ## - scenes：设置了 `GameBootstrap.initial_scene_path` 时必须组合。
@@ -26,6 +26,7 @@ static func register(catalog: ModuleCatalog) -> void:
 				IdService.SERVICE_ID: IdService,
 				SaveService.SERVICE_ID: SaveService,
 				TimeService.SERVICE_ID: TimeService,
+				WallClock.SERVICE_ID: WallClock,
 				ActionService.SERVICE_ID: ActionService,
 			},
 			["effects"]

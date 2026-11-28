@@ -26,12 +26,20 @@ var consumed: bool = false
 static func create(
 	type: String, source: String = "", target: String = "", data: Dictionary = {}
 ) -> GameCommand:
+	return create_at(type, source, target, data, "%s_%d" % [type, Time.get_ticks_usec()], Time.get_ticks_msec() / 1000.0)
+
+
+## Construct a command with explicit metadata; no clock read or ID allocation.
+## The receiving owner is responsible for validating the command.
+static func create_at(
+	type: String, source: String, target: String, data: Dictionary, id: String, timestamp_seconds: float
+) -> GameCommand:
 	var cmd := GameCommand.new()
 	cmd.command_type = type
-	cmd.command_id = "%s_%d" % [type, Time.get_ticks_usec()]
+	cmd.command_id = id
 	cmd.source_id = source
 	cmd.target_id = target
-	cmd.timestamp = Time.get_ticks_msec() / 1000.0
+	cmd.timestamp = timestamp_seconds
 	cmd.payload = data
 	return cmd
 

@@ -8,6 +8,7 @@ const ACCESSORS := {
 	"random": ["core", RandomService.SERVICE_ID],
 	"ids": ["core", IdService.SERVICE_ID],
 	"time": ["core", TimeService.SERVICE_ID],
+	"wall_clock": ["core", WallClock.SERVICE_ID],
 	"actions": ["core", ActionService.SERVICE_ID],
 	"save": ["core", SaveService.SERVICE_ID],
 	"effects": ["effects", EffectService.SERVICE_ID],

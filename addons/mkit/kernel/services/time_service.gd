@@ -39,7 +39,3 @@ func advance(delta: float) -> float:
 	elapsed_gameplay_time += scaled
 	return scaled
 
-
-## 读取当前对象中的 `unix_time`；未找到时返回 null、空集合或该 API 的默认值。
-func get_unix_time() -> int:
-	return Time.get_unix_time_from_system()

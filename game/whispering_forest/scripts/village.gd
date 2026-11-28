@@ -194,12 +194,11 @@ func _build_world() -> void:
 	receiver = AttackReceiver.new()
 	receiver.name = "CommandReceiver"
 	receiver.receiver_id = "wf.player"
-	receiver.auto_register = false
+	receiver.auto_register = true
 	receiver.world = self
 	player.add_child(receiver)
 	sorted_world.add_child(player)
 	player.health.stats = player.stats_component
-	Mkit.commands().register_receiver("wf.player",receiver)
 	camera = Camera2D.new()
 	camera.position = player.position+CAMERA_LEAD
 	camera.position_smoothing_enabled = false
@@ -947,8 +946,6 @@ func _notification(what: int) -> void:
 func _exit_tree() -> void:
 	if is_instance_valid(ambient):
 		ambient.release_streams()
-	if Mkit.commands()!=null:
-		Mkit.commands().unregister_receiver("wf.player")
 
 func _build_audio() -> void:
 	AudioServer.set_bus_mute(0,muted)
@@ -1112,6 +1109,7 @@ func _smoke_test() -> void:
 	while not dialogue.is_empty():
 		interact()
 	check.call(area=="dungeon" and enemies.size()==1,"an unfinished quest can re-enter a fresh instance")
+	check.call(player.is_runtime_ready() and Mkit.commands()._receivers.get("wf.player")==receiver,"player route restored after map reparent")
 	check.call(is_equal_approx(enemies[0].health.current_hp,60),"trial goblin HP 60")
 	check.call(not cast_skill(0),"trial requires no unlocked skill")
 	player.stats_component.set_base_stat("crit_chance",0)

@@ -438,8 +438,8 @@ func test_sm10_weak_owner_and_state_back_references() -> void:
 	var state := State.new("A")
 	assert_true(runtime.sm.add_state(state))
 	assert_true(runtime.sm.start("A"))
-	var owner_ref := weakref(runtime)
-	var machine_ref := weakref(runtime.sm)
+	var owner_ref: WeakRef = weakref(runtime)
+	var machine_ref: WeakRef = weakref(runtime.sm)
 	assert_true(runtime.sm.stop())
 	runtime = null
 	assert_null(owner_ref.get_ref())
@@ -470,8 +470,8 @@ func test_sm10_repeated_create_stop_release() -> void:
 		assert_true(machine.add_state(state))
 		assert_true(machine.start("A"))
 		assert_true(machine.stop())
-		var machine_ref := weakref(machine)
-		var state_ref := weakref(state)
+		var machine_ref: WeakRef = weakref(machine)
+		var state_ref: WeakRef = weakref(state)
 		state = null
 		machine = null
 		assert_null(machine_ref.get_ref())

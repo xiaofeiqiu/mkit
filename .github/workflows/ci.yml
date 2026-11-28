@@ -120,7 +120,10 @@ jobs:
               tail -n 120 "$RUNNER_TEMP/mkit-m03-$label-stdout.log" || true
               exit 1
             }
-            grep -E 'ObjectDB instances were leaked|resources still in use at exit|Leaked instance:|Resource still in use:|Orphan StringName:|Passing Tests|Failing Tests|All tests passed' "$log" || true
-            if grep -E 'SCRIPT ERROR:|ERROR: Failed to load script' "$log"; then exit 1; fi
+            # Godot's late shutdown diagnostics can be written only to stderr,
+            # after the engine --log-file has already been closed.
+            output="$RUNNER_TEMP/mkit-m03-$label-stdout.log"
+            grep -E 'ObjectDB instances were leaked|resources still in use at exit|Leaked instance:|Resource still in use:|Orphan StringName:|Passing Tests|Failing Tests|All tests passed' "$output" || true
+            if grep -E 'SCRIPT ERROR:|ERROR: Failed to load script' "$log" "$output"; then exit 1; fi
             echo "::endgroup::"
           done

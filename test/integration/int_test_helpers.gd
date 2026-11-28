@@ -75,9 +75,6 @@ class DeterministicRandom:
 	var default_randf: float = 0.0
 	var default_randi: int = 0
 
-	func set_seed(value: int) -> void:
-		seed_value = value
-
 	func randf() -> float:
 		if not randf_values.is_empty():
 			return float(randf_values.pop_front())

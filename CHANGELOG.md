@@ -8,6 +8,8 @@ allowed but must be listed.
 
 ### Breaking
 
+- `RandomService` and `IdService` reuse the instance-owned `RandomStreams` and `IdSequence` primitives. Core-owned containers close at application shutdown. Random seed and RNG properties are read-only; use `set_seed()` rather than assigning them. The application default RNG remains randomized; its seed getter reports the configured seed. Closed containers reject draws, allocations and snapshot/restore operations. Borrowed RNG objects are not revoked; do not reuse them across owners.
+
 - The single pure-object `StateMachine` / `State` replaces the five legacy node-based state machine classes. Explicitly register and start, use String guards (empty allows), FIFO transitions, stable-path snapshot/restore, and weak ownership. Entity scenes no longer contain a StateMachine child: derived EntityRoot configures the machine during runtime finalization.
 - Entity command admission now distinguishes rejection from valid unhandled commands; receiver registration occurs after complete initialization. Duplicate route registrations are rejected rather than overwritten.
 - GameAction instances represent one accepted execution. ActionService validates the bound source and runner before a synchronous commit and rechecks source lifecycle before each update and completion. AbilityController requires its canonical entity source; rejected casts are not charged, accepted-then-cancelled casts do not replay/refund their committed payment.

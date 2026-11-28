@@ -170,6 +170,12 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 
 ---
 
+## 独立随机流与 ID 序列
+
+`RandomStreams` 和 `IdSequence` 是无节点、无 Registry 依赖的独立所有权容器；应用级 `RandomService`、`IdService` 分别继承相同实现，由 core 组合管理。需要确定性局部随机源时显式以 seed 构造 `RandomStreams`，命名流以显式 seed 创建；局部 ID 使用独立 `IdSequence`，不消耗应用持久计数。命名 RNG 的 seed/state 继续以十进制字符串保存。owner 结束时显式 close，关闭不可逆；core 应用服务由 Registry shutdown 关闭。已经借出的裸 RNG 不能被撤销，关闭后只允许作为隔离的旧引用，不得转交给新的 owner。
+
+---
+
 ## Definition / Runtime / Component / Service 四分模式
 
 每个游戏系统的对象都遵循同一形状：

@@ -148,6 +148,7 @@ func test_database_records_a_path_that_exists_but_cannot_load() -> void:
 	# the path as a structured validation error as well.
 	assert_engine_error("Parse Error")
 	assert_engine_error("Failed loading resource")
+	assert_engine_error('Condition "err != OK" is true. Returning: ret')
 	var result := registry.validate_all()
 	assert_false(result.success)
 	assert_eq(result.errors, [

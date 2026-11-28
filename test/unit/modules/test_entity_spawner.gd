@@ -421,3 +421,99 @@ func test_failed_definition_after_reentrant_finalize_attempt_never_publishes() -
 	assert_eq(trace, ["grant:scene.grant", "grant:def.a"])
 	assert_eq(parent_node.get_child_count(), 0)
 	_assert_no_spawn_publication(router, "probe.early_finalize")
+
+
+# Explicit definition data is not optional just because its target component is
+# absent. Check the rejection before attach, not merely cleanup after ready.
+func _save_input_contract_scene(identity_node: Node, receiver_node: Node, stats_node: Node = null) -> void:
+	var entity := EntityRoot.new()
+	entity.name = "InputContractProbe"
+	if identity_node != null:
+		identity_node.name = "EntityIdentity"
+		entity.add_child(identity_node)
+	if receiver_node != null:
+		receiver_node.name = "CommandReceiver"
+		entity.add_child(receiver_node)
+	if stats_node != null:
+		var components := Node.new()
+		components.name = "Components"
+		entity.add_child(components)
+		stats_node.name = "StatsComponent"
+		components.add_child(stats_node)
+	_assign_owner(entity, entity)
+	var scene := PackedScene.new()
+	assert_eq(scene.pack(entity), OK)
+	assert_eq(ResourceSaver.save(scene, COMMAND_SCENE_PATH), OK)
+	entity.free()
+
+
+func _assert_invalid_inputs_rejected(base_stats: Dictionary) -> void:
+	var router := _register_probe_content()
+	var def := _make_def("probe.invalid_input", COMMAND_SCENE_PATH)
+	def.base_stats = base_stats
+	content._defs[def.entity_definition_id] = def
+	var attachments: Array[String] = []
+	parent_node.child_entered_tree.connect(func(node: Node): attachments.append(str(node.name)))
+	watch_signals(spawner)
+	assert_null(spawner.spawn_entity(def.entity_definition_id, parent_node, Vector2.ZERO, "probe.invalid_input"))
+	assert_eq(attachments, [], "Invalid configured inputs must reject before attach")
+	assert_eq(parent_node.get_child_count(), 0)
+	assert_eq(router.registrations, [])
+	_assert_no_spawn_publication(router, "probe.invalid_input")
+
+
+func test_nonempty_base_stats_require_stats_component() -> void:
+	_save_command_scene()
+	_assert_invalid_inputs_rejected({"attack_power": 12.0})
+
+
+func test_nonempty_base_stats_reject_wrong_component_type() -> void:
+	_save_input_contract_scene(EntityIdentity.new(), CommandReceiver.new(), Node.new())
+	_assert_invalid_inputs_rejected({"attack_power": 12.0})
+
+
+func test_explicit_runtime_identity_requires_identity_component() -> void:
+	_save_input_contract_scene(null, CommandReceiver.new())
+	_assert_invalid_inputs_rejected({})
+
+
+func test_explicit_runtime_identity_rejects_wrong_component_type() -> void:
+	_save_input_contract_scene(Node.new(), CommandReceiver.new())
+	_assert_invalid_inputs_rejected({})
+
+
+func test_existing_receiver_rejects_wrong_component_type() -> void:
+	_save_input_contract_scene(EntityIdentity.new(), Node.new())
+	_assert_invalid_inputs_rejected({})
+
+
+func test_no_base_stats_and_no_abilities_remains_valid_without_stats() -> void:
+	_save_command_scene()
+	var router := _register_probe_content()
+	var def := _make_def("probe.plain", COMMAND_SCENE_PATH)
+	def.display_name = "Plain NPC"
+	def.default_faction = "village"
+	def.tags = ["npc"]
+	content._defs[def.entity_definition_id] = def
+	watch_signals(spawner)
+	var entity := spawner.spawn_entity(def.entity_definition_id, parent_node, Vector2.ZERO, "probe.plain") as EntityRoot
+	assert_not_null(entity)
+	if entity == null:
+		return
+	assert_true(entity.is_runtime_ready())
+	assert_false(entity.has_node("Components/StatsComponent"))
+	assert_false(entity.has_node("Controllers/AbilityController"))
+	var identity := entity.get_entity_identity()
+	assert_eq(identity.entity_id, "probe.plain")
+	assert_eq(identity.definition_id, def.entity_definition_id)
+	assert_eq(identity.display_name, "Plain NPC")
+	assert_eq(identity.faction, "village")
+	assert_eq(identity.tags, ["npc"])
+	assert_eq(router.registrations, ["probe.plain"])
+	assert_signal_emit_count(spawner, "entity_spawned", 1)
+	assert_signal_not_emitted(spawner, "entity_spawn_failed")
+
+
+func test_invalid_base_stat_value_rejected_before_attach() -> void:
+	_save_input_contract_scene(EntityIdentity.new(), CommandReceiver.new(), StatsComponent.new())
+	_assert_invalid_inputs_rejected({"attack_power": "not a number"})

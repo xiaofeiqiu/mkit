@@ -19,7 +19,9 @@ func _ready() -> void:
 
 
 ## 同步生成完整 EntityRoot；拒绝离树 parent 或非实体场景根。
-## 位置、属性和全部 ability grants 完成后才 finalize 并发布 entity_spawned。
+## 必须具备 EntityIdentity；若配置了 base_stats，则必须具备 StatsComponent。
+## 已存在的 CommandReceiver 必须类型正确且与 runtime identity 一致。
+## 所有显式输入成功装配后才 finalize 并发布 entity_spawned。
 func spawn_entity(
 	definition_id: String, parent: Node, position: Vector2 = Vector2.ZERO, runtime_id: String = ""
 ) -> Node:
@@ -63,10 +65,13 @@ func spawn_entity(
 func _assemble_entity(
 	entity: EntityRoot, definition: EntityDefinition, parent: Node, position: Vector2, runtime_id: String
 ) -> bool:
-	_initialize_identity(entity, definition, runtime_id)
-	_initialize_command_receiver(entity)
-	_initialize_stats(entity, definition)
-	if not _parent_failure(parent).is_empty():
+	if not _initialize_identity(entity, definition, runtime_id):
+		return false
+	if not _initialize_command_receiver(entity):
+		return false
+	if not _initialize_stats(entity, definition):
+		return false
+	if entity.is_queued_for_deletion() or not _parent_failure(parent).is_empty():
 		return false
 	parent.add_child(entity)
 	if not entity.is_runtime_initializing():
@@ -101,12 +106,11 @@ func _get_definition(definition_id: String) -> EntityDefinition:
 	return content.get_resource(definition_id) as EntityDefinition
 
 
-func _initialize_identity(entity: Node, definition: EntityDefinition, runtime_id: String) -> void:
-	if entity == null or definition == null:
-		return
-	var identity := EntityContract.get_identity(entity)
-	if identity == null:
-		return
+func _initialize_identity(entity: EntityRoot, definition: EntityDefinition, runtime_id: String) -> bool:
+	var identity := entity.get_entity_identity()
+	if not is_instance_valid(identity) or identity.is_queued_for_deletion():
+		push_warning("EntitySpawner: valid EntityIdentity required for " + definition.entity_definition_id)
+		return false
 	identity.definition_id = definition.entity_definition_id
 	identity.display_name = definition.display_name
 	identity.faction = definition.default_faction
@@ -117,29 +121,50 @@ func _initialize_identity(entity: Node, definition: EntityDefinition, runtime_id
 		identity.entity_id = (
 			"%s_%d" % [definition.entity_definition_id.replace(".", "_"), Time.get_ticks_usec()]
 		)
+	return true
 
 
-func _initialize_command_receiver(entity: Node) -> void:
-	if entity == null:
-		return
-	var identity := EntityContract.get_identity(entity)
-	if identity == null or identity.entity_id == "":
-		return
-	var receiver := EntityContract.get_command_receiver(entity)
-	if receiver == null:
-		return
+func _initialize_command_receiver(entity: EntityRoot) -> bool:
+	# A receiver is optional for non-command entities, but a malformed receiver
+	# must not silently become a successful entity without its configured route.
+	if not entity.has_node("CommandReceiver"):
+		return true
+	var receiver := entity.get_command_receiver_node()
+	if not is_instance_valid(receiver) or receiver.is_queued_for_deletion():
+		push_warning("EntitySpawner: invalid CommandReceiver")
+		return false
+	var identity := entity.get_entity_identity()
 	receiver.configure_receiver_id(identity.entity_id)
+	return receiver.receiver_id == identity.entity_id
 
 
-func _initialize_stats(entity: Node, definition: EntityDefinition) -> void:
-	if entity == null or definition == null:
-		return
-	var stats := EntityContract.get_component(entity, "StatsComponent") as StatsComponent
-	if stats == null:
-		return
-	for stat_id in definition.base_stats.keys():
+func _initialize_stats(entity: EntityRoot, definition: EntityDefinition) -> bool:
+	if definition.base_stats.is_empty():
+		return true
+	var stats := entity.get_component("StatsComponent") as StatsComponent
+	if not is_instance_valid(stats) or stats.is_queued_for_deletion():
+		push_warning("EntitySpawner: configured base_stats require a valid StatsComponent")
+		return false
+	# Validate the configured values before invoking setters with synchronous observers.
+	for key in definition.base_stats:
+		var value: Variant = definition.base_stats[key]
+		if str(key).is_empty() or typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(value)):
+			push_warning("EntitySpawner: invalid base stat: " + str(key))
+			return false
+	for stat_id in definition.base_stats:
+		if entity.is_queued_for_deletion() or stats.is_queued_for_deletion():
+			return false
 		stats.set_base_stat(str(stat_id), float(definition.base_stats[stat_id]))
+	# The configured values must actually have been applied, even with observers.
+	for key in definition.base_stats:
+		var stat_id := str(key)
+		if not stats.base_stats.has(stat_id) or stats.base_stats[stat_id] != float(definition.base_stats[key]):
+			push_warning("EntitySpawner: configured base stat was not applied: " + stat_id)
+			return false
+	if entity.is_queued_for_deletion() or stats.is_queued_for_deletion():
+		return false
 	stats.mark_save_baseline()
+	return true
 
 
 func _initialize_abilities(entity: EntityRoot, definition: EntityDefinition) -> bool:

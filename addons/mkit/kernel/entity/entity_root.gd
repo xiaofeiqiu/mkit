@@ -261,14 +261,14 @@ func _report_machine_fault() -> void:
 ## 读取当前对象中的 `entity_identity`；未找到时返回 null、空集合或该 API 的默认值。
 func get_entity_identity() -> EntityIdentity:
 	if not is_instance_valid(identity):
-		identity = get_node_or_null("EntityIdentity")
+		identity = get_node_or_null("EntityIdentity") as EntityIdentity
 	return identity
 
 
 ## 读取当前对象中的 `command_receiver_node`；未找到时返回 null、空集合或该 API 的默认值。
 func get_command_receiver_node() -> CommandReceiver:
 	if not is_instance_valid(command_receiver):
-		command_receiver = get_node_or_null("CommandReceiver")
+		command_receiver = get_node_or_null("CommandReceiver") as CommandReceiver
 	return command_receiver
 
 

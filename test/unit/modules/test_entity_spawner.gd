@@ -331,13 +331,13 @@ func test_scene_grant_interrupted_by_controller_close_or_queue_free() -> void:
 
 func test_definition_grant_interrupted_by_controller_close_or_queue_free() -> void:
 	var router := _register_probe_content()
+	watch_signals(spawner)
 	for first in ["def.close_controller", "def.queue_controller"]:
 		var def := _make_def("probe", SPAWN_PROBE_PATH)
 		def.starting_ability_ids = [first, "def.b"]
 		content._defs["probe"] = def
 		var trace: Array = []
 		parent_node.set_meta("spawn_trace", trace)
-		watch_signals(spawner)
 		assert_null(spawner.spawn_entity("probe", parent_node, Vector2.ZERO, first))
 		assert_eq(trace, ["grant:scene.grant", "grant:" + first])
 		assert_eq(parent_node.get_child_count(), 0)

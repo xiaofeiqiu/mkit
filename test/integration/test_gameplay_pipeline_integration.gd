@@ -562,3 +562,89 @@ func _find_event(events: EventService, event_type: String) -> DomainEvent:
 		if event.event_type == event_type:
 			return event
 	return null
+
+
+class CompleteOnUpdate extends GameAction:
+	func _on_update(_delta: float) -> void:
+		complete()
+
+
+class DestroyTargetEffect extends GameEffect:
+	func _apply_impl(context: GameplayContext) -> EffectResult:
+		var health := EntityContract.get_component(context.target, "HealthComponent") as HealthComponent
+		health.die(context.source)
+		return EffectResult.ok(effect_id)
+
+
+func test_same_runner_pass_health_death_cancels_cast_before_update() -> void:
+	_boot_gameplay()
+	var victim := _make_player(["ability.int.grant"])
+	var health := victim.get_component("HealthComponent") as HealthComponent
+	health.destroy_on_death = true
+	var abilities := victim.get_controller("AbilityController") as AbilityController
+	var inventory := victim.get_controller("InventoryController") as InventoryController
+	var resources := victim.get_component("ResourcePoolComponent") as ResourcePoolComponent
+	var actions := ServiceRegistry.get_port("actions") as ActionService
+	var effect_service := ServiceRegistry.get_port("effects") as EffectService
+	var killer := IntTestHelpers.make_entity("Killer", "killer.int")
+	add_child_autofree(killer)
+	var survivor := IntTestHelpers.make_entity("Survivor", "survivor.int")
+	add_child_autofree(survivor)
+
+	var a := CompleteOnUpdate.new()
+	var lethal := DestroyTargetEffect.new()
+	lethal.effect_id = "probe.lethal"
+	a.on_complete_effects = [lethal]
+	var a_ctx := ActionContext.new()
+	a_ctx.source = killer
+	a_ctx.target = victim
+	assert_eq(actions.start_action(a, a_ctx), a)
+	watch_signals(abilities)
+	watch_signals(resources)
+	watch_signals(actions)
+	watch_signals(health)
+	assert_true(abilities.cast("ability.int.grant", GameplayContext.new().with_source(victim)))
+	assert_eq(abilities.active_cast_actions.size(), 1)
+	var b := abilities.active_cast_actions[0]
+	var c := CompleteOnUpdate.new()
+	var survive_effect := ProbeEffect.new()
+	survive_effect.effect_id = "probe.survivor"
+	c.on_complete_effects = [survive_effect]
+	var c_ctx := ActionContext.new()
+	c_ctx.source = survivor
+	assert_eq(actions.start_action(c, c_ctx), c)
+	var before := inventory.to_save_data()
+	# No await or frame boundary: B is still a valid in-tree object when A kills it.
+	actions._process(0.5)
+	assert_true(health.dead)
+	assert_true(victim.is_inside_tree())
+	assert_true(victim.is_queued_for_deletion())
+	assert_signal_emit_count(health, "died", 1)
+	assert_true(a.finished)
+	assert_true(c.finished)
+	assert_eq(survive_effect.calls, ["probe.survivor"])
+	assert_true(b.cancelled_flag)
+	assert_false(b.finished)
+	assert_eq(b.elapsed, 0.0, "B must not enter update at all")
+	assert_eq(resources.get_current("mana"), 18.0)
+	assert_signal_emit_count(resources, "resource_spent", 1)
+	assert_signal_emit_count(abilities, "ability_cast_started", 1)
+	assert_signal_emit_count(abilities, "ability_failed", 1)
+	assert_signal_not_emitted(abilities, "ability_cast_finished")
+	assert_signal_not_emitted(abilities, "cooldown_started")
+	assert_eq(inventory.to_save_data(), before)
+	var effects_seen: Array[String] = []
+	for result in effect_service.recent_results:
+		effects_seen.append(result.effect_id)
+	assert_eq(effects_seen, ["probe.lethal", "probe.survivor"])
+	assert_signal_emit_count(actions, "action_cancelled", 1)
+	assert_signal_emit_count(actions, "action_completed", 2)
+	assert_eq(abilities.active_cast_actions.size(), 0)
+	assert_eq(abilities._cast_entries.size(), 0)
+	assert_eq(b.completed.get_connections().size(), 0)
+	assert_eq(b.cancelled.get_connections().size(), 0)
+	assert_eq(actions.active_actions.size(), 0)
+	await get_tree().process_frame
+	actions._process(0.5)
+	assert_signal_emit_count(actions, "action_cancelled", 1)
+	assert_signal_emit_count(actions, "action_completed", 2)

@@ -19,8 +19,7 @@ func randomize_seed() -> int:
 	if not _require_open():
 		return 0
 	_rng.randomize()
-	_seed_value = _rng.seed
-	return _seed_value
+	return _rng.seed
 
 
 func _on_services_shutdown() -> void:

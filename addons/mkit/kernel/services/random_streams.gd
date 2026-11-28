@@ -4,7 +4,6 @@ extends RefCounted
 ## Each owner must close its own container. Borrowed RNGs are not revoked by close;
 ## they must not be shared across owners or treated as live container state after close.
 
-var _seed_value: int = 0
 var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
 var _streams: Dictionary = {}
 var _closed: bool = false
@@ -16,16 +15,17 @@ var is_closed: bool:
 	set(_value):
 		push_error("RandomStreams.is_closed is read-only")
 
-## Configured seed; 0 is an error placeholder after close, not a valid seed query.
+## Current default RNG seed, read directly from the generator; 0 is an error placeholder after close.
 var seed_value: int:
 	get:
 		if not _require_open():
 			return 0
-		return _seed_value
+		return _rng.seed
 	set(_value):
 		push_error("RandomStreams.seed_value is read-only; use set_seed")
 
 ## Borrow the current default RNG while open; null after close. Cannot replace it.
+## Simulation code must not randomize borrowed generators or share them across owners.
 var rng: RandomNumberGenerator:
 	get:
 		if not _require_open():
@@ -36,7 +36,6 @@ var rng: RandomNumberGenerator:
 
 
 func _init(initial_seed: int = 0) -> void:
-	_seed_value = initial_seed
 	_rng.seed = initial_seed
 
 
@@ -47,14 +46,12 @@ func close() -> void:
 	_closed = true
 	_streams.clear()
 	_rng = null
-	_seed_value = 0
 
 
 ## Seed the default generator without replacing it or resetting named streams.
 func set_seed(value: int) -> void:
 	if not _require_open():
 		return
-	_seed_value = value
 	_rng.seed = value
 
 
@@ -127,6 +124,7 @@ func weighted_pick(entries: Array, weight_property: String = "weight"):
 
 
 ## Create a named sequence. An existing stream keeps its position.
+## The returned RNG is an owner-local borrow; simulation code must not randomize it.
 func create_stream(id: String, seed: int) -> RandomNumberGenerator:
 	if not _require_open():
 		return null

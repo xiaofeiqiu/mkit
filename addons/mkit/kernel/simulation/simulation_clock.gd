@@ -24,7 +24,8 @@ enum StopReason {
 
 ## One synchronous lifecycle handoff per admitted outer advance/run_until operation.
 ## Tasks and predicates have returned, the result is fixed, and is_advancing() stays true.
-## The authorized owner may disconnect, cancel, unbind or dispose here. Other observers
+## The authorized owner connects synchronously (never CONNECT_DEFERRED) and may
+## disconnect, cancel, unbind or dispose here. Other observers
 ## are read-only; do not start gameplay, publish authoritative events or reenter advancement.
 ## Connections are released at close, or after this final handoff if closing in flight.
 signal advance_completed

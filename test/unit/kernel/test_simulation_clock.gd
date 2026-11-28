@@ -684,3 +684,78 @@ func test_d5_dispose_from_task_keeps_final_handoff_and_does_not_call_predicate_a
 	assert_eq(log, ["task", "tail"] as Array[String])
 	assert_false(clock.is_advancing())
 	assert_true(clock.advance_completed.get_connections().is_empty())
+
+
+
+func test_d5_empty_faulted_and_invalid_entry_notification_cardinality() -> void:
+	var clock := SimulationClock.new(1)
+	var tails: Array[int] = []
+	clock.advance_completed.connect(func() -> void:
+		assert_true(clock.is_advancing())
+		tails.append(clock.now_ms)
+	)
+	assert_eq(clock.run_until(_never_stop, 0, 0), SimulationClock.StopReason.IDLE)
+	assert_eq(clock.advance(0), 0)
+	assert_eq(clock.run_until(Callable(), 0, 0), SimulationClock.StopReason.INVALID_CALL)
+	assert_push_error("SimulationClock: invalid or reentrant run_until")
+	assert_eq(clock.run_until(func() -> int: return 1, 0, 0), SimulationClock.StopReason.INVALID_CALL)
+	assert_push_error("SimulationClock: run_until predicate must return bool")
+	assert_eq(tails, [0, 0, 0] as Array[int], "structurally admitted predicate failure still exits normally")
+	clock.at(0, func() -> void: pass)
+	clock.at(0, func() -> void: pass)
+	assert_eq(clock.advance(0), 0)
+	assert_push_error("SimulationClock: same-time task limit")
+	var fault := clock.get_fault_diagnostic()
+	assert_false(fault.is_empty())
+	assert_eq(clock.advance(0), 0)
+	assert_eq(clock.run_until(_always_stop, 0, 0), SimulationClock.StopReason.SAME_TIME_LIMIT)
+	assert_eq(tails, [0, 0, 0, 0, 0, 0] as Array[int])
+	assert_eq(clock.get_fault_diagnostic(), fault)
+	assert_false(clock.after(0, func() -> void: pass).is_pending())
+	assert_push_error("SimulationClock: cannot schedule during exit handoff or sticky fault")
+	assert_false(clock.is_advancing())
+	clock._close()
+
+
+func test_d5_normal_result_capture_and_teardown_for_both_manual_modes() -> void:
+	for bounded: bool in [false, true]:
+		var sim := Simulation.new(8)
+		var clock := sim.clock
+		var group := clock.root_scope.child()
+		var log: Array[String] = []
+		var later := clock.at(100, func() -> void: log.append("unexpected"), group)
+		clock.at(3, func() -> void: log.append("task"), group)
+		clock.advance_completed.connect(func() -> void:
+			assert_true(clock.is_advancing())
+			assert_eq(clock.now_ms, 3)
+			assert_true(later.is_pending())
+			group.cancel()
+			assert_false(later.is_pending())
+			log.append("tail")
+			sim.dispose()
+			assert_true(clock.is_advancing())
+		)
+		if bounded:
+			assert_eq(clock.run_until(func() -> bool: return log.size() == 1, 3, 1), SimulationClock.StopReason.CONDITION_MET)
+		else:
+			assert_eq(clock.advance(3), 3)
+		assert_eq(log, ["task", "tail"] as Array[String])
+		assert_true(sim.is_disposed)
+		assert_false(clock.is_advancing())
+		assert_true(clock.advance_completed.get_connections().is_empty())
+
+
+func test_d5_close_releases_completion_callback_owner() -> void:
+	var sim := Simulation.new(9)
+	var clock := sim.clock
+	var owner_ref := _install_completion_owner(clock)
+	assert_true(_ref_alive(owner_ref))
+	sim.dispose()
+	assert_true(clock.advance_completed.get_connections().is_empty())
+	assert_null(owner_ref.get_ref())
+
+
+func _install_completion_owner(clock: SimulationClock) -> WeakRef:
+	var owner := RefCounted.new()
+	clock.advance_completed.connect(_hold.bind(owner))
+	return weakref(owner) as WeakRef

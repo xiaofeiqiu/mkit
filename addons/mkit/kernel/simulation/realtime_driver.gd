@@ -63,7 +63,8 @@ func unbind() -> void:
 
 
 ## True for the entire admitted _process call, including old-binding exit writes.
-func is_processing() -> bool:
+## Unlike Node.is_processing(), this reports active execution, not process enablement.
+func is_processing_frame() -> bool:
 	return _processing_frame
 
 

@@ -231,18 +231,25 @@ func test_scope_cancellation_removes_callback_owner_and_weak_child_links() -> vo
 	var parent := clock.root_scope.child()
 	var child := parent.child()
 	var child_ref := weakref(child) as WeakRef
-	var owner := RefCounted.new()
-	var owner_ref := weakref(owner) as WeakRef
-	clock.after(100, _hold.bind(owner), child)
-	owner = null
+	var owner_ref := _install_scope_callback(clock, child)
 	child = null
-	assert_not_null(owner_ref.get_ref())
-	assert_not_null(child_ref.get_ref())
+	assert_true(_ref_alive(owner_ref))
+	assert_true(_ref_alive(child_ref))
 	parent.cancel()
 	assert_null(owner_ref.get_ref())
 	assert_null(child_ref.get_ref())
 	assert_eq(clock.root_scope.pending_count(), 0)
 	clock._close()
+
+
+func _install_scope_callback(clock: SimulationClock, scope: TaskScope) -> WeakRef:
+	var owner := RefCounted.new()
+	clock.after(100, _hold.bind(owner), scope)
+	return weakref(owner) as WeakRef
+
+
+func _ref_alive(value: WeakRef) -> bool:
+	return value.get_ref() != null
 
 
 func _hold(_owner: RefCounted) -> void:

@@ -116,13 +116,10 @@ func test_dispose_breaks_callback_ownership_cycles_and_leaves_other_simulation_a
 	var other := Simulation.new(12)
 	var clock := sim.clock
 	var bus := sim.events
-	var retained := RefCounted.new()
-	var retained_ref := weakref(retained) as WeakRef
-	# bind() holds the argument until the clock or bus retires its callback.
-	clock.after(100, _keep_object.bind(retained))
-	bus.subscribe("x", _keep_event_object.bind(retained))
-	retained = null
-	assert_not_null(retained_ref.get_ref())
+	# Construct bound Callables in a separate frame so VM temporaries in the
+	# assertion's frame cannot keep their captured argument alive.
+	var retained_ref := _install_captured_owner(clock, bus)
+	assert_true(_ref_alive(retained_ref))
 	assert_eq(sim.random.randf(), other.random.randf())
 	assert_eq(sim.ids.next_id("actor"), other.ids.next_id("actor"))
 	sim.dispose()
@@ -131,6 +128,17 @@ func test_dispose_breaks_callback_ownership_cycles_and_leaves_other_simulation_a
 	assert_eq(other.clock.advance(100), 100)
 	assert_true(other.events.emit_event("x"))
 	other.dispose()
+
+
+func _install_captured_owner(clock: SimulationClock, bus: EventBus) -> WeakRef:
+	var owner := RefCounted.new()
+	clock.after(100, _keep_object.bind(owner))
+	bus.subscribe("x", _keep_event_object.bind(owner))
+	return weakref(owner) as WeakRef
+
+
+func _ref_alive(value: WeakRef) -> bool:
+	return value.get_ref() != null
 
 
 func _keep_object(_value: RefCounted) -> void:
@@ -153,24 +161,31 @@ func test_thousand_isolated_simulation_lifetimes_have_identical_traces_and_relea
 		var b := Simulation.new(772)
 		var a_log := _schedule_isolation_fixture(a)
 		var b_log := _schedule_isolation_fixture(b)
-		var clock_ref := weakref(a.clock) as WeakRef
-		var scope_ref := weakref(a.clock.root_scope) as WeakRef
-		var random_ref := weakref(a.random) as WeakRef
-		var ids_ref := weakref(a.ids) as WeakRef
-		var bus_ref := weakref(a.events) as WeakRef
-		a.clock.advance(3)
-		b.clock.advance(9)
-		a.clock.advance(17)
+		var component_refs := _simulation_component_refs(a)
+		_advance_fixture(a, 3)
+		_advance_fixture(b, 9)
+		_advance_fixture(a, 17)
 		assert_eq(a_log, expected, "simulation A trace %d" % iteration)
 		a.dispose()
-		assert_null(clock_ref.get_ref())
-		assert_null(scope_ref.get_ref())
-		assert_null(random_ref.get_ref())
-		assert_null(ids_ref.get_ref())
-		assert_null(bus_ref.get_ref())
-		b.clock.advance(11)
+		for component_ref in component_refs:
+			assert_null(component_ref.get_ref())
+		_advance_fixture(b, 11)
 		assert_eq(b_log, expected, "simulation B trace %d" % iteration)
 		b.dispose()
+
+
+func _simulation_component_refs(sim: Simulation) -> Array[WeakRef]:
+	return [
+		weakref(sim.clock) as WeakRef,
+		weakref(sim.clock.root_scope) as WeakRef,
+		weakref(sim.random) as WeakRef,
+		weakref(sim.ids) as WeakRef,
+		weakref(sim.events) as WeakRef,
+	]
+
+
+func _advance_fixture(sim: Simulation, delta_ms: int) -> void:
+	sim.clock.advance(delta_ms)
 
 
 func _schedule_isolation_fixture(sim: Simulation) -> Array[Dictionary]:

@@ -594,7 +594,7 @@ func test_invalid_head_does_not_advance_time_with_zero_execution_budget() -> voi
 func test_d5_completion_busy_gate_and_result_capture_for_manual_modes() -> void:
 	var clock := SimulationClock.new()
 	var log: Array[String] = []
-	clock.advance_completed.connect(func() -> void:
+	assert_true(clock.connect_advance_completed(func() -> void:
 		assert_true(clock.is_advancing())
 		log.append("tail:%d" % clock.now_ms)
 		assert_eq(clock.advance(0), 0)
@@ -603,7 +603,17 @@ func test_d5_completion_busy_gate_and_result_capture_for_manual_modes() -> void:
 		assert_push_error("SimulationClock: invalid or reentrant run_until")
 		assert_false(clock.after(0, func() -> void: pass).is_pending())
 		assert_push_error("SimulationClock: cannot schedule during exit handoff or sticky fault")
-	)
+		var revision := clock.pause_revision
+		var paused := clock.is_paused()
+		clock.pause(&"late")
+		assert_push_error("SimulationClock: invalid pause reason or closed clock")
+		clock.resume(&"ui")
+		assert_push_error("SimulationClock: invalid pause reason or closed clock")
+		assert_eq(clock.pause_revision, revision)
+		assert_eq(clock.is_paused(), paused)
+		assert_null(clock.root_scope.child())
+		assert_push_error("SimulationClock: invalid or closed parent scope")
+	))
 	assert_false(clock.is_advancing())
 	clock.at(3, func() -> void:
 		assert_true(clock.is_advancing())
@@ -628,7 +638,7 @@ func test_d5_completion_busy_gate_and_result_capture_for_manual_modes() -> void:
 	assert_push_error("SimulationClock: invalid or reentrant advance")
 	assert_eq(log.size(), 6)
 	clock._close()
-	assert_true(clock.advance_completed.get_connections().is_empty())
+	assert_true(clock._advance_completed.get_connections().is_empty())
 
 
 func test_d5_sticky_fault_diagnostic_and_safe_dispose_preserve_run_result() -> void:
@@ -639,7 +649,7 @@ func test_d5_sticky_fault_diagnostic_and_safe_dispose_preserve_run_result() -> v
 	var diagnostics: Array[Dictionary] = []
 	clock.at(5, func() -> void: calls.append(1))
 	clock.at(5, func() -> void: calls.append(2), null, 3)
-	clock.advance_completed.connect(func() -> void:
+	assert_true(clock.connect_advance_completed(func() -> void:
 		assert_true(clock.is_advancing())
 		assert_false(bus.is_publishing())
 		assert_true(clock.is_faulted())
@@ -651,7 +661,7 @@ func test_d5_sticky_fault_diagnostic_and_safe_dispose_preserve_run_result() -> v
 		sim.dispose()
 		assert_true(clock.is_advancing())
 		assert_true(clock.is_closed)
-	)
+	))
 	assert_eq(clock.run_until(_never_stop, 100, 10), SimulationClock.StopReason.SAME_TIME_LIMIT)
 	assert_push_error("SimulationClock: same-time task limit")
 	assert_eq(calls, [1] as Array[int])
@@ -660,7 +670,7 @@ func test_d5_sticky_fault_diagnostic_and_safe_dispose_preserve_run_result() -> v
 	assert_false(clock.is_advancing())
 	assert_true(clock.is_faulted())
 	assert_eq(clock.get_fault_diagnostic(), diagnostics[0])
-	assert_true(clock.advance_completed.get_connections().is_empty())
+	assert_true(clock._advance_completed.get_connections().is_empty())
 	assert_eq(clock.run_until(_never_stop, 1, 1), SimulationClock.StopReason.DISPOSED)
 	assert_push_error("SimulationClock: run_until on disposed clock")
 	assert_eq(diagnostics.size(), 1)
@@ -670,11 +680,11 @@ func test_d5_dispose_from_task_keeps_final_handoff_and_does_not_call_predicate_a
 	var sim := Simulation.new(4)
 	var clock := sim.clock
 	var log: Array[String] = []
-	clock.advance_completed.connect(func() -> void:
+	assert_true(clock.connect_advance_completed(func() -> void:
 		assert_true(clock.is_advancing())
 		assert_true(clock.is_closed)
 		log.append("tail")
-	)
+	))
 	clock.at(7, func() -> void:
 		log.append("task")
 		sim.dispose()
@@ -683,17 +693,17 @@ func test_d5_dispose_from_task_keeps_final_handoff_and_does_not_call_predicate_a
 	assert_eq(clock.advance(100), 7)
 	assert_eq(log, ["task", "tail"] as Array[String])
 	assert_false(clock.is_advancing())
-	assert_true(clock.advance_completed.get_connections().is_empty())
+	assert_true(clock._advance_completed.get_connections().is_empty())
 
 
 
 func test_d5_empty_faulted_and_invalid_entry_notification_cardinality() -> void:
 	var clock := SimulationClock.new(1)
 	var tails: Array[int] = []
-	clock.advance_completed.connect(func() -> void:
+	assert_true(clock.connect_advance_completed(func() -> void:
 		assert_true(clock.is_advancing())
 		tails.append(clock.now_ms)
-	)
+	))
 	assert_eq(clock.run_until(_never_stop, 0, 0), SimulationClock.StopReason.IDLE)
 	assert_eq(clock.advance(0), 0)
 	assert_eq(clock.run_until(Callable(), 0, 0), SimulationClock.StopReason.INVALID_CALL)
@@ -725,7 +735,7 @@ func test_d5_normal_result_capture_and_teardown_for_both_manual_modes() -> void:
 		var log: Array[String] = []
 		var later := clock.at(100, func() -> void: log.append("unexpected"), group)
 		clock.at(3, func() -> void: log.append("task"), group)
-		clock.advance_completed.connect(func() -> void:
+		assert_true(clock.connect_advance_completed(func() -> void:
 			assert_true(clock.is_advancing())
 			assert_eq(clock.now_ms, 3)
 			assert_true(later.is_pending())
@@ -734,7 +744,7 @@ func test_d5_normal_result_capture_and_teardown_for_both_manual_modes() -> void:
 			log.append("tail")
 			sim.dispose()
 			assert_true(clock.is_advancing())
-		)
+		))
 		if bounded:
 			assert_eq(clock.run_until(func() -> bool: return log.size() == 1, 3, 1), SimulationClock.StopReason.CONDITION_MET)
 		else:
@@ -742,20 +752,114 @@ func test_d5_normal_result_capture_and_teardown_for_both_manual_modes() -> void:
 		assert_eq(log, ["task", "tail"] as Array[String])
 		assert_true(sim.is_disposed)
 		assert_false(clock.is_advancing())
-		assert_true(clock.advance_completed.get_connections().is_empty())
+		assert_true(clock._advance_completed.get_connections().is_empty())
+
+
+func test_d5_completion_registration_and_removal_contract() -> void:
+	var clock := SimulationClock.new()
+	var calls: Array[int] = []
+	var callback := func() -> void: calls.append(1)
+	var wrong := func(_value: int) -> void: pass
+	assert_false(clock.connect_advance_completed(Callable()))
+	assert_push_error("SimulationClock: completion callback must be a valid zero-argument Callable")
+	assert_false(clock.connect_advance_completed(wrong))
+	assert_push_error("SimulationClock: completion callback must be a valid zero-argument Callable")
+	assert_true(clock.connect_advance_completed(callback))
+	assert_false(clock.connect_advance_completed(callback))
+	assert_push_error("SimulationClock: completion callback already connected")
+	assert_false(clock.disconnect_advance_completed(wrong))
+	assert_eq(clock._advance_completed.get_connections().size(), 1)
+	assert_eq(clock.advance(0), 0)
+	assert_eq(calls, [1] as Array[int])
+	assert_true(clock.disconnect_advance_completed(callback))
+	assert_false(clock.disconnect_advance_completed(callback))
+	assert_eq(clock.advance(0), 0)
+	assert_eq(calls, [1] as Array[int])
+	clock._close()
+	assert_false(clock.connect_advance_completed(callback))
+	assert_push_error("SimulationClock: cannot connect completion while advancing or closed")
+	assert_false(clock.disconnect_advance_completed(callback))
+
+
+func test_d5_completion_rejects_busy_registration_and_can_disconnect_during_handoff() -> void:
+	var clock := SimulationClock.new()
+	var calls: Array[String] = []
+	var late := func() -> void: calls.append("unexpected")
+	var own: Array[Callable] = []
+	own.append(func() -> void:
+		calls.append("tail")
+		assert_false(clock.connect_advance_completed(late))
+		assert_push_error("SimulationClock: cannot connect completion while advancing or closed")
+		assert_true(clock.disconnect_advance_completed(own[0]))
+		assert_false(clock.disconnect_advance_completed(own[0]))
+	)
+	assert_true(clock.connect_advance_completed(own[0]))
+	clock.at(0, func() -> void:
+		calls.append("task")
+		assert_false(clock.connect_advance_completed(late))
+		assert_push_error("SimulationClock: cannot connect completion while advancing or closed")
+	)
+	assert_eq(clock.run_until(func() -> bool:
+		assert_false(clock.connect_advance_completed(late))
+		assert_push_error("SimulationClock: cannot connect completion while advancing or closed")
+		return calls.size() == 1
+	, 0, 1), SimulationClock.StopReason.CONDITION_MET)
+	assert_eq(calls, ["task", "tail"] as Array[String])
+	assert_eq(clock.advance(0), 0)
+	assert_eq(calls, ["task", "tail"] as Array[String])
+	assert_true(clock._advance_completed.get_connections().is_empty())
+	own.clear()
+	clock._close()
 
 
 func test_d5_close_releases_completion_callback_owner() -> void:
-	var sim := Simulation.new(9)
-	var clock := sim.clock
-	var owner_ref := _install_completion_owner(clock)
-	assert_true(_ref_alive(owner_ref))
-	sim.dispose()
-	assert_true(clock.advance_completed.get_connections().is_empty())
-	assert_null(owner_ref.get_ref())
+	for close_mode: int in [0, 1, 2]:
+		var sim := Simulation.new(9)
+		var clock := sim.clock
+		var owner_ref := _install_completion_owner(clock)
+		var late := func() -> void: pass
+		assert_true(_ref_alive(owner_ref))
+		if close_mode == 0:
+			sim.dispose()
+		elif close_mode == 1:
+			clock.at(0, func() -> void:
+				sim.dispose()
+				assert_true(_ref_alive(owner_ref), "in-flight close retains the final handoff")
+				assert_false(clock.connect_advance_completed(late))
+				assert_push_error("SimulationClock: cannot connect completion while advancing or closed")
+				var registered: Callable = clock._advance_completed.get_connections()[0]["callable"]
+				assert_false(clock.disconnect_advance_completed(registered))
+			)
+			assert_eq(clock.advance(0), 0)
+		else:
+			assert_true(clock.connect_advance_completed(func() -> void:
+				sim.dispose()
+				assert_true(_ref_alive(owner_ref), "close during handoff retains remaining connections")
+				assert_false(clock.connect_advance_completed(late))
+				assert_push_error("SimulationClock: cannot connect completion while advancing or closed")
+			))
+			assert_eq(clock.advance(0), 0)
+		assert_true(sim.is_disposed)
+		assert_true(clock._advance_completed.get_connections().is_empty())
+		assert_null(owner_ref.get_ref())
+		assert_false(clock.connect_advance_completed(late))
+		assert_push_error("SimulationClock: cannot connect completion while advancing or closed")
+		assert_false(clock.disconnect_advance_completed(late))
+		assert_null(_try_install_closed_completion_owner(clock).get_ref())
+
+
+func _try_install_closed_completion_owner(clock: SimulationClock) -> WeakRef:
+	var owner := RefCounted.new()
+	assert_false(clock.connect_advance_completed(_hold.bind(owner)))
+	assert_push_error("SimulationClock: cannot connect completion while advancing or closed")
+	return weakref(owner) as WeakRef
 
 
 func _install_completion_owner(clock: SimulationClock) -> WeakRef:
 	var owner := RefCounted.new()
-	clock.advance_completed.connect(_hold.bind(owner))
+	var callback := _hold.bind(owner)
+	assert_true(clock.connect_advance_completed(callback))
+	assert_false(clock.connect_advance_completed(callback))
+	assert_push_error("SimulationClock: completion callback already connected")
+	assert_eq(clock._advance_completed.get_connections().size(), 1)
 	return weakref(owner) as WeakRef

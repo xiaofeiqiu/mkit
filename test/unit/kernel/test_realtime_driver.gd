@@ -296,7 +296,7 @@ func test_d5_realtime_safe_tail_sees_busy_and_fault_retires_owner_before_frame_r
 	)
 	clock.at(5, func() -> void: bus.emit_event("hit"))
 	clock.at(5, func() -> void: log.append("unexpected"))
-	clock.advance_completed.connect(func() -> void:
+	assert_true(clock.connect_advance_completed(func() -> void:
 		assert_true(clock.is_advancing())
 		assert_true(driver.is_processing_frame())
 		assert_false(bus.is_publishing())
@@ -315,7 +315,7 @@ func test_d5_realtime_safe_tail_sees_busy_and_fault_retires_owner_before_frame_r
 		log.append("tail")
 		sim.dispose()
 		assert_true(driver.is_processing_frame())
-	)
+	))
 	driver._process(0.0)
 	assert_true(log.is_empty(), "binding alignment is not a clock operation")
 	driver._process(0.0505)

@@ -103,6 +103,62 @@ class ScriptUidCheck(unittest.TestCase):
         self.setup_repo("素材 目录/脚本.gd", "素材 目录/脚本.gd.uid")
         self.assertEqual(self.violations(), [])
 
+    def write_uid(self, name, content, *, tracked=True):
+        source = f"addons/mkit/{name}.gd"
+        sidecar = f"{source}.uid"
+        self.write(source, sidecar, tracked=tracked)
+        (self.root / sidecar).write_text(content, encoding="utf-8")
+        if tracked:
+            self.git("add", "--force", "--", sidecar)
+        return sidecar
+
+    def test_addon_ignored_and_untracked_scripts_do_not_require_uids(self):
+        self.setup_repo("addons/mkit/helpers/.gdignore", "addons/mkit/helpers/inner/raw.gd")
+        self.write("addons/mkit/scratch.gd", tracked=False)
+        self.write_uid("stable", "uid://b")
+        status, output = self.run_check()
+        self.assertEqual(status, 0, output)
+
+    def test_addon_untracked_generated_sidecar_does_not_pass(self):
+        self.setup_repo("addons/mkit/missing.gd")
+        self.write("addons/mkit/missing.gd.uid", tracked=False)
+        (self.root / "addons/mkit/missing.gd.uid").write_text("uid://b")
+        status, output = self.run_check()
+        self.assertEqual(status, 1, output)
+        self.assertIn("addons/mkit/missing.gd.uid is not tracked", output)
+
+    def test_addon_invalid_duplicate_overflow_and_valid_indexed_values(self):
+        self.setup_repo()
+        self.write_uid("a", "uid://b")
+        self.write_uid("b", "uid://ab")
+        self.write_uid("bad", "uid://invalid-z9")
+        self.write_uid("overflow", "uid://8888888888888")
+        self.write_uid("valid", "uid://c")
+        status, output = self.run_check()
+        self.assertEqual(status, 1, output)
+        self.assertIn("addons/mkit/b.gd.uid: duplicate UID also in addons/mkit/a.gd.uid", output)
+        self.assertIn("addons/mkit/bad.gd.uid: invalid ResourceUID text", output)
+        self.assertIn("addons/mkit/overflow.gd.uid: ResourceUID exceeds signed 63-bit range", output)
+        self.assertNotIn("addons/mkit/valid.gd.uid:", output)
+
+    def test_addon_uid_validation_uses_index_not_worktree(self):
+        self.setup_repo()
+        sidecar = self.write_uid("valid", "uid://c")
+        (self.root / sidecar).write_text("bad unstaged value")
+        self.assertEqual(self.run_check()[0], 0)
+        self.git("add", "--", sidecar)
+        (self.root / sidecar).write_text("uid://c")
+        status, output = self.run_check()
+        self.assertEqual(status, 1, output)
+        self.assertIn(f"{sidecar}: invalid ResourceUID text", output)
+
+    def test_tracked_addon_uid_in_ignored_directory_still_validated(self):
+        self.setup_repo("addons/mkit/helpers/.gdignore")
+        sidecar = self.write_uid("helpers/raw", "invalid")
+        status, output = self.run_check()
+        self.assertEqual(status, 1, output)
+        self.assertIn(f"{sidecar}: invalid ResourceUID text", output)
+
     def test_repo_without_scripts_aborts(self):
         self.setup_repo("readme.md")
         self.assertEqual(self.run_check()[0], 2)

@@ -8,7 +8,7 @@ allowed but must be listed.
 
 ### Breaking
 
-- Owner-approved D5: expose clock advancement, shared bus publication and driver processing guards, immutable sticky-fault diagnostics and one synchronous `advance_completed` handoff at the end of every admitted outer clock operation. Preserve result and ownership through teardown; reject reentry and speed changes during driver processing. Retire invalid scheduled callbacks without consuming execution budgets; reject event listeners without one effective unbound event argument.
+- Owner-approved D5: expose clock advancement, shared bus publication and driver processing guards, immutable sticky-fault diagnostics and one synchronous completion handoff at the end of every admitted outer clock operation. Use `connect_advance_completed(callback)` / `disconnect_advance_completed(callback)` only; the native signal is internal. Duplicate, invalid, busy or closed registration is rejected, and closing releases every connection immediately when idle or after the final active handoff. Preserve result and ownership through teardown; reject reentry and speed changes during driver processing. Retire invalid scheduled callbacks without consuming execution budgets; reject event listeners without one effective unbound event argument.
 
 - Owner-approved D1: `SimulationClock.run_until()` provides bounded event-driven execution with eight distinct `StopReason` values. `INVALID_CALL` distinguishes invalid invocations and predicates from budget exhaustion; `DISPOSED` distinguishes irreversible disposal from pause. Only `CONDITION_MET` is successful condition completion.
 
@@ -95,7 +95,8 @@ allowed but must be listed.
   service access in `addons/mkit` against the module requires/optional declarations.
 - `make uid-check` (part of `make check`): `tools/check_script_uids.py` fails when a tracked
   script or shader has no tracked `.uid` file, or a tracked `.uid` has no source file.
-  `.gdignore` directories are exempt from the first rule only.
+  `.gdignore` directories are exempt from the missing-sidecar rule only. The same gate validates
+  tracked addon GDScript UID values for format, signed 63-bit range and uniqueness using index bytes.
 - `ServiceRegistry.is_registered_instance()`.
 - `EventService.get_subscription_count()`; lifecycle hooks for `EventService`, `QuestService`,
   `DeathLootService`, `WorldService`, `ActionService` and `SceneService`.

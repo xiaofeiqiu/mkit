@@ -76,26 +76,5 @@ class SimulationBoundaryContracts(unittest.TestCase):
                 self.assertTrue(all("game/invalid.gd" in issue for issue in issues))
 
 
-class AddonScriptUidContracts(unittest.TestCase):
-    def test_missing_invalid_duplicate_and_valid_sidecars(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            addon = root / "addons" / "mkit"
-            addon.mkdir(parents=True)
-            for name in ("missing", "invalid", "duplicate_a", "duplicate_b", "valid"):
-                (addon / (name + ".gd")).write_text("extends RefCounted\n")
-            (addon / "invalid.gd.uid").write_text("uid://invalid-z9\n")
-            (addon / "duplicate_a.gd.uid").write_text("uid://b\n")
-            (addon / "duplicate_b.gd.uid").write_text("uid://ab\n")
-            (addon / "valid.gd.uid").write_text("uid://c\n")
-            with patch.multiple(contracts, ROOT=root, ADDON=addon):
-                issues = []
-                contracts.check_addon_script_uids(issues)
-                self.assertEqual(len(issues), 3)
-                self.assertTrue(any("missing stable" in issue for issue in issues))
-                self.assertTrue(any("invalid ResourceUID" in issue for issue in issues))
-                self.assertTrue(any("duplicate UID" in issue for issue in issues))
-
-
 if __name__ == "__main__":
     unittest.main()

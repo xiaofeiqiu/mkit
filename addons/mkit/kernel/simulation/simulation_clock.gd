@@ -22,13 +22,9 @@ enum StopReason {
 	DISPOSED, ## The clock was permanently closed before or during this run.
 }
 
-## One synchronous lifecycle handoff per admitted outer advance/run_until operation.
-## Tasks and predicates have returned, the result is fixed, and is_advancing() stays true.
-## The authorized owner connects synchronously (never CONNECT_DEFERRED) and may
-## disconnect, cancel, unbind or dispose here. Other observers
-## are read-only; do not start gameplay, publish authoritative events or reenter advancement.
-## Connections are released at close, or after this final handoff if closing in flight.
-signal advance_completed
+# Internal synchronous lifecycle handoff. Use only the controlled public
+# connect_advance_completed / disconnect_advance_completed methods.
+signal _advance_completed
 
 ## Internal outcomes distinguish execution budgets from retiring an invalid queue record.
 enum _StepResult { EXECUTED, RETIRED_INVALID, TASK_LIMIT, SAME_TIME_LIMIT }
@@ -235,6 +231,34 @@ func is_paused() -> bool:
 ## Independent of pause/fault state and remains true through in-flight disposal.
 func is_advancing() -> bool:
 	return _advancing
+
+
+## Register one synchronous zero-argument exit callback (including valid bound Callables).
+## Reject invalid, duplicate, busy or closed registration without changing connections.
+## Each admitted outer advance/run_until emits once after its result is fixed, with
+## is_advancing() still true. The authorized owner may cancel, unbind or dispose here;
+## other observers are read-only. No native connection flags or direct signal access.
+func connect_advance_completed(callback: Callable) -> bool:
+	if _closed or _advancing:
+		push_error("SimulationClock: cannot connect completion while advancing or closed")
+		return false
+	if not callback.is_valid() or callback.get_argument_count() != 0:
+		push_error("SimulationClock: completion callback must be a valid zero-argument Callable")
+		return false
+	if _advance_completed.is_connected(callback):
+		push_error("SimulationClock: completion callback already connected")
+		return false
+	return _advance_completed.connect(callback) == OK
+
+
+## Remove an existing callback while open, including during the synchronous handoff.
+## False for a missing connection or closed clock. Close releases all remaining
+## connections immediately when idle, or after the final in-flight handoff returns.
+func disconnect_advance_completed(callback: Callable) -> bool:
+	if _closed or not _advance_completed.is_connected(callback):
+		return false
+	_advance_completed.disconnect(callback)
+	return true
 
 
 ## True when the sticky same-time limit fault has been entered, even after close.
@@ -449,7 +473,7 @@ func _advance(delta_ms: int, owner: Object, token: int) -> int:
 # No task, predicate or time write follows notification; only release the busy gate.
 func _finish_advance() -> void:
 	_completing = true
-	advance_completed.emit()
+	_advance_completed.emit()
 	if _closed:
 		_disconnect_completion_listeners()
 	_completing = false
@@ -457,10 +481,11 @@ func _finish_advance() -> void:
 
 
 func _disconnect_completion_listeners() -> void:
-	for connection: Dictionary in advance_completed.get_connections():
+	# The controlled entry registers only ordinary, non-reference-counted connections.
+	for connection: Dictionary in _advance_completed.get_connections():
 		var callback: Callable = connection["callable"]
-		if advance_completed.is_connected(callback):
-			advance_completed.disconnect(callback)
+		if _advance_completed.is_connected(callback):
+			_advance_completed.disconnect(callback)
 
 
 func _current_driver() -> Object:

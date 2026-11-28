@@ -93,6 +93,9 @@ allowed but must be listed.
 - `Mkit.ids()`.
 - `make modules-check` (part of `make check`): `tools/check_module_requires.py` checks every
   service access in `addons/mkit` against the module requires/optional declarations.
+- `make uid-check` (part of `make check`): `tools/check_script_uids.py` fails when a tracked
+  script or shader has no tracked `.uid` file, or a tracked `.uid` has no source file.
+  `.gdignore` directories are exempt from the first rule only.
 - `ServiceRegistry.is_registered_instance()`.
 - `EventService.get_subscription_count()`; lifecycle hooks for `EventService`, `QuestService`,
   `DeathLootService`, `WorldService`, `ActionService` and `SceneService`.

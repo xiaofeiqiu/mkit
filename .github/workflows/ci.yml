@@ -6,7 +6,7 @@ on:
 
 jobs:
   checks:
-    name: Godot 4.6.3
+    name: Godot 4.7.dev5
     runs-on: ubuntu-latest
     timeout-minutes: 30
 
@@ -17,7 +17,10 @@ jobs:
       - name: Setup Godot
         uses: chickensoft-games/setup-godot@v2
         with:
-          version: 4.6.3
+          # Target is 4.7.dev5 (4.7.dev5.official.a8643700c). setup-godot documents only
+          # stable/beta/rc version strings; whether it can install this dev snapshot is
+          # unverified (see docs/compatibility.md).
+          version: 4.7.0-dev5
           use-dotnet: false
           include-templates: false
 

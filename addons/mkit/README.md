@@ -1,6 +1,6 @@
 # Mkit
 
-Reusable Godot 4.6.3 stable 2D RPG / roguelike runtime kernel and gameplay modules.
+Reusable Godot 4.7 (4.7.dev5) 2D RPG / roguelike runtime kernel and gameplay modules.
 
 Mkit ships as a self-contained addon under `res://addons/mkit/`. Everything
 reusable lives inside this folder; game-specific content lives outside under

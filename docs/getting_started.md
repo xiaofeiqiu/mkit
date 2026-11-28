@@ -6,7 +6,7 @@
 
 ## 前置条件
 
-- Godot 4.6.3 stable（本 repo 当前目标版本）
+- Godot 4.7.dev5（本 repo 当前目标版本，见 [compatibility](compatibility.md)）
 - 一个空白 Godot 项目（或现有项目）
 
 ---
@@ -69,11 +69,9 @@ effects, events, pool, random, save, scenes, time
 
 ### 运行后建议的收口验证
 
-改动 addon 代码或文档时，建议额外跑三项门禁：
-- `make ut`
-- `make int`
-- `make docs-api`（改了公开 API 或 `##` doc comment 时）
-- `make docs-check`
+改动 addon 代码或文档时，运行完整门禁 `make check`（layering、contract-check、docs-check、单元、集成与示例测试）；改了公开 API 或 `##` doc comment 时先运行 `make docs-api`。
+
+自动化测试目标经 `tools/godot_sandbox.sh` 启动 Godot，用户目录（`user://`）落在临时沙盒中：GUT 由 `res://.gutconfig.json` 的 pre-run 守卫检查实际解析出的 `user://`，不在沙盒内时一个测试也不运行并以退出码 1 结束；示例自动运行等非 GUT 入口经 `res://test/support/sandbox_entry.tscn` 在游戏代码与读档之前做同样的检查。只在 macOS 上实测，Linux 与 Windows 未验证。`run`、`editor` 等手动游玩目标不经沙盒。
 
 > **没看到输出？** 确认 `bootstrap.tscn` 已设为主场景（Project Settings → Application → Run → Main Scene），且 `GameBootstrap` 节点存在于场景根节点下。
 

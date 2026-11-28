@@ -8,7 +8,7 @@ func test_tc_ec_01_entity_root_resolves_contract_nodes() -> void:
 	var component := EntityContract.get_component(query_node, "HealthComponent") as Node
 	var controller := EntityContract.get_controller(query_node, "AbilityController") as Node
 	var identity := EntityContract.get_identity(query_node) as EntityIdentity
-	var state_machine := EntityContract.get_state_machine(query_node) as Hfsm
+	var state_machine := EntityContract.get_state_machine(query_node)
 	var receiver := EntityContract.get_command_receiver(query_node) as CommandReceiver
 
 	assert_not_null(component)
@@ -18,7 +18,8 @@ func test_tc_ec_01_entity_root_resolves_contract_nodes() -> void:
 	assert_not_null(identity)
 	assert_eq(identity.entity_id, "test.entity.001")
 	assert_not_null(state_machine)
-	assert_eq(state_machine.name, "StateMachine")
+	assert_eq(state_machine, entity.get_state_machine())
+	assert_eq(state_machine.get_current_path(), "Idle")
 	assert_not_null(receiver)
 	assert_eq(receiver.name, "CommandReceiver")
 	assert_not_null(EntityContract.get_contract_node(query_node, "Presentation", "AnimationPlayer"))
@@ -54,7 +55,7 @@ func test_tc_ec_03_nested_entity_nodes_still_resolve_contract_root() -> void:
 
 
 func _build_entity_root() -> EntityRoot:
-	var entity := EntityRoot.new()
+	var entity := ContractEntity.new()
 	entity.name = "TestEntityRoot"
 
 	var identity := EntityIdentity.new()
@@ -83,10 +84,6 @@ func _build_entity_root() -> EntityRoot:
 	presentation.add_child(animation_player)
 	entity.add_child(presentation)
 
-	var state_machine := Hfsm.new()
-	state_machine.name = "StateMachine"
-	entity.add_child(state_machine)
-
 	var command_receiver := CommandReceiver.new()
 	command_receiver.name = "CommandReceiver"
 	entity.add_child(command_receiver)
@@ -106,3 +103,20 @@ func _build_entity_root_with_script_types() -> EntityRoot:
 	controller_probe.name = "ScriptProbeController"
 	controllers.add_child(controller_probe)
 	return entity
+
+
+class ContractEntity extends EntityRoot:
+	func _requires_state_machine() -> bool:
+		return true
+
+	func _configure_state_machine() -> bool:
+		var sm := StateMachine.new(self)
+		return sm.add_state(State.new("Idle")) and start_state_machine(sm, "Idle")
+
+
+func test_no_machine_is_legitimate_and_does_not_warn() -> void:
+	var entity := EntityRoot.new()
+	add_child_autofree(entity)
+	assert_true(entity.is_runtime_ready())
+	assert_null(EntityContract.get_state_machine(entity))
+	assert_push_warning_count(0)

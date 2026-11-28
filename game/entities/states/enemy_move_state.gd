@@ -1,15 +1,22 @@
-extends HfsmState
+extends State
 
 var _stats: StatsComponent = null
 
 
 func enter(context: Dictionary = {}) -> void:
-	if _stats == null and owner_entity != null:
-		_stats = owner_entity.get_node_or_null("Components/StatsComponent") as StatsComponent
+	if _stats == null and (owner as Node) != null:
+		_stats = (owner as Node).get_node_or_null("Components/StatsComponent") as StatsComponent
 
 
-func physics_update(delta: float) -> void:
-	var body := owner_entity as CharacterBody2D
+func exit(_context: Dictionary = {}) -> void:
+	_stats = null
+	var body := owner as CharacterBody2D
+	if body != null:
+		body.velocity = Vector2.ZERO
+
+
+func update(delta: float) -> void:
+	var body := (owner as Node) as CharacterBody2D
 	if body == null:
 		return
 	var dir: Vector2 = blackboard.get_value("move_direction", Vector2.ZERO)

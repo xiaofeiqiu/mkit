@@ -29,6 +29,7 @@ func after_each() -> void:
 func test_tc_cr_01_dispatch_routes_to_registered_receiver() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	router.register_receiver("e01", recv)
 	var cmd := GameCommand.create("attack", "input", "e01")
 	var handled := router.dispatch(cmd)
@@ -48,6 +49,7 @@ func test_tc_cr_02_dispatch_fails_gracefully_no_receiver() -> void:
 func test_tc_cr_03_unregister_prevents_dispatch() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	router.register_receiver("e02", recv)
 	router.unregister_receiver("e02")
 	var cmd := GameCommand.create("move", "input", "e02")
@@ -59,6 +61,7 @@ func test_tc_cr_03_unregister_prevents_dispatch() -> void:
 func test_tc_cr_04_register_empty_id_is_rejected() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	router.register_receiver("", recv)
 	var cmd := GameCommand.create("move", "input", "")
 	var handled := router.dispatch(cmd)
@@ -80,6 +83,7 @@ func test_tc_cr_05_command_dispatched_fires_even_on_fail() -> void:
 func test_tc_cr_06_command_dispatched_fires_on_success() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	router.register_receiver("p01", recv)
 	var cmd := GameCommand.create("dash", "input", "p01")
 	watch_signals(router)
@@ -92,6 +96,7 @@ func test_tc_cr_06_command_dispatched_fires_on_success() -> void:
 func test_tc_cr_07_command_failed_when_receiver_returns_false() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	recv.handle_return = false
 	router.register_receiver("p02", recv)
 	var cmd := GameCommand.create("attack", "input", "p02")
@@ -121,6 +126,7 @@ func test_tc_cr_09_dispatch_empty_target_returns_false() -> void:
 func test_tc_cr_13_receive_command_appends_to_history() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	var cmd := GameCommand.create("attack", "src", "target")
 	recv.receive_command(cmd)
 	assert_eq(recv.command_history.size(), 1)
@@ -131,6 +137,7 @@ func test_tc_cr_13_receive_command_appends_to_history() -> void:
 func test_tc_cr_14_history_capped_at_max() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	recv.max_history = 3
 	for i in 5:
 		recv.receive_command(GameCommand.create("cmd", "s", "t"))
@@ -141,6 +148,7 @@ func test_tc_cr_14_history_capped_at_max() -> void:
 func test_tc_cr_15_receive_null_returns_false() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	var result := recv.receive_command(null)
 	assert_false(result)
 	recv.free()
@@ -149,6 +157,7 @@ func test_tc_cr_15_receive_null_returns_false() -> void:
 func test_tc_cr_16_receive_command_marks_consumed_when_fallback_handles() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	var cmd := GameCommand.create("interact", "src", "target")
 	assert_true(recv.receive_command(cmd))
 	assert_true(cmd.consumed)
@@ -158,6 +167,7 @@ func test_tc_cr_16_receive_command_marks_consumed_when_fallback_handles() -> voi
 func test_tc_cr_17_dispatch_rejects_already_consumed_command() -> void:
 	var recv := StubReceiver.new()
 	recv.auto_register = false
+	add_child(recv)
 	router.register_receiver("target", recv)
 	var cmd := GameCommand.create("interact", "src", "target")
 	cmd.mark_consumed()
@@ -167,3 +177,32 @@ func test_tc_cr_17_dispatch_rejects_already_consumed_command() -> void:
 	assert_signal_emitted(router, "command_dispatched")
 	assert_signal_emitted_with_parameters(router, "command_failed", [cmd, "Command already consumed"])
 	recv.free()
+
+
+func test_route_registration_rejects_conflict_without_overwriting() -> void:
+	var first := StubReceiver.new()
+	var second := StubReceiver.new()
+	first.auto_register = false
+	second.auto_register = false
+	add_child_autofree(first)
+	add_child_autofree(second)
+	assert_true(router.register_receiver("same", first))
+	assert_false(router.register_receiver("same", second))
+	assert_true(router.dispatch(GameCommand.create("attack", "input", "same")))
+	assert_not_null(first.last_command)
+	assert_null(second.last_command)
+
+
+func test_notification_reentry_does_not_recurse_or_consume() -> void:
+	var recv := StubReceiver.new()
+	recv.auto_register = false
+	add_child_autofree(recv)
+	assert_true(router.register_receiver("target", recv))
+	var nested := GameCommand.create("attack", "input", "target")
+	router.command_dispatched.connect(func(_command):
+		assert_false(router.dispatch(nested))
+	)
+	var cmd := GameCommand.create("attack", "input", "target")
+	assert_true(router.dispatch(cmd))
+	assert_false(nested.consumed)
+	assert_eq(recv.command_history.size(), 1)

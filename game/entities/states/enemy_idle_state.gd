@@ -1,4 +1,4 @@
-extends HfsmState
+extends State
 
 
 func handle_command(command: GameCommand) -> bool:

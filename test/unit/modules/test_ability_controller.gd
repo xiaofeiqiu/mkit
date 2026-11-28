@@ -42,6 +42,7 @@ var content: StubContent
 var actions: ActionService
 var time: TimeService
 var entity: EntityRoot
+var pool: ResourcePoolComponent
 var ctx: GameplayContext
 
 
@@ -56,7 +57,9 @@ func before_each() -> void:
 	time = TimeService.new()
 	ServiceRegistry.register_service("time", time)
 	ctrl = AbilityController.new()
-	entity.add_child(ctrl)
+	ctrl.name = "AbilityController"
+	entity.get_node("Controllers").add_child(ctrl)
+	add_child_autofree(entity)
 	ctx = GameplayContext.new()
 	ctx.source = entity
 
@@ -68,19 +71,25 @@ func _make_entity_root() -> EntityRoot:
 	identity.name = "EntityIdentity"
 	identity.entity_id = "ability.entity"
 	entity_root.add_child(identity)
-	var state_machine := Hfsm.new()
-	state_machine.name = "StateMachine"
-	entity_root.add_child(state_machine)
 	var receiver := CommandReceiver.new()
 	receiver.name = "CommandReceiver"
 	entity_root.add_child(receiver)
 	var components := Node.new()
 	components.name = "Components"
 	entity_root.add_child(components)
+	var stats := StatsComponent.new()
+	stats.name = "StatsComponent"
+	stats.base_stats = {"max_mana": 20.0}
+	components.add_child(stats)
+	stats.owner = entity_root
+	pool = ResourcePoolComponent.new()
+	pool.name = "ResourcePoolComponent"
+	pool.starting_values = {"mana": 20.0}
+	components.add_child(pool)
+	pool.owner = entity_root
 	var controllers := Node.new()
 	controllers.name = "Controllers"
 	entity_root.add_child(controllers)
-	add_child_autofree(entity_root)
 	return entity_root
 
 
@@ -339,3 +348,92 @@ func test_tc_ab_24_unregister_nonexistent_is_safe() -> void:
 	ctrl.unregister_ability("ghost_ability")
 	assert_true(ctrl.has_ability("slash"))
 	assert_eq(ctrl.abilities.size(), 1)
+
+func _register_costed_ability(cast_time: float) -> void:
+	var definition := _make_ability("costed", 5.0)
+	definition.cost_type = "mana"
+	definition.cost_amount = 5.0
+	definition.cast_time = cast_time
+	content._defs["costed"] = definition
+	assert_true(ctrl.register_ability("costed"))
+
+
+func test_canonical_source_mismatch_rejects_without_payment() -> void:
+	_register_costed_ability(0.0)
+	var other := Node.new()
+	add_child_autofree(other)
+	ctx.source = other
+	watch_signals(ctrl)
+	assert_false(ctrl.cast("costed", ctx))
+	assert_eq(pool.get_current("mana"), 20.0)
+	assert_signal_not_emitted(ctrl, "ability_cast_started")
+	assert_signal_emitted_with_parameters(ctrl, "ability_failed", ["costed", "source_mismatch"])
+
+
+func test_delayed_runner_rejection_does_not_charge() -> void:
+	_register_costed_ability(1.0)
+	actions._on_services_shutdown()
+	watch_signals(ctrl)
+	assert_false(ctrl.cast("costed", ctx))
+	assert_eq(pool.get_current("mana"), 20.0)
+	assert_signal_not_emitted(ctrl, "ability_cast_started")
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+
+
+func test_instant_commit_rejects_nested_cast_and_detach() -> void:
+	_register_costed_ability(0.0)
+	var nested: Array[bool] = []
+	ctrl.ability_cast_started.connect(func(_id: String) -> void:
+		nested.append(ctrl.cast("costed", ctx))
+		nested.append(entity.prepare_for_detach())
+	)
+	watch_signals(ctrl)
+	assert_true(ctrl.cast("costed", ctx))
+	assert_eq(nested, [false, false])
+	assert_eq(pool.get_current("mana"), 15.0)
+	assert_true(entity.is_runtime_ready())
+	assert_signal_emit_count(ctrl, "ability_cast_finished", 1)
+
+
+func test_resource_notification_closing_is_accepted_then_cancelled() -> void:
+	_register_costed_ability(0.0)
+	pool.resource_changed.connect(func(_id: String, _current: float, _max: float) -> void:
+		entity.begin_runtime_closing()
+	)
+	watch_signals(ctrl)
+	assert_true(ctrl.cast("costed", ctx))
+	assert_eq(pool.get_current("mana"), 15.0)
+	assert_signal_emit_count(ctrl, "ability_cast_started", 1)
+	assert_signal_emit_count(ctrl, "ability_failed", 1)
+	assert_signal_not_emitted(ctrl, "ability_cast_finished")
+	assert_signal_not_emitted(ctrl, "cooldown_started")
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+
+
+func test_delayed_started_notification_closing_cancels_before_start() -> void:
+	_register_costed_ability(1.0)
+	ctrl.ability_cast_started.connect(func(_id: String) -> void:
+		entity.begin_runtime_closing()
+	)
+	watch_signals(ctrl)
+	watch_signals(actions)
+	assert_true(ctrl.cast("costed", ctx))
+	assert_eq(pool.get_current("mana"), 15.0)
+	assert_signal_emit_count(ctrl, "ability_cast_started", 1)
+	assert_signal_not_emitted(actions, "action_started")
+	assert_signal_emit_count(actions, "action_cancelled", 1)
+	assert_signal_not_emitted(ctrl, "ability_cast_finished")
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+	assert_eq(actions.active_actions.size(), 0)
+
+
+func test_queued_delayed_source_cannot_complete_or_cooldown() -> void:
+	_register_costed_ability(0.5)
+	assert_true(ctrl.cast("costed", ctx))
+	watch_signals(ctrl)
+	entity.queue_free()
+	actions._process(1.0)
+	assert_signal_not_emitted(ctrl, "ability_cast_finished")
+	assert_signal_not_emitted(ctrl, "cooldown_started")
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+	assert_eq(actions.active_actions.size(), 0)

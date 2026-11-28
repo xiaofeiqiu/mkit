@@ -1,9 +1,15 @@
 class_name PlayerMoveState
-extends HfsmState
+extends State
 
 
-func physics_update(delta: float) -> void:
-	var body := owner_entity as CharacterBody2D
+func exit(_context: Dictionary = {}) -> void:
+	var body := owner as CharacterBody2D
+	if body != null:
+		body.velocity = Vector2.ZERO
+
+
+func update(delta: float) -> void:
+	var body := (owner as Node) as CharacterBody2D
 	if body == null:
 		return
 	var dir: Vector2 = blackboard.get_value("move_direction", Vector2.ZERO)
@@ -39,7 +45,7 @@ func handle_command(command: GameCommand) -> bool:
 
 
 func _move_speed() -> float:
-	var stats := owner_entity.get_node_or_null("Components/StatsComponent") as StatsComponent
+	var stats := (owner as Node).get_node_or_null("Components/StatsComponent") as StatsComponent
 	if stats != null:
 		return stats.get_stat_value("move_speed", 160.0)
 	return 160.0

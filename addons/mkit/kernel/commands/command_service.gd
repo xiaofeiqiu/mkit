@@ -1,57 +1,71 @@
 class_name CommandService
 extends Node
-## 说明：`CommandService` 是可选的命令路由服务，用 `GameCommand.target_id` 找到已注册的 `CommandReceiver`。
-## 上游：通常由只知道目标实体 id 的输入、AI、剧情脚本、Mkit 门面或其他领域服务调用。
-## 下游：只负责把命令转交给目标 `CommandReceiver`，不直接依赖具体游戏内容。
-## 使用：当调用方没有目标节点引用、只能按 `target_id` 发命令时使用；已持有实体或接收器时直接调用 `CommandReceiver.receive_command()`。
-## 示例：`ServiceRegistry.register_service(CommandService.SERVICE_ID, CommandService.new())`
+## 可选命令路由；direct 与 routed 共享 CommandReceiver 准入。
+## 通知仅用于观察，通知中的递归 dispatch 被拒绝，不再递归发失败信号。
 
-## 当 `CommandService` 发生 `command dispatched` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
+## 非空命令的投递通知（包含未找到接收器等失败路径）。
 signal command_dispatched(command: GameCommand)
-## 当 `CommandService` 发生 `command failed` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
+## 未被接收器处理的投递及原因。
 signal command_failed(command: GameCommand, reason: String)
-## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `CommandService`。
+## 服务注册 id。
 const SERVICE_ID: String = "commands"
 var _receivers: Dictionary = {}
+var _notifying: bool = false
 
 
-## 按 receiver_id 注册 CommandReceiver；dispatch 只会把目标 id 匹配的 GameCommand 转交给该 receiver。
-func register_receiver(receiver_id: String, receiver: CommandReceiver) -> void:
-	if receiver_id.strip_edges() == "":
-		push_warning("CommandService.register_receiver: receiver_id is empty")
-		return
-	if receiver == null:
-		push_error("CommandService.register_receiver: receiver is null for id %s" % receiver_id)
-		return
+## 登记当前 ready 的 receiver；重复相同绑定幂等，id 冲突或关闭 receiver 拒绝。
+func register_receiver(receiver_id: String, receiver: CommandReceiver) -> bool:
+	if receiver_id.strip_edges().is_empty() or not is_instance_valid(receiver):
+		push_warning("CommandService: invalid receiver registration")
+		return false
+	var existing = _receivers.get(receiver_id)
+	if is_instance_valid(existing) and existing != receiver:
+		push_warning("CommandService: duplicate receiver id: " + receiver_id)
+		return false
+	if not receiver._bind_router(self, receiver_id):
+		return false
 	_receivers[receiver_id] = receiver
+	return true
 
 
-## 移除 receiver_id 对应的 CommandReceiver；后续 dispatch 会发 `command_failed`。
-func unregister_receiver(receiver_id: String) -> void:
+## 注销路由；expected_receiver 非空时只移除该 receiver 自己的绑定。
+func unregister_receiver(receiver_id: String, expected_receiver: CommandReceiver = null) -> void:
+	var existing = _receivers.get(receiver_id)
+	if expected_receiver != null and existing != expected_receiver:
+		return
 	_receivers.erase(receiver_id)
+	if is_instance_valid(existing):
+		(existing as CommandReceiver)._router_unregistered(self, receiver_id)
 
 
-## 按 GameCommand.target_id 路由命令；先发 `command_dispatched`，再拒绝已 consumed、缺 target、缺 receiver 或无效 receiver 的命令。
-## 目标 receiver 返回 false 时发 `command_failed`；返回 true 表示命令被目标处理。
+## 将命令路由至已登记 receiver，返回实际消费结果；通知内的递归路由直接拒绝。
 func dispatch(command: GameCommand) -> bool:
-	if command == null:
-		push_warning("CommandService.dispatch: command is null")
+	if _notifying or command == null:
 		return false
+	_notifying = true
 	command_dispatched.emit(command)
+	_notifying = false
 	if command.consumed:
-		command_failed.emit(command, "Command already consumed")
-		return false
-	if command.target_id.strip_edges() == "":
-		command_failed.emit(command, "Missing target_id")
-		return false
-	if not _receivers.has(command.target_id):
-		command_failed.emit(command, "No receiver for target_id: %s" % command.target_id)
-		return false
-	var receiver := _receivers[command.target_id] as CommandReceiver
-	if receiver == null or not is_instance_valid(receiver):
-		command_failed.emit(command, "Receiver is invalid for target_id: %s" % command.target_id)
-		return false
-	var handled := receiver.receive_command(command)
+		return _fail(command, "Command already consumed")
+	if command.target_id.strip_edges().is_empty():
+		return _fail(command, "Missing target_id")
+	var receiver = _receivers.get(command.target_id)
+	if not is_instance_valid(receiver):
+		return _fail(command, "No receiver for target_id: " + command.target_id)
+	var handled: bool = receiver.receive_command(command)
 	if not handled:
-		command_failed.emit(command, "Receiver did not handle command: %s" % command.command_type)
-	return handled
+		return _fail(command, "Receiver did not handle command: " + command.command_type)
+	return true
+
+
+func _fail(command: GameCommand, reason: String) -> bool:
+	_notifying = true
+	command_failed.emit(command, reason)
+	_notifying = false
+	return false
+
+
+## 服务关闭时撤销全部登记，不保留接收器或旧 id。
+func _on_services_shutdown() -> void:
+	for id in _receivers.keys():
+		unregister_receiver(id)

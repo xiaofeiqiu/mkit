@@ -102,6 +102,7 @@ modules-check:
 
 # Check stable runtime ids and entity scene contracts.
 contract-check:
+	python3 tools/test_check_runtime_contracts.py
 	python3 tools/check_runtime_contracts.py
 
 # Audit cookbook field-documentation coverage.

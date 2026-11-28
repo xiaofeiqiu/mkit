@@ -60,6 +60,8 @@ func _build_text() -> String:
 		var sm := EntityContract.get_state_machine(entity)
 		if sm != null:
 			lines.append("State: %s" % sm.get_current_path())
+			if sm.is_faulted():
+				lines.append("State machine faulted")
 			if sm.last_failed_transition_reason != "":
 				lines.append("Last failed transition: %s" % sm.last_failed_transition_reason)
 		var receiver := EntityContract.get_command_receiver(entity)

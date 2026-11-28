@@ -1,17 +1,12 @@
-[gd_scene load_steps=17 format=3]
+[gd_scene load_steps=12 format=3]
 
 [ext_resource type="Script" path="res://addons/mkit/kernel/entity/entity_identity.gd" id="1_identity"]
 [ext_resource type="Script" path="res://addons/mkit/modules/combat/stats/stats_component.gd" id="2_stats"]
 [ext_resource type="Script" path="res://addons/mkit/modules/combat/health/health_component.gd" id="3_health"]
 [ext_resource type="Script" path="res://addons/mkit/modules/combat/hurtbox_component.gd" id="4_hurtbox"]
 [ext_resource type="Script" path="res://addons/mkit/modules/combat/status_effects/status_effect_controller.gd" id="5_status"]
-[ext_resource type="Script" path="res://addons/mkit/kernel/entity/entity_root.gd" id="6_root"]
+[ext_resource type="Script" path="res://game/entities/field_beast_entity.gd" id="6_root"]
 [ext_resource type="Script" path="res://addons/mkit/kernel/commands/command_receiver.gd" id="7_receiver"]
-[ext_resource type="Script" path="res://addons/mkit/kernel/state_machine/hfsm.gd" id="8_state_machine"]
-[ext_resource type="Script" path="res://addons/mkit/kernel/state_machine/hfsm_state.gd" id="9_state"]
-[ext_resource type="Script" path="res://game/entities/states/enemy_idle_state.gd" id="10_idle"]
-[ext_resource type="Script" path="res://game/entities/states/enemy_move_state.gd" id="11_move"]
-[ext_resource type="Script" path="res://game/entities/states/enemy_attack_state.gd" id="12_attack"]
 [ext_resource type="Script" path="res://addons/mkit/modules/combat/hitbox_component.gd" id="13_hitbox"]
 [ext_resource type="Script" path="res://addons/mkit/modules/ai/simple_ai_enemy_brain.gd" id="14_brain"]
 
@@ -34,26 +29,6 @@ tags = Array[String](["enemy", "living", "field_beast"])
 [node name="CommandReceiver" type="Node" parent="."]
 script = ExtResource("7_receiver")
 receiver_id = "enemy.demo.field_beast"
-
-[node name="StateMachine" type="Node" parent="."]
-script = ExtResource("8_state_machine")
-initial_state_path = "Enemy/Idle"
-
-[node name="Enemy" type="Node" parent="StateMachine"]
-script = ExtResource("9_state")
-state_id = "Enemy"
-
-[node name="Idle" type="Node" parent="StateMachine/Enemy"]
-script = ExtResource("10_idle")
-state_id = "Idle"
-
-[node name="Move" type="Node" parent="StateMachine/Enemy"]
-script = ExtResource("11_move")
-state_id = "Move"
-
-[node name="Attack" type="Node" parent="StateMachine/Enemy"]
-script = ExtResource("12_attack")
-state_id = "Attack"
 
 [node name="Components" type="Node2D" parent="."]
 

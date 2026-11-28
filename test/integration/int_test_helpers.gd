@@ -291,9 +291,11 @@ static func make_entity(
 	entity_name: String,
 	entity_id: String,
 	tags: Array[String] = [],
-	faction: String = "neutral"
+	faction: String = "neutral",
+	entity: EntityRoot = null
 	) -> EntityRoot:
-	var entity := EntityRoot.new()
+	if entity == null:
+		entity = EntityRoot.new()
 	entity.name = entity_name
 	var identity := EntityIdentity.new()
 	identity.name = "EntityIdentity"
@@ -306,7 +308,6 @@ static func make_entity(
 	ensure_child(entity, "Components")
 	ensure_child(entity, "Controllers")
 	ensure_child(entity, "Presentation")
-	_ensure_state_machine(entity)
 	_ensure_command_receiver(entity)
 	add_stats_component(entity, {
 		"max_hp": 100.0,
@@ -353,28 +354,6 @@ static func make_health_entity(
 	add_health_component(entity, current_hp)
 	assign_owner(entity, entity)
 	return entity
-
-
-static func _ensure_state_machine(entity: EntityRoot) -> Hfsm:
-	if entity == null:
-		return null
-	var existing := entity.get_node_or_null("StateMachine") as Hfsm
-	if existing != null:
-		return existing
-	var state_machine := Hfsm.new()
-	state_machine.name = "StateMachine"
-	state_machine.auto_start = true
-	state_machine.initial_state_path = "root/idle"
-	var root_state := HfsmState.new()
-	root_state.state_id = "root"
-	root_state.name = "Root"
-	var idle_state := HfsmState.new()
-	idle_state.state_id = "idle"
-	idle_state.name = "Idle"
-	root_state.add_child(idle_state)
-	state_machine.add_child(root_state)
-	entity.add_child(state_machine)
-	return state_machine
 
 
 static func _ensure_command_receiver(entity: EntityRoot) -> CommandReceiver:

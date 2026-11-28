@@ -1,5 +1,5 @@
 class_name PlayerDashState
-extends HfsmState
+extends State
 
 var current_action: GameAction = null
 
@@ -17,25 +17,40 @@ func enter(context: Dictionary = {}) -> void:
 	var action := DashAction.new()
 	action.duration = 0.18
 	action.speed = 520.0
-	action.completed.connect(_on_action_completed)
-	current_action = action
 
 	var ctx := ActionContext.new()
-	ctx.source = owner_entity
+	ctx.source = (owner as Node)
 	ctx.direction = direction
 
 	var runner := Mkit.actions()
-	if runner == null:
-		request_transition.call_deferred("Player/Idle", {"reason": "missing_action_runner"})
-		return
-	runner.start_action(action, ctx)
+	current_action = action
+	action.completed.connect(_on_action_completed)
+	if runner == null or runner.start_action(action, ctx) == null:
+		_clear_action("start_rejected")
+		request_transition("Player/Idle", {"reason": "start_rejected"})
 
 
 func exit(context: Dictionary = {}) -> void:
-	if current_action != null and not current_action.is_finished():
-		current_action.cancel("state_exit")
-	current_action = null
+	_clear_action("state_exit")
 
 
-func _on_action_completed(_action: GameAction) -> void:
+func _on_action_completed(action: GameAction) -> void:
+	var root := owner as EntityRoot
+	if action != current_action or root == null or not root.is_runtime_ready():
+		return
+	var sm := machine
+	if sm == null or not sm.is_in("Player/Dash"):
+		return
+	_clear_action("completed")
 	request_transition("Player/Idle", {"reason": "dash_finished"})
+
+
+func _clear_action(reason: String) -> void:
+	var action := current_action
+	current_action = null
+	if action == null:
+		return
+	if action.completed.is_connected(_on_action_completed):
+		action.completed.disconnect(_on_action_completed)
+	if not action.is_finished():
+		action.cancel(reason)

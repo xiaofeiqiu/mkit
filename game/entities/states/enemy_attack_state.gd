@@ -1,38 +1,35 @@
-extends HfsmState
+extends State
 
 var current_action: GameAction = null
 
 
 func enter(context: Dictionary = {}) -> void:
-	var body := owner_entity as CharacterBody2D
+	var body := (owner as Node) as CharacterBody2D
 	if body != null:
 		body.velocity = Vector2.ZERO
 	var facing := _facing_from_context(context)
 	blackboard.set_value("facing", facing)
-	var hitbox := owner_entity.get_node_or_null("Components/HitboxComponent") as HitboxComponent
+	var hitbox := (owner as Node).get_node_or_null("Components/HitboxComponent") as HitboxComponent
 	if hitbox != null:
 		hitbox.position = facing.normalized() * 28.0
 	var ctx := ActionContext.new()
-	ctx.source = owner_entity
+	ctx.source = (owner as Node)
 	ctx.direction = facing
 	var action := TimedAttackAction.new()
 	action.startup_duration = 0.05
 	action.active_duration = 0.12
 	action.recovery_duration = 0.10
 	action.hitbox_path = NodePath("Components/HitboxComponent")
-	action.completed.connect(_on_action_completed)
 	var runner := Mkit.actions()
-	if runner == null:
-		request_transition("Enemy/Idle", {"reason": "no_action_runner"})
-		return
 	current_action = action
-	runner.start_action(action, ctx)
+	action.completed.connect(_on_action_completed)
+	if runner == null or runner.start_action(action, ctx) == null:
+		_clear_action("start_rejected")
+		request_transition("Enemy/Idle", {"reason": "start_rejected"})
 
 
 func exit(context: Dictionary = {}) -> void:
-	if current_action != null and not current_action.is_finished():
-		current_action.cancel("state_exit")
-	current_action = null
+	_clear_action("state_exit")
 
 
 func handle_command(command: GameCommand) -> bool:
@@ -46,7 +43,7 @@ func _facing_from_context(context: Dictionary) -> Vector2:
 	var command := context.get("command", null) as GameCommand
 	if command != null:
 		var target := command.payload.get("target", null) as Node2D
-		var owner_2d := owner_entity as Node2D
+		var owner_2d := (owner as Node) as Node2D
 		if target != null and owner_2d != null:
 			var dir := target.global_position - owner_2d.global_position
 			if dir != Vector2.ZERO:
@@ -55,5 +52,23 @@ func _facing_from_context(context: Dictionary) -> Vector2:
 	return facing.normalized() if facing != Vector2.ZERO else Vector2.LEFT
 
 
-func _on_action_completed(_action: GameAction) -> void:
+func _on_action_completed(action: GameAction) -> void:
+	var root := owner as EntityRoot
+	if action != current_action or root == null or not root.is_runtime_ready():
+		return
+	var sm := machine
+	if sm == null or not sm.is_in("Enemy/Attack"):
+		return
+	_clear_action("completed")
 	request_transition("Enemy/Idle", {"reason": "attack_finished"})
+
+
+func _clear_action(reason: String) -> void:
+	var action := current_action
+	current_action = null
+	if action == null:
+		return
+	if action.completed.is_connected(_on_action_completed):
+		action.completed.disconnect(_on_action_completed)
+	if not action.is_finished():
+		action.cancel(reason)

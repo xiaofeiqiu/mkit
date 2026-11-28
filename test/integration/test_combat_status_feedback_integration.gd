@@ -300,7 +300,8 @@ func _make_entity(
 	with_hurtbox: bool,
 	with_debug_nodes: bool
 ) -> EntityRoot:
-	var entity := IntTestHelpers.make_entity(node_name, entity_id, [], faction)
+	var root: EntityRoot = DebugEntity.new() if with_debug_nodes else EntityRoot.new()
+	var entity := IntTestHelpers.make_entity(node_name, entity_id, [], faction, root)
 	var health := entity.get_node("Components/HealthComponent") as HealthComponent
 	if health != null:
 		health.current_hp = 40.0
@@ -330,35 +331,18 @@ func _make_entity(
 		controllers.add_child(status)
 
 	if with_debug_nodes:
-		_add_debug_nodes(entity)
+		var receiver := entity.get_command_receiver_node()
+		receiver.auto_register = false
 
 	IntTestHelpers.assign_owner(entity, entity)
 	add_child_autofree(entity)
 	return entity
 
 
-func _add_debug_nodes(entity: Node) -> void:
-	var existing_machine := entity.get_node_or_null("StateMachine") as Hfsm
-	if existing_machine != null:
-		existing_machine.free()
-	var existing_receiver := entity.get_node_or_null("CommandReceiver") as CommandReceiver
-	if existing_receiver != null:
-		existing_receiver.free()
+class DebugEntity extends EntityRoot:
+	func _requires_state_machine() -> bool:
+		return true
 
-	var state_machine := Hfsm.new()
-	state_machine.name = "StateMachine"
-	state_machine.initial_state_path = "Root/Idle"
-	var root_state := HfsmState.new()
-	root_state.state_id = "Root"
-	root_state.name = "Root"
-	var idle_state := HfsmState.new()
-	idle_state.state_id = "Idle"
-	idle_state.name = "Idle"
-	root_state.add_child(idle_state)
-	state_machine.add_child(root_state)
-	entity.add_child(state_machine)
-
-	var receiver := CommandReceiver.new()
-	receiver.name = "CommandReceiver"
-	receiver.auto_register = false
-	entity.add_child(receiver)
+	func _configure_state_machine() -> bool:
+		var sm := StateMachine.new(self)
+		return sm.add_state(State.new("Root", "Idle")) and sm.add_state(State.new("Idle"), "Root") and start_state_machine(sm, "Root/Idle")

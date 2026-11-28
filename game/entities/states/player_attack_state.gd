@@ -1,5 +1,5 @@
 class_name PlayerAttackState
-extends HfsmState
+extends State
 
 const ATTACK_SFX_ID := "sfx.demo.attack"
 
@@ -7,13 +7,13 @@ var current_action: GameAction = null
 
 
 func enter(context: Dictionary = {}) -> void:
-	var body := owner_entity as CharacterBody2D
+	var body := (owner as Node) as CharacterBody2D
 	if body != null:
 		body.velocity = Vector2.ZERO
 
 	# Swing the hitbox toward the way the player is facing.
 	var facing: Vector2 = blackboard.get_value("facing", Vector2.RIGHT)
-	var hitbox := owner_entity.get_node_or_null("Components/HitboxComponent") as HitboxComponent
+	var hitbox := (owner as Node).get_node_or_null("Components/HitboxComponent") as HitboxComponent
 	if hitbox != null:
 		hitbox.position = facing.normalized() * 28.0
 		_set_hitbox_indicator_visible(hitbox, true)
@@ -21,7 +21,7 @@ func enter(context: Dictionary = {}) -> void:
 	_play_attack_sfx()
 
 	var ctx := ActionContext.new()
-	ctx.source = owner_entity
+	ctx.source = (owner as Node)
 	ctx.direction = facing
 
 	var action := TimedAttackAction.new()
@@ -29,17 +29,17 @@ func enter(context: Dictionary = {}) -> void:
 	action.active_duration = 0.12
 	action.recovery_duration = 0.10
 	action.hitbox_path = NodePath("Components/HitboxComponent")
-	action.completed.connect(_on_action_completed)
-	current_action = action
 
 	var runner := Mkit.actions()
-	runner.start_action(action, ctx)
+	current_action = action
+	action.completed.connect(_on_action_completed)
+	if runner == null or runner.start_action(action, ctx) == null:
+		_clear_action("start_rejected")
+		request_transition("Player/Idle", {"reason": "start_rejected"})
 
 
 func exit(context: Dictionary = {}) -> void:
-	if current_action != null and not current_action.is_finished():
-		current_action.cancel("state_exit")
-	current_action = null
+	_clear_action("state_exit")
 	_hide_hitbox_indicator()
 
 
@@ -49,15 +49,22 @@ func _play_attack_sfx() -> void:
 		audio.play_sfx(ATTACK_SFX_ID)
 
 
-func _on_action_completed(_action: GameAction) -> void:
+func _on_action_completed(action: GameAction) -> void:
+	var root := owner as EntityRoot
+	if action != current_action or root == null or not root.is_runtime_ready():
+		return
+	var sm := machine
+	if sm == null or not sm.is_in("Player/Attack"):
+		return
+	_clear_action("completed")
 	_hide_hitbox_indicator()
 	request_transition("Player/Idle", {"reason": "attack_finished"})
 
 
 func _hide_hitbox_indicator() -> void:
-	if owner_entity == null:
+	if (owner as Node) == null:
 		return
-	var hitbox := owner_entity.get_node_or_null("Components/HitboxComponent") as HitboxComponent
+	var hitbox := (owner as Node).get_node_or_null("Components/HitboxComponent") as HitboxComponent
 	if hitbox != null:
 		_set_hitbox_indicator_visible(hitbox, false)
 
@@ -66,3 +73,14 @@ func _set_hitbox_indicator_visible(hitbox: HitboxComponent, visible: bool) -> vo
 	var indicator := hitbox.get_node_or_null("DebugShape") as CanvasItem
 	if indicator != null:
 		indicator.visible = visible
+
+
+func _clear_action(reason: String) -> void:
+	var action := current_action
+	current_action = null
+	if action == null:
+		return
+	if action.completed.is_connected(_on_action_completed):
+		action.completed.disconnect(_on_action_completed)
+	if not action.is_finished():
+		action.cancel(reason)

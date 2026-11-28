@@ -24,18 +24,84 @@ var abilities: Dictionary = {}
 var active_cast_actions: Array[GameAction] = []
 
 
+var _root: EntityRoot
+var _ready_for_casts: bool = false
+var _closing: bool = false
+var _casting: bool = false
+var _grants_initialized: bool = false
+var _cast_entries: Dictionary = {}
+
+
+func _enter_tree() -> void:
+	_root = EntityContract.resolve_entity_root(self)
+	_closing = false
+	_ready_for_casts = false
+
+
 func _ready() -> void:
-	for id in starting_ability_ids:
-		if id.strip_edges() == "":
-			push_warning("AbilityController: ignoring empty starting ability id")
-			continue
-		register_ability(id)
+	var success := true
+	if not _grants_initialized:
+		for id in starting_ability_ids:
+			if id.strip_edges().is_empty():
+				continue
+			if not register_ability(id):
+				success = false
+				if is_instance_valid(_root):
+					_root.fail_runtime_initialization("ability_registration_failed: " + id)
+				break
+			if _closing or not EntityContract.is_live_node(self):
+				success = false
+				break
+		_grants_initialized = success
+	_ready_for_casts = success
+
+
+func _exit_tree() -> void:
+	if is_instance_valid(_root):
+		_root.begin_runtime_closing()
+	close_casts()
+	_ready_for_casts = false
+	request_ready()
 
 
 func _process(delta: float) -> void:
+	if _closing or not _ready_for_casts:
+		return
 	for instance: AbilityInstance in abilities.values():
 		if instance != null:
 			instance.tick(delta)
+
+
+## 关闭新施法并撤销本 controller 的在途动作。
+## 同步 cast 尚未返回时先关闭准入，由该次操作完成接受/取消后清理。
+func close_casts() -> void:
+	_closing = true
+	if not _casting:
+		_close_pending_casts()
+
+
+func _close_pending_casts() -> void:
+	for action: GameAction in _cast_entries.keys():
+		_forget_action(action)
+		if not action.is_finished():
+			action.cancel("entity_exit")
+
+
+func _canonical_source() -> EntityRoot:
+	return EntityContract.resolve_entity_root(self)
+
+
+func _source_failure(context: GameplayContext) -> String:
+	if context == null:
+		return "missing_context"
+	var source := _canonical_source()
+	if not _ready_for_casts or _closing or not EntityContract.is_live_node(self):
+		return "controller_not_ready"
+	if not is_instance_valid(source) or source != _root:
+		return "missing_canonical_source"
+	if not is_instance_valid(context.source) or context.source != source:
+		return "source_mismatch"
+	return EntityContract.source_lifecycle_failure(source)
 
 
 ## 从 ContentService 读取 AbilityDefinition，创建 AbilityInstance 并挂到 `abilities`；
@@ -51,7 +117,7 @@ func register_ability(ability_id: String) -> bool:
 		push_warning("AbilityController: definition not found: %s" % ability_id)
 		return false
 	var instance := AbilityInstance.new()
-	instance.setup(definition, owner)
+	instance.setup(definition, _canonical_source())
 	abilities[ability_id] = instance
 	ability_registered.emit(ability_id)
 	return true
@@ -72,11 +138,18 @@ func can_cast(ability_id: String, context: GameplayContext) -> bool:
 	return get_cast_failure_reason(ability_id, context) == ""
 
 
-## 返回 cast 失败原因；成功时写入 `context.payload["ability_id"]` 并返回空字符串。
+## 返回施法准入、能力、资源及条件的失败原因；成功写入 ability_id。
 ## 失败值包括 missing_context、not_registered、disabled、missing_definition、on_cooldown、insufficient_* 或 condition reason。
 func get_cast_failure_reason(ability_id: String, context: GameplayContext) -> String:
-	if context == null:
-		return "missing_context"
+	if _casting:
+		return "cast_in_progress"
+	return _validate_cast(ability_id, context)
+
+
+func _validate_cast(ability_id: String, context: GameplayContext) -> String:
+	var lifecycle_failure := _source_failure(context)
+	if not lifecycle_failure.is_empty():
+		return lifecycle_failure
 	if not abilities.has(ability_id):
 		return "not_registered: %s" % ability_id
 	var instance := abilities[ability_id] as AbilityInstance
@@ -98,40 +171,129 @@ func get_cast_failure_reason(ability_id: String, context: GameplayContext) -> St
 	return ""
 
 
-## 尝试施放 ability：先验证 context/cooldown/cost/conditions，再扣 cost 并发 `ability_cast_started`。
-## instant ability 会立即执行 completion effects、启动 cooldown 并发 `ability_cast_finished`；cast-time ability 交给 ActionService。
-## 失败时发 `ability_failed` 并返回 false。
+## 施法返回 true 表示费用/无费接受已提交，包含随后同步取消。
+## 拒绝不扣费、不发 started；instant 和 delayed 共用同步 commit。
 func cast(ability_id: String, context: GameplayContext) -> bool:
-	if context == null:
-		ability_failed.emit(ability_id, "missing_context")
+	if _casting:
 		return false
-	var failure := get_cast_failure_reason(ability_id, context)
-	if failure != "":
+	_casting = true
+	var root := _canonical_source()
+	var held := is_instance_valid(root) and root.begin_runtime_operation()
+	var accepted := _cast_impl(ability_id, context)
+	_casting = false
+	if _closing:
+		_close_pending_casts()
+	if held and is_instance_valid(root):
+		root.end_runtime_operation()
+	return accepted
+
+
+func _cast_impl(ability_id: String, context: GameplayContext) -> bool:
+	var failure := _validate_cast(ability_id, context)
+	if not failure.is_empty():
 		ability_failed.emit(ability_id, failure)
 		return false
 	var definition := get_definition(ability_id)
-	var instance := abilities[ability_id] as AbilityInstance
+	var instance := abilities.get(ability_id) as AbilityInstance
 	if definition == null or instance == null:
 		ability_failed.emit(ability_id, "invalid_ability_data")
 		return false
-	var action_runner: ActionService = null
+	var runner: ActionService
+	var action: GameAction
 	if definition.cast_time > 0.0:
-		action_runner = _get_action_runner()
-		if action_runner == null:
+		runner = _get_action_runner()
+		if not is_instance_valid(runner):
 			ability_failed.emit(ability_id, "missing_action_runner")
 			return false
-	_pay_cost(definition)
-	ability_cast_started.emit(ability_id)
-	if definition.cast_time > 0.0:
-		_start_cast_action(definition, context, action_runner)
+		var delayed := CastAction.new()
+		delayed.duration = definition.cast_time
+		action = delayed
 	else:
-		var instant := GameAction.new()
-		instant.on_complete_effects = definition.effects
-		instant.start(_build_action_context(context, definition))
-		instant.complete()
-		_start_cooldown(instance, definition)
-		ability_cast_finished.emit(ability_id)
+		action = GameAction.new()
+	action.on_complete_effects = definition.effects
+	var action_ctx := _build_action_context(context, definition)
+	_cast_entries[action] = {"definition": definition, "instance": instance}
+	action.completed.connect(_on_cast_completed)
+	action.cancelled.connect(_on_cast_cancelled)
+	var commit := _commit_cast.bind(action, ability_id, definition, instance, action_ctx)
+	var accepted := false
+	if definition.cast_time > 0.0:
+		accepted = runner.start_action(action, action_ctx, commit) != null
+	elif action._reserve_context(action_ctx):
+		var outcome: int = commit.call()
+		if outcome == ActionService.CommitOutcome.REJECTED:
+			action._release_reservation()
+		else:
+			accepted = true
+			action._accept_reserved()
+			var reason := action.source_failure_reason()
+			if outcome == ActionService.CommitOutcome.ACCEPTED_CANCELLED or not reason.is_empty():
+				action._cancel_unstarted(reason if not reason.is_empty() else "commit_cancelled")
+			else:
+				action._start_reserved()
+				if not action.is_finished():
+					if not _source_failure(action_ctx).is_empty():
+						action.cancel("source_or_controller_closed")
+					else:
+						action.complete()
+	if not accepted:
+		_forget_action(action)
+		ability_failed.emit(ability_id, "action_rejected")
+		return false
+	if not action.is_finished() and not _source_failure(action_ctx).is_empty():
+		action.cancel("source_or_controller_closed")
 	return true
+
+
+func _commit_cast(
+	action: GameAction, ability_id: String, definition: AbilityDefinition,
+	instance: AbilityInstance, context: ActionContext
+) -> int:
+	# Recheck the final admission and cost without rerunning condition side effects.
+	if not _source_failure(context).is_empty():
+		return ActionService.CommitOutcome.REJECTED
+	if abilities.get(ability_id) != instance or get_definition(ability_id) != definition:
+		return ActionService.CommitOutcome.REJECTED
+	if not instance.enabled or not instance.is_cooldown_ready() or not _has_enough_cost(definition):
+		return ActionService.CommitOutcome.REJECTED
+	if not _pay_cost(definition):
+		return ActionService.CommitOutcome.REJECTED
+	# spend commits the resource before its synchronous notifications return.
+	active_cast_actions.append(action)
+	ability_cast_started.emit(ability_id)
+	if not _source_failure(context).is_empty():
+		return ActionService.CommitOutcome.ACCEPTED_CANCELLED
+	return ActionService.CommitOutcome.ACCEPTED
+
+
+func _forget_action(action: GameAction) -> Dictionary:
+	var entry: Dictionary = _cast_entries.get(action, {})
+	_cast_entries.erase(action)
+	active_cast_actions.erase(action)
+	if action.completed.is_connected(_on_cast_completed):
+		action.completed.disconnect(_on_cast_completed)
+	if action.cancelled.is_connected(_on_cast_cancelled):
+		action.cancelled.disconnect(_on_cast_cancelled)
+	return entry
+
+
+func _on_cast_completed(action: GameAction) -> void:
+	var entry := _forget_action(action)
+	if entry.is_empty() or not is_inside_tree() or not is_instance_valid(_root):
+		return
+	var definition := entry["definition"] as AbilityDefinition
+	var instance := entry["instance"] as AbilityInstance
+	if abilities.get(definition.ability_id) == instance:
+		_start_cooldown(instance, definition)
+	ability_cast_finished.emit(definition.ability_id)
+
+
+func _on_cast_cancelled(action: GameAction, reason: String) -> void:
+	var entry := _forget_action(action)
+	if entry.is_empty() or not is_inside_tree() or not is_instance_valid(_root):
+		return
+	var definition := entry["definition"] as AbilityDefinition
+	ability_failed.emit(definition.ability_id, "cast_cancelled:%s" % reason)
 
 
 ## 检查 ability 是否存在且当前可用次数或 cooldown 已恢复；未注册时返回 false。
@@ -224,43 +386,14 @@ func _start_cooldown(instance: AbilityInstance, definition: AbilityDefinition) -
 	if instance == null or definition == null:
 		return
 	var stats: StatsComponent = null
-	if owner != null:
-		stats = EntityContract.get_component(owner, "StatsComponent") as StatsComponent
+	var source := _canonical_source()
+	if source != null:
+		stats = source.get_component("StatsComponent") as StatsComponent
 	var cdr := 0.0
 	if stats != null:
 		cdr = stats.get_stat_value("cooldown_reduction", 0.0)
 	instance.start_cooldown(definition, cdr)
 	cooldown_started.emit(definition.ability_id, instance.cooldown_remaining)
-
-
-func _start_cast_action(
-	definition: AbilityDefinition, context: GameplayContext, action_runner: ActionService
-) -> void:
-	if definition == null or context == null:
-		var failed_id := definition.ability_id if definition != null else ""
-		ability_failed.emit(failed_id, "invalid_cast_context")
-		return
-	if action_runner == null:
-		ability_failed.emit(definition.ability_id, "missing_action_runner")
-		return
-	var action := CastAction.new()
-	action.duration = definition.cast_time
-	action.on_complete_effects = definition.effects
-	action.completed.connect(
-		func(_a: GameAction) -> void:
-			active_cast_actions.erase(_a)
-			var ability_instance := abilities.get(definition.ability_id, null) as AbilityInstance
-			if ability_instance != null:
-				_start_cooldown(ability_instance, definition)
-			ability_cast_finished.emit(definition.ability_id)
-	)
-	action.cancelled.connect(
-		func(_a: GameAction, reason: String) -> void:
-			active_cast_actions.erase(_a)
-			ability_failed.emit(definition.ability_id, "cast_cancelled:%s" % reason)
-	)
-	active_cast_actions.append(action)
-	action_runner.start_action(action, _build_action_context(context, definition))
 
 
 func _get_action_runner() -> ActionService:
@@ -272,25 +405,22 @@ func _has_enough_cost(definition: AbilityDefinition) -> bool:
 		return false
 	if definition.cost_type == "none" or definition.cost_amount <= 0:
 		return true
-	if owner == null:
+	var source := _canonical_source()
+	if source == null:
 		return false
-	var resources := (
-		EntityContract.get_component(owner, "ResourcePoolComponent") as ResourcePoolComponent
-	)
+	var resources := source.get_component("ResourcePoolComponent") as ResourcePoolComponent
 	if resources == null:
 		return false
 	return resources.has_resource(definition.cost_type, definition.cost_amount)
 
 
-func _pay_cost(definition: AbilityDefinition) -> void:
+func _pay_cost(definition: AbilityDefinition) -> bool:
 	if definition == null:
-		return
+		return false
 	if definition.cost_type == "none" or definition.cost_amount <= 0:
-		return
-	if owner == null:
-		return
-	var resources := (
-		EntityContract.get_component(owner, "ResourcePoolComponent") as ResourcePoolComponent
-	)
-	if resources != null:
-		resources.spend(definition.cost_type, definition.cost_amount)
+		return true
+	var source := _canonical_source()
+	if source == null:
+		return false
+	var resources := source.get_component("ResourcePoolComponent") as ResourcePoolComponent
+	return resources != null and resources.spend(definition.cost_type, definition.cost_amount)

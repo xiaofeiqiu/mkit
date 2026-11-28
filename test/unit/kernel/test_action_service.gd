@@ -130,11 +130,11 @@ func test_tc_ar_10_multiple_actions_run_in_parallel() -> void:
 	assert_eq(runner.active_actions.size(), 2)
 
 
-func test_tc_ar_11_same_action_twice_does_not_double_connect_signals() -> void:
+func test_tc_ar_11_same_action_twice_rejects_second_execution() -> void:
 	var action := NeverEndingAction.new()
-	runner.start_action(action, ActionContext.new())
-	runner.start_action(action, ActionContext.new())
-	assert_eq(runner.active_actions.size(), 2)
+	assert_eq(runner.start_action(action, ActionContext.new()), action)
+	assert_null(runner.start_action(action, ActionContext.new()))
+	assert_eq(runner.active_actions.size(), 1)
 	assert_eq(action.cancelled.get_connections().size(), 1)
 
 
@@ -160,3 +160,112 @@ func test_tc_ar_13_action_uses_current_effect_service() -> void:
 	ServiceRegistry.replace_service(EffectService.SERVICE_ID, current)
 	action.complete()
 	assert_eq(current.recent_results.size(), 1)
+
+class LifecycleProbe:
+	extends GameAction
+	var starts: int = 0
+	var updates: int = 0
+	var cancels: int = 0
+	var completes: int = 0
+	var on_tick: Callable
+
+	func _on_start() -> void:
+		starts += 1
+
+	func _on_update(_delta: float) -> void:
+		updates += 1
+		if on_tick.is_valid():
+			on_tick.call()
+		complete()
+
+	func _on_cancel(_reason: String) -> void:
+		cancels += 1
+
+	func _on_complete() -> void:
+		completes += 1
+
+
+func _context(source: Node) -> ActionContext:
+	var ctx := ActionContext.new()
+	ctx.source = source
+	return ctx
+
+
+func test_queued_ancestor_rejects_before_commit_and_cancels_before_update() -> void:
+	var parent := Node.new()
+	add_child_autofree(parent)
+	var source := Node.new()
+	parent.add_child(source)
+	var action := LifecycleProbe.new()
+	assert_eq(runner.start_action(action, _context(source)), action)
+	parent.queue_free()
+	var rejected := LifecycleProbe.new()
+	var commit := func() -> int:
+		fail_test("invalid source must not reach the commit")
+		return ActionService.CommitOutcome.ACCEPTED
+	assert_null(runner.start_action(rejected, _context(source), commit))
+	runner._process(0.0)
+	assert_eq(action.updates, 0)
+	assert_eq(action.completes, 0)
+	assert_eq(action.cancels, 1)
+	assert_eq(runner.active_actions.size(), 0)
+
+
+func test_prior_action_can_invalidate_next_action_in_same_pass() -> void:
+	var source := Node.new()
+	add_child_autofree(source)
+	var a := LifecycleProbe.new()
+	var b := LifecycleProbe.new()
+	var c := LifecycleProbe.new()
+	a.on_tick = source.queue_free
+	runner.start_action(a, ActionContext.new())
+	runner.start_action(b, _context(source))
+	runner.start_action(c, ActionContext.new())
+	runner._process(0.1)
+	assert_eq(a.completes, 1)
+	assert_eq(b.updates, 0)
+	assert_eq(b.cancels, 1)
+	assert_eq(b.completes, 0)
+	assert_eq(c.completes, 1)
+
+
+func test_source_closing_inside_update_prevents_completion() -> void:
+	var source := Node.new()
+	add_child_autofree(source)
+	var action := LifecycleProbe.new()
+	action.on_tick = source.queue_free
+	runner.start_action(action, _context(source))
+	runner._process(0.1)
+	assert_eq(action.updates, 1)
+	assert_eq(action.completes, 0)
+	assert_eq(action.cancels, 1)
+
+
+func test_commit_rejection_has_no_observable_action_lifecycle() -> void:
+	var action := LifecycleProbe.new()
+	watch_signals(runner)
+	assert_null(runner.start_action(action, ActionContext.new(), func() -> int:
+		action.cancel("premature")
+		return ActionService.CommitOutcome.REJECTED
+	))
+	assert_true(action.is_available_to_start())
+	assert_eq(action.starts, 0)
+	assert_eq(action.cancels, 0)
+	assert_signal_not_emitted(runner, "action_started")
+	assert_signal_not_emitted(runner, "action_cancelled")
+
+
+func test_accepted_but_closed_commit_retires_without_hooks() -> void:
+	var action := LifecycleProbe.new()
+	watch_signals(runner)
+	var result := runner.start_action(action, ActionContext.new(), func() -> int:
+		return ActionService.CommitOutcome.ACCEPTED_CANCELLED
+	)
+	assert_eq(result, action)
+	assert_true(action.cancelled_flag)
+	assert_eq(action.starts, 0)
+	assert_eq(action.cancels, 0)
+	assert_eq(action.completes, 0)
+	assert_eq(runner.active_actions.size(), 0)
+	assert_signal_emit_count(runner, "action_cancelled", 1)
+	assert_signal_not_emitted(runner, "action_started")

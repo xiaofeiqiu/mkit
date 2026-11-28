@@ -18,40 +18,65 @@ func _ready() -> void:
 	content = Mkit.content()
 
 
-## 根据 EntityDefinition 实例化实体场景；会写入 identity 并返回新节点。
+## 同步生成完整 EntityRoot；拒绝离树 parent 或非实体场景根。
+## 位置、属性和全部 ability grants 完成后才 finalize 并发布 entity_spawned。
 func spawn_entity(
 	definition_id: String, parent: Node, position: Vector2 = Vector2.ZERO, runtime_id: String = ""
 ) -> Node:
-	if definition_id.strip_edges() == "":
-		entity_spawn_failed.emit(definition_id, "empty_definition_id")
-		return null
-	if parent == null:
-		entity_spawn_failed.emit(definition_id, "missing_parent")
-		return null
+	if definition_id.strip_edges().is_empty():
+		return _fail(definition_id, "empty_definition_id")
+	if not is_instance_valid(parent):
+		return _fail(definition_id, "missing_parent")
+	if not EntityContract.is_live_node(parent):
+		return _fail(definition_id, "parent_not_live")
+	var parent_root := EntityContract.resolve_entity_root(parent)
+	if parent_root != null and parent_root.is_runtime_closing():
+		return _fail(definition_id, "parent_closing")
 	var definition := _get_definition(definition_id)
 	if definition == null:
-		entity_spawn_failed.emit(definition_id, "missing_definition")
-		return null
-	if definition.scene_path == "":
-		entity_spawn_failed.emit(definition_id, "missing_scene_path")
-		return null
+		return _fail(definition_id, "missing_definition")
+	if definition.scene_path.is_empty():
+		return _fail(definition_id, "missing_scene_path")
 	var scene := load(definition.scene_path) as PackedScene
 	if scene == null:
-		entity_spawn_failed.emit(definition_id, "cannot_load_scene")
-		return null
-	var entity := scene.instantiate()
-	if entity == null:
-		entity_spawn_failed.emit(definition_id, "cannot_instantiate_scene")
-		return null
+		return _fail(definition_id, "cannot_load_scene")
+	var candidate := scene.instantiate()
+	if candidate == null:
+		return _fail(definition_id, "cannot_instantiate_scene")
+	if not candidate is EntityRoot:
+		candidate.free()
+		return _fail(definition_id, "invalid_entity_root")
+	var entity := candidate as EntityRoot
+	if not entity.begin_external_initialization():
+		entity.free()
+		return _fail(definition_id, "external_initialization_rejected")
 	_initialize_identity(entity, definition, runtime_id)
 	_initialize_command_receiver(entity)
 	_initialize_stats(entity, definition)
 	parent.add_child(entity)
-	if entity is Node2D:
-		(entity as Node2D).global_position = position
-	_initialize_abilities(entity, definition)
+	var initialized := entity.is_runtime_initializing()
+	if initialized:
+		entity.global_position = position
+		initialized = _initialize_abilities(entity, definition)
+	if initialized:
+		initialized = entity.finalize_runtime()
+	entity.end_runtime_operation()
+	if not initialized or not entity.is_runtime_ready():
+		if entity.prepare_for_detach():
+			if entity.get_parent() != null:
+				entity.get_parent().remove_child(entity)
+			entity.free()
+		else:
+			push_error("EntitySpawner: candidate still busy after initialization")
+			entity.queue_free()
+		return _fail(definition_id, "runtime_initialization_failed")
 	entity_spawned.emit(entity, definition_id)
 	return entity
+
+
+func _fail(definition_id: String, reason: String) -> Node:
+	entity_spawn_failed.emit(definition_id, reason)
+	return null
 
 
 func _get_definition(definition_id: String) -> EntityDefinition:
@@ -105,18 +130,20 @@ func _initialize_stats(entity: Node, definition: EntityDefinition) -> void:
 	stats.mark_save_baseline()
 
 
-func _initialize_abilities(entity: Node, definition: EntityDefinition) -> void:
-	if entity == null or definition == null:
-		return
-	var ability_ids: Array[String] = []
+func _initialize_abilities(entity: EntityRoot, definition: EntityDefinition) -> bool:
+	var ids: Array[String] = []
 	for ability_id in definition.starting_ability_ids:
 		var id := str(ability_id).strip_edges()
-		if id != "":
-			ability_ids.append(id)
-	if ability_ids.is_empty():
-		return
-	var abilities := EntityContract.get_controller(entity, "AbilityController") as AbilityController
-	if abilities == null:
-		return
-	for ability_id in ability_ids:
-		abilities.register_ability(ability_id)
+		if not id.is_empty():
+			ids.append(id)
+	if ids.is_empty():
+		return true
+	var abilities := entity.get_controller("AbilityController") as AbilityController
+	if not is_instance_valid(abilities):
+		return false
+	for ability_id in ids:
+		if not entity.is_runtime_initializing() or not EntityContract.is_live_node(abilities):
+			return false
+		if not abilities.register_ability(ability_id):
+			return false
+	return entity.is_runtime_initializing() and EntityContract.is_live_node(abilities)

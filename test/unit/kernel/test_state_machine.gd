@@ -476,3 +476,16 @@ func test_sm10_repeated_create_stop_release() -> void:
 		machine = null
 		assert_null(machine_ref.get_ref())
 		assert_null(state_ref.get_ref())
+
+
+func test_sm07_flat_unhandled_and_leaf_command_identity() -> void:
+	var a := _add("A")
+	var b := _add("B")
+	assert_true(sm.start("A"))
+	assert_false(sm.handle_command(_command()))
+	assert_eq(sm.get_current_path(), "A")
+	assert_true(sm.transition_to("B"))
+	events.clear()
+	sm.update(0.25)
+	assert_eq(events, ["update:B"])
+	assert_eq(sm.get_current_path(), "B")

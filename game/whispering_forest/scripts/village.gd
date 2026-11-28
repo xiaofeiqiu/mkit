@@ -187,7 +187,8 @@ func _ready() -> void:
 
 func _build_world() -> void:
 	_build_map()
-	player = _actor("mage",START,120)
+	player = Actor.new()
+	player.setup("mage", START, 120, self)
 	player.name = "Traveler"
 	player.health.died.connect(_player_died)
 	receiver = AttackReceiver.new()
@@ -196,6 +197,8 @@ func _build_world() -> void:
 	receiver.auto_register = false
 	receiver.world = self
 	player.add_child(receiver)
+	sorted_world.add_child(player)
+	player.health.stats = player.stats_component
 	Mkit.commands().register_receiver("wf.player",receiver)
 	camera = Camera2D.new()
 	camera.position = player.position+CAMERA_LEAD

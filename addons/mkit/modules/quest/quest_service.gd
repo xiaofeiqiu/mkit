@@ -1,7 +1,7 @@
 class_name QuestService
 extends Saveable
 ## 说明：`QuestService` 是 任务系统 的运行时服务，负责集中处理该领域的跨节点规则和查询。
-## 上游：通常由 GameBootstrap、ModuleBootstrap、Mkit 门面或其他领域服务创建或调用。
+## 上游：通常由 GameBootstrap、Mkit 门面或其他领域服务创建或调用。
 ## 下游：会连接 ContentService、EventService、组件、定义资源或场景节点，不直接依赖具体游戏内容。
 ## 使用：当项目需要从多个节点共享同一套领域规则或查询入口时使用它。
 ## 示例：`ServiceRegistry.register_service(QuestService.SERVICE_ID, QuestService.new())`
@@ -16,7 +16,7 @@ signal objective_advanced(quest_id: String, objective_id: String, current: int, 
 signal quest_completed(quest_id: String)
 ## 当 `QuestService` 发生 `quest turned in` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal quest_turned_in(quest_id: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `QuestService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `QuestService`。
 const SERVICE_ID: String = "quest"
 ## QuestService 持有的任务日志状态。
 var log: QuestLog = QuestLog.new()

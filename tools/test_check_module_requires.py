@@ -31,6 +31,18 @@ class GuardTests(unittest.TestCase):
     def test_or_condition_not_guard(self):
         self.assertEqual(self.scan('\tif enabled or ServiceRegistry.has_service("pool"):\n\t\tMkit.pool()\n'), [False])
 
+    def test_negative_branch_is_not_guarded(self):
+        self.assertEqual(self.scan('\tif not ServiceRegistry.has_service("pool"):\n\t\tMkit.pool()\n\t\treturn\n\tMkit.pool()\n'), [False, True])
+
+    def test_false_comparison_is_not_guarded(self):
+        self.assertEqual(self.scan('\tif ServiceRegistry.has_service("pool") == false:\n\t\tMkit.pool()\n'), [False])
+
+    def test_positive_and_condition(self):
+        self.assertEqual(self.scan('\tif enabled and ServiceRegistry.has_service("pool"):\n\t\tMkit.pool()\n'), [True])
+
+    def test_nested_return_does_not_guard_later_access(self):
+        self.assertEqual(self.scan('\tif not ServiceRegistry.has_service("pool"):\n\t\tif enabled:\n\t\t\treturn\n\tMkit.pool()\n'), [False])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -10,7 +10,7 @@ extends Node
 signal command_dispatched(command: GameCommand)
 ## 当 `CommandService` 发生 `command failed` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal command_failed(command: GameCommand, reason: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `CommandService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `CommandService`。
 const SERVICE_ID: String = "commands"
 var _receivers: Dictionary = {}
 

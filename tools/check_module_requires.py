@@ -229,16 +229,15 @@ def scan_file(
     own_class = own_name.group(1) if own_name else None
     accesses: list[Access] = []
     function = ""
-    # A positive guard applies only inside its branch; a negative guard
-    # followed by an unconditional return applies in the remaining scope.
-    guards: list[tuple[str, int, bool]] = []
+    # Guard intervals refer to source line numbers. A negative check guards
+    # only code after its returning branch, never the missing-service branch.
+    guards: list[tuple[str, int, int]] = []
     for number, line in enumerate(text_lines, start=1):
         if not line.strip():
             continue
         indent = len(line) - len(line.lstrip())
-        guards = [(sid, level, after_return) for sid, level, after_return in guards
-                  if indent > level or (after_return and indent == level)]
-        pending: list[tuple[str, int, bool]] = []
+        guards = [(sid, start, end) for sid, start, end in guards if end > number]
+        same_line_guards: set[str] = set()
         func = FUNC_RE.match(line)
         if func or CLASS_RE.match(line):
             function = func.group(1) if func else ""
@@ -265,29 +264,39 @@ def scan_file(
                 condition = line.strip()
                 if not re.match(r"(?:if|elif)\s+", condition) or re.search(r"\bor\b", condition):
                     continue
-                prefix = line[:position].rstrip()
-                negative = prefix.endswith("not")
-                if negative:
-                    if not re.fullmatch(r"\s*if\s+not\s+ServiceRegistry\.has_service\([^)]*\)\s*:", line):
+                match = REGISTRY_CALL_RE.match(line, position)
+                if not match:
+                    continue
+                prefix = line[:position].strip()
+                suffix = line[match.end():].strip()
+                # The first nonblank line at the same or lower indentation
+                # terminates this branch. The first lower one ends its scope.
+                branch_end = scope_end = len(text_lines) + 1
+                body = []
+                for index, following in enumerate(text_lines[number:], start=number + 1):
+                    if not following.strip():
                         continue
-                    body = []
-                    for following in text_lines[number:]:
-                        if not following.strip():
-                            continue
-                        depth = len(following) - len(following.lstrip())
-                        if depth <= indent:
-                            break
+                    depth = len(following) - len(following.lstrip())
+                    if depth <= indent and branch_end == len(text_lines) + 1:
+                        branch_end = index
+                    if depth < indent:
+                        scope_end = index
+                        break
+                    if depth > indent and branch_end == len(text_lines) + 1:
                         body.append((depth, following.strip()))
+                if prefix == "if not" and suffix == ":":
                     if body and any(depth == body[0][0] and re.match(r"return\b", statement)
                                     for depth, statement in body):
-                        pending.append((service_id, indent, True))
-                else:
-                    pending.append((service_id, indent, False))
+                        guards.append((service_id, branch_end, scope_end))
+                elif ((prefix in ("if", "elif") or re.search(r"\band$", prefix))
+                      and prefix.count("(") == prefix.count(")")
+                      and (suffix == ":" or re.match(r"and\b", suffix))):
+                    same_line_guards.add(service_id)
+                    guards.append((service_id, number + 1, branch_end))
             else:
-                active = any(sid == service_id for sid, _, _ in guards) or any(
-                    sid == service_id and not after_return for sid, _, after_return in pending)
+                active = service_id in same_line_guards or any(
+                    sid == service_id and start <= number < end for sid, start, end in guards)
                 accesses.append(Access(service_id, active, function, number, raw_lines[number - 1].strip()))
-        guards.extend(pending)
     return accesses
 
 

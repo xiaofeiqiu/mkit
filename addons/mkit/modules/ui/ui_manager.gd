@@ -10,7 +10,7 @@ extends Node
 signal screen_opened(screen_id: String)
 ## 当 `UIManager` 发生 `screen closed` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal screen_closed(screen_id: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `UIManager`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `UIManager`。
 const SERVICE_ID: String = "ui"
 ## 承载 UI screen 实例的根节点路径。
 @export var screen_root_path: NodePath = NodePath("ScreenRoot")

@@ -1,12 +1,12 @@
 class_name PoolService
 extends Node
 ## 说明：`PoolService` 是 基础服务 的运行时服务，负责集中处理该领域的跨节点规则和查询。
-## 上游：通常由 GameBootstrap、ModuleBootstrap、Mkit 门面或其他领域服务创建或调用。
+## 上游：通常由 GameBootstrap、Mkit 门面或其他领域服务创建或调用。
 ## 下游：会连接 ContentService、EventService、组件、定义资源或场景节点，不直接依赖具体游戏内容。
 ## 使用：当项目需要从多个节点共享同一套领域规则或查询入口时使用它。
 ## 示例：`ServiceRegistry.register_service(PoolService.SERVICE_ID, PoolService.new())`
 
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `PoolService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `PoolService`。
 const SERVICE_ID: String = "pool"
 var _pools: Dictionary = {}
 

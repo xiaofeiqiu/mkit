@@ -14,7 +14,7 @@ signal load_completed(path: String)
 signal save_failed(path: String, reason: String)
 ## 当 `SaveService` 发生 `load failed` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal load_failed(path: String, reason: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `SaveService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `SaveService`。
 const SERVICE_ID: String = "save"
 ## 默认 scope 名；Saveable 未提供专用 scope 时会归入这个存档范围。
 const DEFAULT_SCOPE: String = "global"

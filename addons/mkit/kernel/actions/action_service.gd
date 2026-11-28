@@ -12,7 +12,7 @@ signal action_started(action: GameAction)
 signal action_completed(action: GameAction)
 ## 当 `ActionService` 发生 `action cancelled` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal action_cancelled(action: GameAction, reason: String)
-## 服务注册 id，供 GameBootstrap、ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `ActionService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `ActionService`。
 const SERVICE_ID: String = "actions"
 ## ActionService 当前推进中的动作实例；动作完成或取消后会从列表移除。
 var active_actions: Array[GameAction] = []

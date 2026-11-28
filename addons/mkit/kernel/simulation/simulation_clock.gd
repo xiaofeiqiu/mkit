@@ -22,8 +22,8 @@ enum StopReason {
 	DISPOSED, ## The clock was permanently closed before or during this run.
 }
 
-# Internal synchronous lifecycle handoff. Use only the controlled public
-# connect_advance_completed / disconnect_advance_completed methods.
+## Internal synchronous lifecycle handoff. Use only the controlled public
+## connect_advance_completed / disconnect_advance_completed methods.
 signal _advance_completed
 
 ## Internal outcomes distinguish execution budgets from retiring an invalid queue record.

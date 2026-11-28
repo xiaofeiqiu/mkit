@@ -97,6 +97,7 @@ layering:
 
 # Check that service accesses in addons/mkit match the module requires/optional declarations.
 modules-check:
+	python3 tools/test_check_module_requires.py
 	python3 tools/check_module_requires.py
 
 # Check stable runtime ids and entity scene contracts.

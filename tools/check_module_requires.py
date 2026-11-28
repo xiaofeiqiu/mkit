@@ -11,8 +11,8 @@ directory wins.
 
 Service accesses: Mkit.<accessor>(), ServiceRegistry.get_port/has_service(X.SERVICE_ID),
 ServiceRegistry.get_port/has_service("literal"), and get_port/has_service(SERVICE_ID)
-inside a class that declares SERVICE_ID. An access is "guarded" when the same function calls has_service() for that
-service earlier. Rules:
+inside a class that declares SERVICE_ID. An access is "guarded" by a positive if/elif condition or a negative early-return guard.
+This is a lexical check, not a complete control-flow analysis. Rules:
 
 - unguarded access: target is core, the owning module itself, or one of its requires;
   in files owned by no module, only core.
@@ -50,7 +50,7 @@ EXCLUDED = (
 )
 CORE = "core"
 CORE_ID_EXPR = "ModuleCatalog.CORE_ID"
-HOOKS = ("_on_services_ready", "_on_services_shutdown")
+HOOKS = ("_on_services_ready", "_on_services_shutdown", "_on_services_stopping", "_services_shutdown_blocker")
 
 CLASS_NAME_RE = re.compile(r"^class_name\s+(\w+)", re.M)
 SERVICE_ID_RE = re.compile(r'^const\s+SERVICE_ID\s*:?\s*\w*\s*:?=\s*"([^"]+)"', re.M)
@@ -229,12 +229,20 @@ def scan_file(
     own_class = own_name.group(1) if own_name else None
     accesses: list[Access] = []
     function = ""
-    guards: set[str] = set()
+    # A positive guard applies only inside its branch; a negative guard
+    # followed by an unconditional return applies in the remaining scope.
+    guards: list[tuple[str, int, bool]] = []
     for number, line in enumerate(text_lines, start=1):
+        if not line.strip():
+            continue
+        indent = len(line) - len(line.lstrip())
+        guards = [(sid, level, after_return) for sid, level, after_return in guards
+                  if indent > level or (after_return and indent == level)]
+        pending: list[tuple[str, int, bool]] = []
         func = FUNC_RE.match(line)
         if func or CLASS_RE.match(line):
             function = func.group(1) if func else ""
-            guards = set()
+            guards = []
         if NODE_PATH_RE.search(line):
             errors.append(f"{rel}:{number}: services must be looked up through Mkit or ServiceRegistry.get_port(), not node paths")
         events: list[tuple[int, str, str | None]] = []
@@ -252,11 +260,34 @@ def scan_file(
                 errors.append(f"{rel}:{number}: unknown Mkit accessor {match.group(1)}()")
                 continue
             events.append((match.start(), "access", service_id))
-        for _, kind, service_id in sorted(events, key=lambda item: item[0]):
+        for position, kind, service_id in sorted(events, key=lambda item: item[0]):
             if kind == "has_service":
-                guards.add(service_id)
+                condition = line.strip()
+                if not re.match(r"(?:if|elif)\s+", condition) or re.search(r"\bor\b", condition):
+                    continue
+                prefix = line[:position].rstrip()
+                negative = prefix.endswith("not")
+                if negative:
+                    if not re.fullmatch(r"\s*if\s+not\s+ServiceRegistry\.has_service\([^)]*\)\s*:", line):
+                        continue
+                    body = []
+                    for following in text_lines[number:]:
+                        if not following.strip():
+                            continue
+                        depth = len(following) - len(following.lstrip())
+                        if depth <= indent:
+                            break
+                        body.append((depth, following.strip()))
+                    if body and any(depth == body[0][0] and re.match(r"return\b", statement)
+                                    for depth, statement in body):
+                        pending.append((service_id, indent, True))
+                else:
+                    pending.append((service_id, indent, False))
             else:
-                accesses.append(Access(service_id, service_id in guards, function, number, raw_lines[number - 1].strip()))
+                active = any(sid == service_id for sid, _, _ in guards) or any(
+                    sid == service_id and not after_return for sid, _, after_return in pending)
+                accesses.append(Access(service_id, active, function, number, raw_lines[number - 1].strip()))
+        guards.extend(pending)
     return accesses
 
 

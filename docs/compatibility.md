@@ -2,7 +2,7 @@
 
 Mkit 当前目标 Godot 版本是 **Godot 4.7.dev5**（`godot --version` 输出 `4.7.dev5.official.a8643700c`）。本仓库的 `project.godot` feature tag 和入门文档以这个版本为准；使用方项目以自己锁定 mkit 时记录的引擎版本（例如 Petbound 的 `mkit.lock`）为准。
 
-CI 使用 `chickensoft-games/setup-godot`，它只文档化了 stable、beta、rc 版本格式，能否安装 dev 快照**尚未验证**；CI 结果不能作为 4.7.dev5 已验证的证据，本地 `make check` 是唯一已验证的检查。
+CI 使用 `chickensoft-games/setup-godot` 安装 4.7.0-dev5，实际运行已确认输出 `4.7.dev5.official.a8643700c`。CI 校验精确版本并执行 `make check` 与 Whispering Forest 示例回归。
 
 ---
 
@@ -10,7 +10,7 @@ CI 使用 `chickensoft-games/setup-godot`，它只文档化了 stable、beta、r
 
 | 项目 | 当前值 | 说明 |
 |------|--------|------|
-| Godot | `4.7.dev5`（`4.7.dev5.official.a8643700c`） | 开发与本地测试的目标版本；CI 能否安装该版本未验证 |
+| Godot | `4.7.dev5`（`4.7.dev5.official.a8643700c`） | 开发与 CI 测试的目标版本 |
 | Addon | `0.1.0` | `addons/mkit/plugin.cfg` 中的插件版本 |
 | Save schema | `2` | `SaveService.CURRENT_SCHEMA_VERSION` |
 

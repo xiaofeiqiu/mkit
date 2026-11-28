@@ -90,14 +90,27 @@ func _has_live_runtime_attachment() -> bool:
 	return parent_root == null or not parent_root.is_runtime_closing()
 
 
-## 尚未进入树的 spawner 候选启用外部初始化，并持有同步装配 hold。
-## 调用者必须在 finalize 或失败后配对 end_runtime_operation()。
-func begin_external_initialization() -> bool:
-	if is_inside_tree() or _runtime_phase != _RuntimePhase.DETACHED or _operation_depth != 0:
+## 对离树候选执行一次由根节点持有的同步外部装配。
+## assemble 必须同步配置并挂载当前实体，完成全部输入后返回 bool；不允许 await 或拆树。
+## 根节点持有装配 hold，回调返回 true 且当前 activation 仍可初始化后才执行唯一 finalization。
+## 回调内公开 finalize_runtime() 一律拒绝；失败时调用者负责回收候选。
+func initialize_external_runtime(assemble: Callable) -> bool:
+	if (
+		is_inside_tree() or _runtime_phase != _RuntimePhase.DETACHED
+		or _operation_depth != 0 or _external_initialization or not assemble.is_valid()
+	):
 		return false
 	_external_initialization = true
 	_operation_depth += 1
-	return true
+	var assembled: Variant = assemble.call()
+	var accepted := false
+	if typeof(assembled) == TYPE_BOOL and assembled and is_runtime_initializing():
+		accepted = _finalize_runtime()
+	if not accepted:
+		fail_runtime_initialization("external_assembly_failed")
+	_external_initialization = false
+	end_runtime_operation()
+	return accepted
 
 
 ## 是否仍处于有效装配阶段；spawner 在每个同步授予通知后重新检查。
@@ -115,8 +128,15 @@ func fail_runtime_initialization(reason: String) -> void:
 	push_warning("EntityRoot initialization failed: %s: %s" % [name, reason])
 
 
-## 唯一初始化终点。场景直接实例与外部 spawn 复用此入口；不重复启动或注册。
+## 场景直接初始化的公开入口；外部装配期间不允许观察者提前发布。
+## 已 ready 的重复调用幂等，真正的 finalization 由根节点统一执行。
 func finalize_runtime() -> bool:
+	if _external_initialization:
+		return false
+	return _finalize_runtime()
+
+
+func _finalize_runtime() -> bool:
 	if _finalizing:
 		return false
 	if _runtime_phase == _RuntimePhase.READY:

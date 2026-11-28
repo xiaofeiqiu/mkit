@@ -212,7 +212,7 @@ func _register_probe_content() -> ProbeRouter:
 
 func _assert_not_admitted(observation: Dictionary) -> void:
 	assert_eq(observation, {
-		"ready": false, "direct": false, "routed": false, "cast": false,
+		"finalize": false, "ready": false, "direct": false, "routed": false, "cast": false,
 		"detach": false, "history": 0, "registered": false,
 	})
 
@@ -229,6 +229,8 @@ func test_external_spawn_initial_enter_sees_complete_inputs() -> void:
 	transformed.scale = Vector2(2, 1.5)
 	parent_node.add_child(transformed)
 	watch_signals(spawner)
+	var trace: Array = []
+	transformed.set_meta("spawn_trace", trace)
 	var target := Vector2(52, 81)
 	var entity := spawner.spawn_entity("probe", transformed, target, "probe.runtime") as SpawnProbe
 	assert_not_null(entity)
@@ -236,6 +238,8 @@ func test_external_spawn_initial_enter_sees_complete_inputs() -> void:
 		return
 	assert_true(entity.is_runtime_ready())
 	assert_eq(entity.initial_enter_count, 1)
+	assert_eq(trace, ["grant:scene.grant", "grant:def.a", "grant:def.b", "enter"])
+	assert_eq(router.registrations, ["probe.runtime"])
 	assert_almost_eq(entity.entered_position.x, target.x, 0.001)
 	assert_almost_eq(entity.entered_position.y, target.y, 0.001)
 	assert_eq(entity.entered_attack, 37.0)
@@ -249,6 +253,7 @@ func test_external_spawn_initial_enter_sees_complete_inputs() -> void:
 	assert_signal_not_emitted(spawner, "entity_spawn_failed")
 	assert_true(entity.finalize_runtime())
 	assert_eq(entity.initial_enter_count, 1)
+	assert_eq(router.registrations, ["probe.runtime"])
 
 
 func test_scene_authored_grant_cannot_detach_before_root_ready() -> void:
@@ -382,3 +387,37 @@ func test_parent_runtime_closes_during_initial_enter() -> void:
 	assert_false(parent_entity.is_queued_for_deletion())
 	assert_eq(parent_entity.get_child_count(), 0)
 	_assert_no_spawn_publication(router, "probe.enter_parent_closed")
+
+
+func test_external_assembly_scope_rejects_nested_entry_and_releases_hold_on_failure() -> void:
+	var candidate := EntityRoot.new()
+	autofree(candidate)
+	var assembly := func() -> bool:
+		assert_false(candidate.initialize_external_runtime(func(): return true))
+		assert_false(candidate.finalize_runtime())
+		parent_node.add_child(candidate)
+		assert_true(candidate.is_runtime_initializing())
+		assert_false(candidate.finalize_runtime())
+		assert_false(candidate.prepare_for_detach())
+		return false
+	assert_false(candidate.initialize_external_runtime(assembly))
+	assert_false(candidate.is_runtime_ready())
+	assert_false(candidate.finalize_runtime())
+	assert_true(candidate.prepare_for_detach(), "Assembly hold must be released on failure")
+	parent_node.remove_child(candidate)
+	parent_node.add_child(candidate)
+	assert_true(candidate.is_runtime_ready(), "Next activation is ordinary scene initialization")
+
+
+func test_failed_definition_after_reentrant_finalize_attempt_never_publishes() -> void:
+	var router := _register_probe_content()
+	var def := _make_def("probe", SPAWN_PROBE_PATH)
+	def.starting_ability_ids = ["def.a", "def.missing"]
+	content._defs["probe"] = def
+	var trace: Array = []
+	parent_node.set_meta("spawn_trace", trace)
+	watch_signals(spawner)
+	assert_null(spawner.spawn_entity("probe", parent_node, Vector2.ZERO, "probe.early_finalize"))
+	assert_eq(trace, ["grant:scene.grant", "grant:def.a"])
+	assert_eq(parent_node.get_child_count(), 0)
+	_assert_no_spawn_publication(router, "probe.early_finalize")

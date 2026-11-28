@@ -43,29 +43,14 @@ func spawn_entity(
 		candidate.free()
 		return _fail(definition_id, "invalid_entity_root")
 	var entity := candidate as EntityRoot
-	if not entity.begin_external_initialization():
-		entity.free()
-		return _fail(definition_id, "external_initialization_rejected")
-	_initialize_identity(entity, definition, runtime_id)
-	_initialize_command_receiver(entity)
-	_initialize_stats(entity, definition)
-	parent_failure = _parent_failure(parent)
-	if not parent_failure.is_empty():
-		entity.end_runtime_operation()
-		entity.free()
-		return _fail(definition_id, parent_failure)
-	parent.add_child(entity)
-	var initialized := entity.is_runtime_initializing()
-	if initialized:
-		entity.global_position = position
-		initialized = _initialize_abilities(entity, definition)
-	if initialized:
-		initialized = entity.is_runtime_initializing() and entity.finalize_runtime()
-	entity.end_runtime_operation()
+	var initialized := entity.initialize_external_runtime(
+		_assemble_entity.bind(entity, definition, parent, position, runtime_id)
+	)
 	if not initialized or not entity.is_runtime_ready():
-		if entity.prepare_for_detach():
-			if entity.get_parent() != null:
-				entity.get_parent().remove_child(entity)
+		if entity.get_parent() == null:
+			entity.free()
+		elif entity.prepare_for_detach():
+			entity.get_parent().remove_child(entity)
 			entity.free()
 		else:
 			push_error("EntitySpawner: candidate still busy after initialization")
@@ -73,6 +58,21 @@ func spawn_entity(
 		return _fail(definition_id, "runtime_initialization_failed")
 	entity_spawned.emit(entity, definition_id)
 	return entity
+
+
+func _assemble_entity(
+	entity: EntityRoot, definition: EntityDefinition, parent: Node, position: Vector2, runtime_id: String
+) -> bool:
+	_initialize_identity(entity, definition, runtime_id)
+	_initialize_command_receiver(entity)
+	_initialize_stats(entity, definition)
+	if not _parent_failure(parent).is_empty():
+		return false
+	parent.add_child(entity)
+	if not entity.is_runtime_initializing():
+		return false
+	entity.global_position = position
+	return _initialize_abilities(entity, definition)
 
 
 func _parent_failure(parent: Node) -> String:

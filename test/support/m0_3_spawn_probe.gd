@@ -55,7 +55,9 @@ func _probe_admission(ability_id: String) -> Dictionary:
 	routed.target_id = receiver.receiver_id
 	var controller := get_controller("AbilityController") as AbilityController
 	var router := Mkit.commands()
+	var early_finalize := finalize_runtime()
 	return {
+		"finalize": early_finalize,
 		"ready": is_runtime_ready(),
 		"direct": receiver.receive_command(command),
 		"routed": router.dispatch(routed),

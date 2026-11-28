@@ -71,6 +71,7 @@ func before_each() -> void:
 	ServiceRegistry.register_service("events", events)
 	ServiceRegistry.register_service("save", save_manager)
 	ServiceRegistry.register_service("loot", LootService.new())
+	ServiceRegistry.register_service("random", RandomService.new())
 	director = RunDirector.new()
 	director.first_floor_room_pool = ["room_a", "room_b"]
 	director.run_length = 2
@@ -373,6 +374,7 @@ func test_tc_rd_22_room_loader_reports_empty_id_and_missing_content_service() ->
 	ServiceRegistry.unregister_service(ContentService.SERVICE_ID)
 	assert_null(loader.load_room("room.unit.missing_content", container))
 	assert_eq(loader.last_error, "missing_content_registry")
+	assert_push_error("Mkit.content(): module 'core' is not composed")
 
 
 func test_tc_rd_23_room_loader_loads_scene_and_sets_controller_runtime() -> void:

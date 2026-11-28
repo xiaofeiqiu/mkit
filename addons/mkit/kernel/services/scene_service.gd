@@ -25,6 +25,8 @@ var _pending_node_id: int = 0
 # 原生调用之后收到的 SceneTree.process_frame 次数；-1 表示原生调用尚未执行。
 var _frames_since_native: int = -1
 var _connected_tree: SceneTree = null
+# 最近一次由本服务确认进入的场景实例 id；显式关闭时据此卸载业务场景。
+var _entered_scene_id: int = 0
 
 
 ## 请求切换到 `scene_path`。同步完成校验、加载与实例化后接受请求并返回 true，原生切换在下一次空闲时执行；
@@ -32,8 +34,7 @@ var _connected_tree: SceneTree = null
 ## 发出 `scene_change_failed` 并返回 false，不改变任何状态。
 ## `boot_entry` 只由 `GameBootstrap` 传入：已接受的初始场景请求没有进入时视为致命错误，应用以退出码 1 退出。
 func change_scene(scene_path: String, boot_entry: bool = false) -> bool:
-	if is_transition_pending():
-		scene_change_failed.emit(scene_path, "transition_pending")
+	if _reject_if_pending(scene_path):
 		return false
 	var reason := ""
 	var node: Node = null
@@ -70,6 +71,18 @@ func is_transition_pending() -> bool:
 	return _pending_path != ""
 
 
+# 已有待处理请求时发出 transition_pending 并返回 true。上一个请求的实例已经是 current_scene 时
+# （例如新场景在自己的 _ready() 中发起下一次切换：引擎在 _ready() 之后才发出 SceneTree.scene_changed），
+# 先确认进入、发出 scene_changed，再接受新请求。供覆写 change_scene() 的子类复用。
+func _reject_if_pending(scene_path: String) -> bool:
+	if _frames_since_native >= 0 and _pending_instance_is_current():
+		_confirm()
+	if not is_transition_pending():
+		return false
+	scene_change_failed.emit(scene_path, "transition_pending")
+	return true
+
+
 ## 重新加载最近一次确认进入的场景；没有记录路径或已有待处理请求时返回 false。
 func reload_current_scene() -> bool:
 	if current_scene_path == "":
@@ -77,10 +90,32 @@ func reload_current_scene() -> bool:
 	return change_scene(current_scene_path)
 
 
+## 显式关闭前的检查：原生切换已经执行、尚未确认进入时无法撤回，返回原因以拒绝本次关闭
+## （否则新场景会在服务释放后进入并使用它们）；等待 `scene_changed` 或 `scene_change_failed` 后再关闭。
+func _services_shutdown_blocker() -> String:
+	if _frames_since_native >= 0 and not _pending_instance_is_current():
+		return "native scene change to %s is in progress and cannot be cancelled" % _pending_path
+	return ""
+
+
+## 显式关闭的第一阶段（全部服务仍可用）：取消原生调用尚未执行的请求，并卸载本服务进入、仍是当前场景的业务场景，
+## 使业务代码在服务释放前离开场景树。由其他代码直接切入的场景不在此处理。
+func _on_services_stopping() -> void:
+	var business_scene_id := _entered_scene_id
+	if _frames_since_native >= 0 and _pending_instance_is_current():
+		business_scene_id = _pending_node_id
+	_cancel_pending()
+	_entered_scene_id = 0
+	var tree := _scene_tree()
+	if tree != null and tree.current_scene != null and tree.current_scene.get_instance_id() == business_scene_id:
+		tree.unload_current_scene()
+
+
 ## 关闭钩子：原生调用尚未执行时取消请求并释放保存的实例；原生调用已经执行时（引擎的切换无法撤回）只断开连接、
 ## 清除状态。两种情况都不再发出任何信号，也不触发致命退出。任何状态下都可以安全调用。
 func _on_services_shutdown() -> void:
 	_cancel_pending()
+	_entered_scene_id = 0
 
 
 func _execute_native_change() -> void:
@@ -108,8 +143,7 @@ func _execute_native_change() -> void:
 func _on_tree_scene_changed() -> void:
 	if _frames_since_native < 0 or _connected_tree == null:
 		return
-	var current := _connected_tree.current_scene
-	if current != null and current.get_instance_id() == _pending_node_id:
+	if _pending_instance_is_current():
 		_confirm()
 	else:
 		_fail("superseded")
@@ -128,7 +162,9 @@ func _on_tree_process_frame() -> void:
 func _confirm() -> void:
 	var path := _pending_path
 	var boot_entry := _pending_boot_entry
+	var entered_id := _pending_node_id
 	_clear_pending()
+	_entered_scene_id = entered_id
 	current_scene_path = path
 	scene_changed.emit(path)
 	if boot_entry:
@@ -175,6 +211,13 @@ func _clear_pending() -> void:
 	_pending_node = null
 	_pending_node_id = 0
 	_frames_since_native = -1
+
+
+func _pending_instance_is_current() -> bool:
+	if _connected_tree == null:
+		return false
+	var current := _connected_tree.current_scene
+	return current != null and current.get_instance_id() == _pending_node_id
 
 
 func _scene_tree() -> SceneTree:

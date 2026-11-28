@@ -24,9 +24,16 @@ var active_screens: Dictionary = {}
 var modal_screens: Array[String] = []
 
 
-func _ready() -> void:
+# 场景自注册的服务归本节点所有：进入场景树时登记（已有其他 UIManager 时不覆盖），离开时注销自己
+# （只在注册表仍指向自己时）。
+func _enter_tree() -> void:
 	if not ServiceRegistry.has_service(SERVICE_ID):
 		ServiceRegistry.register_service(SERVICE_ID, self)
+
+
+func _exit_tree() -> void:
+	if ServiceRegistry.has_service(SERVICE_ID) and ServiceRegistry.get_port(SERVICE_ID) == self:
+		ServiceRegistry.unregister_service(SERVICE_ID)
 
 
 ## 打开指定 UI 或流程入口；会记录当前状态并连接必要 signal。

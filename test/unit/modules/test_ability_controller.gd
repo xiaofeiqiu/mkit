@@ -320,6 +320,7 @@ func test_tc_ab_22_cast_with_cast_time_fails_without_action_runner() -> void:
 	)
 	assert_eq(actions.active_actions.size(), 0)
 	assert_eq(ctrl.active_cast_actions.size(), 0)
+	assert_push_error("Mkit.actions(): module 'core' is not composed")
 
 
 # --- unregister_ability ---

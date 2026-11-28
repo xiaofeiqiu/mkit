@@ -64,6 +64,20 @@ func is_subscribed(event_type: String, callable: Callable) -> bool:
 	return listeners.has(callable)
 
 
+## 返回当前全部事件类型的订阅总数；供生命周期测试检查关闭后没有残留订阅。
+func get_subscription_count() -> int:
+	var count := 0
+	for event_type in _subscribers:
+		count += (_subscribers[event_type] as Array).size()
+	return count
+
+
+## 关闭钩子：清空订阅表与最近事件缓存。任何状态下都可以安全调用。
+func _on_services_shutdown() -> void:
+	_subscribers.clear()
+	recent_events.clear()
+
+
 func _dispatch_to_subscribers(event: DomainEvent) -> void:
 	var delivered: Array = []
 	_dispatch_listener_group(event, event.event_type, delivered)

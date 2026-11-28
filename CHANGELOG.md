@@ -18,6 +18,36 @@ allowed but must be listed.
   enter reports `superseded` or `not_entered`. Subclasses overriding `change_scene()` must
   take the new `boot_entry` parameter.
 - `SceneService.transition_locked` is removed; use `is_transition_pending()`.
+- Explicit module composition replaces `ModuleBootstrap` and `GameBootstrap._build_services()`
+  (both removed). A game lists module ids in `GameBootstrap.modules`; `MkitModule` declares
+  each module's `requires`, `optional` and service classes; `ModuleCatalog` completes
+  dependencies and orders them (core first, then depth-first post-order). Kernel modules
+  (core, effects, commands, scenes, pool, audio) register automatically; gameplay modules are
+  registered with `MkitModules.register(catalog)` in the new virtual
+  `GameBootstrap._register_modules(catalog)`. `ModuleCatalog.replace()` swaps an
+  implementation before boot (same service ids, same or derived classes, requires kept).
+  `IdService` (`ids`) is now part of core.
+- `GameBootstrap.boot()` returns `bool` and requires an empty `ServiceRegistry`. It creates every
+  service before registering any, then initializes in order; any failure at initialization,
+  content, profile or entry shuts down every composed service. `failed_step`, `boot_errors`,
+  `composition`, `profile_load_attempted`, `save_backup_count` and `load_profile_on_boot` are
+  new. A second `boot()` fails at PRECONDITION instead of being skipped.
+- `_on_services_ready()` must return `Error`; anything else (including no return value) fails
+  the boot. `QuestService`, `DeathLootService` and `WorldService` no longer initialize in
+  `_ready()`; tests that construct them directly call the hooks explicitly.
+- `ServiceRegistry` owns the composed services: `unregister_service()` (now returns `bool`) and
+  `replace_service()` refuse owned ids. New `adopt_services()`, `get_owned_service_ids()`,
+  `is_shutting_down()` and `shutdown_owned_services()`; `clear()` returns `bool` and shuts the
+  owned services down first. Explicit shutdown queries `_services_shutdown_blocker()`, then
+  calls `_on_services_stopping()` and `_on_services_shutdown()` in reverse initialization order
+  before releasing; at application exit only `_on_services_shutdown()` runs and the engine frees
+  the nodes. Ownership protection stays active during shutdown.
+- `SceneService` refuses explicit shutdown while a native change it cannot cancel is in flight,
+  and unloads the business scene it entered before services shut down.
+- `Mkit` accessors report `Mkit.<name>(): module '<id>' is not composed` (push_error) instead of a
+  missing-service warning; `Mkit.ui()` stays optional.
+- `UIManager` and `DebugOverlay` register on `_enter_tree()` and unregister themselves on
+  `_exit_tree()`.
 
 ### Changed
 
@@ -28,6 +58,10 @@ allowed but must be listed.
   so `make check` no longer fails on a stale cache.
 
 ### Added
+
+- `Mkit.ids()`.
+- `EventService.get_subscription_count()`; lifecycle hooks for `EventService`, `QuestService`,
+  `DeathLootService`, `WorldService`, `ActionService` and `SceneService`.
 
 - Test sandbox: automated test targets (`ut-*`, `int`, `demo-test`, `forest-test`) run
   Godot through `tools/godot_sandbox.sh`, which points the user directory at a throwaway

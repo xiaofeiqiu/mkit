@@ -19,8 +19,19 @@ var active_actions: Array[GameAction] = []
 var _time: TimeService = null
 
 
-func _on_services_ready() -> void:
-	_resolve_time_service()
+## 初始化钩子：取得 TimeService（core）；缺失时返回 `ERR_UNCONFIGURED`。
+func _on_services_ready() -> Error:
+	_time = ServiceRegistry.get_port(TimeService.SERVICE_ID) as TimeService
+	return OK if _time != null else ERR_UNCONFIGURED
+
+
+## 关闭钩子：断开并清空进行中的动作（不执行取消效果），释放缓存的 TimeService；任何状态下都可以安全调用。
+func _on_services_shutdown() -> void:
+	for action in active_actions:
+		if action != null and action.cancelled.is_connected(_on_action_cancelled):
+			action.cancelled.disconnect(_on_action_cancelled)
+	active_actions.clear()
+	_time = null
 
 
 ## 启动 GameAction 并加入 active_actions；会连接取消信号、调用 action.start() 并发 `action_started`。

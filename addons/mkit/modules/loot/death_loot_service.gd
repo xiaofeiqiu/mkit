@@ -1,31 +1,36 @@
 class_name DeathLootService
 extends Node
 ## 说明：`DeathLootService` 是 掉落与奖励系统 的运行时服务，负责把死亡事件桥接为掉落事件。
-## 上游：通常由 ModuleBootstrap 注册，并监听 CombatEvents.ENTITY_DIED。
+## 上游：由 death_loot 模块组合（requires loot），并监听 CombatEvents.ENTITY_DIED；订阅只用 `CombatEvents` 的类常量，不需要 combat 服务。
 ## 下游：会调用 LootService roll 掉落表，并通过 EventService 发布 LootEvents.LOOT_DROPPED。
 ## 使用：把 DeathLootRuleDefinition 加入 ResourceDatabase 后，本服务会按数据规则自动处理死亡掉落。
 ## 示例：`ServiceRegistry.register_service(DeathLootService.SERVICE_ID, DeathLootService.new())`
 
-## 服务注册 id，供 ModuleBootstrap、ServiceRegistry 和 Mkit 查找 `DeathLootService`。
+## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `DeathLootService`。
 const SERVICE_ID: String = "death_loot"
 ## 最近产生的死亡掉落结果；用于调试和测试。
 var recent_drops: Array[LootDropResult] = []
 ## 最近掉落结果保留数量上限。
 var max_recent_drops: int = 100
+var _events: EventService = null
 
 
-func _ready() -> void:
-	_connect_events()
+## 初始化钩子：订阅 `entity_died`；必需依赖 events 缺失时返回 `ERR_UNCONFIGURED`。
+func _on_services_ready() -> Error:
+	_events = ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
+	if _events == null:
+		return ERR_UNCONFIGURED
+	if not _events.is_subscribed(CombatEvents.ENTITY_DIED, _on_entity_died):
+		_events.subscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
+	return OK
 
 
-func _on_services_ready() -> void:
-	_connect_events()
-
-
-func _exit_tree() -> void:
-	var events := _get_events()
-	if events != null:
-		events.unsubscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
+## 关闭钩子：退订 `entity_died` 并释放缓存的 EventService；任何状态下都可以安全调用。
+func _on_services_shutdown() -> void:
+	if _events != null and is_instance_valid(_events):
+		if _events.is_subscribed(CombatEvents.ENTITY_DIED, _on_entity_died):
+			_events.unsubscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
+	_events = null
 
 
 ## 处理死亡事件并返回本次生成的掉落结果，便于测试和自定义调用。
@@ -57,14 +62,6 @@ func process_death_event(event: DomainEvent) -> Array[LootDropResult]:
 		if rule.stop_after_match:
 			break
 	return drops
-
-
-func _connect_events() -> void:
-	var events := _get_events()
-	if events == null:
-		return
-	if not events.is_subscribed(CombatEvents.ENTITY_DIED, _on_entity_died):
-		events.subscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
 
 
 func _on_entity_died(event: DomainEvent) -> void:

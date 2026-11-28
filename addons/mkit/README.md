@@ -31,9 +31,10 @@ The current implementation has landed the large architecture cleanup around:
 - reusable mutable models such as `ResourceSet` and `Wallet`
 - `SaveService` scope data and explicit scope provider registration
 
-`ModuleBootstrap` still lists the built-in gameplay services explicitly. There
-is no runtime module graph loader or module manifest layer in the current
-implementation.
+Services are composed explicitly: a game lists module ids in
+`GameBootstrap.modules`, dependencies are added and ordered automatically, and
+`ServiceRegistry` owns the composed services (see `docs/architecture.md`). There
+is no automatic module discovery or runtime module loading.
 
 Mkit intentionally keeps the current runtime boundary small. The addon does not
 provide a second service-port container, an event DSL/catalog compiler, a

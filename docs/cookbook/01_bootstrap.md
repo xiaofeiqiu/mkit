@@ -2,7 +2,7 @@
 
 ## 本篇结束后，你的项目新增了什么
 
-运行场景后，控制台打印所有已注册服务 ID（`events`、`content`、`actions`…），无报错。游戏框架已启动，kernel 服务就绪。
+运行场景后，控制台打印 `[mkit] GameBootstrap modules: …` 与 `[mkit] GameBootstrap services: …`，无报错。游戏框架已启动，组合内的服务就绪。
 
 ## 前置
 
@@ -13,27 +13,28 @@
 
 | 你写的 | mkit 处理的 |
 |--------|------------|
-| 新建 Bootstrap 场景，挂 `GameBootstrap` 节点 | 注册 kernel 服务（events、actions、effects…）|
+| 新建 Bootstrap 场景，挂 `GameBootstrap` 节点（或它的小子类） | 解析 `modules`、补齐依赖、按拓扑顺序创建并初始化服务 |
+| 设 `modules`（要用的模块 id） | 组合中的服务交给 `ServiceRegistry` 拥有；失败时撤销本次启动 |
 | 设 `resource_databases` 数组 | 加载并校验所有 ContentDefinition |
-| 设 `initial_scene_path` | 启动完成后切入游戏场景 |
-| （可选）继承 `GameBootstrap`，override `_build_services` 添加自定义服务 | 其余启动步骤 |
+| 设 `initial_scene_path` | 启动成功后请求进入游戏场景，确认进入后打印 application ready |
+| （可选）覆写 `_register_modules()` 登记 `MkitModules` 或自己的模块 | 其余启动步骤 |
 
 ## 本篇路径
 
 ### Minimal path：只启动服务和内容
 
 1. 先在文件系统里创建 `res://data/main_database.tres`，类型选 `ResourceDatabase`，`database_id` 填 `"main"`。
-2. 新建 `res://game/bootstrap.tscn`，根节点用 `Node`，脚本选择 `GameBootstrap`；如果本项目马上要用 combat / quest / shop 等模块，脚本改选 `ModuleBootstrap`。
+2. 新建 `res://game/bootstrap.tscn`，根节点用 `Node`，脚本选择 `GameBootstrap`；`modules` 先留空（只组合 core）。如果本项目马上要用 combat / quest / shop 等模块，按步骤 2 方式 B 写一个登记 `MkitModules` 的小子类，并在 `modules` 中列出它们。
 3. 在 Inspector 里把 `resource_databases` 增加一项，拖入 `res://data/main_database.tres`；`initial_scene_path` 暂时留空。
 4. 给 bootstrap 根节点临时加验证脚本，运行后打印注册服务：
 
 ```gdscript
 func _ready() -> void:
     super._ready()
-    print(ServiceRegistry.get_registered_service_ids())
+    print(ServiceRegistry.get_owned_service_ids())
 ```
 
-5. 运行 `res://game/bootstrap.tscn`，看到 `events`、`content`、`actions`、`effects`、`commands` 等 id 出现在输出里，就说明本篇完成。
+5. 运行 `res://game/bootstrap.tscn`，看到 `events`、`content`、`random`、`ids`、`save`、`time`、`actions` 出现在输出里，就说明本篇完成。
 
 本篇还没有实体输入、AI、`CommandReceiver`、`CommandService` 或 `GameAction`；这些从 Recipe 02 开始进入。
 
@@ -69,20 +70,20 @@ func _ready() -> void:
 然后在 Inspector 配置：
 - `resource_databases` → 添加 `res://data/main_database.tres`
 - `initial_scene_path` → 留空（此阶段只验证启动）
-- 需要内置 gameplay 模块时，改挂 `ModuleBootstrap`
+- `modules` → kernel 模块（effects、commands、scenes、pool、audio）可以直接列出；modules 层的模块需要方式 B
 
-**方式 B：继承 GameBootstrap（需要自定义服务）**
+**方式 B：继承 GameBootstrap（内置 gameplay 模块或自定义服务）**
 
 ```gdscript
 # res://game/bootstrap/my_bootstrap.gd
-class_name MyBootstrap
 extends GameBootstrap
 
-func _build_services() -> Dictionary:
-    var services := super()
-    services["my_svc"] = MyCustomService.new()
-    return services
+func _register_modules(catalog: ModuleCatalog) -> void:
+    MkitModules.register(catalog)                       # combat、quest、shop……
+    catalog.add(MkitModule.define("my_game", ["combat"], {"my_svc": MyCustomService}))
 ```
+
+然后在 Inspector 中设 `modules = ["my_game", "quest"]`，依赖（combat、effects…）自动补齐。
 
 ### 步骤 3：添加启动验证代码
 
@@ -98,7 +99,7 @@ func _ready() -> void:
 
 
 func _verify_services() -> void:
-    var ids := ServiceRegistry.get_registered_service_ids()
+    var ids := ServiceRegistry.get_owned_service_ids()
     print("=== mkit services online ===")
     for id in ids:
         print("  [OK] %s" % id)
@@ -118,24 +119,20 @@ func _verify_services() -> void:
 按 F5 运行。控制台应输出：
 
 ```
+[mkit] GameBootstrap modules: core
+[mkit] GameBootstrap services: events, content, random, ids, save, time, actions
 === mkit services online ===
-  [OK] actions
-  [OK] audio
-  [OK] commands
-  [OK] content
-  [OK] effects
   [OK] events
-  [OK] pool
+  [OK] content
   [OK] random
+  [OK] ids
   [OK] save
-  [OK] scenes
   [OK] time
+  [OK] actions
 ============================
 ```
 
-无 `push_error` 或 `push_warning` 输出即为成功。
-
-若使用 `ModuleBootstrap`，输出会额外包含 `combat`、`dialogue`、`loot`、`progression`、`quest`、`shop`、`world`。
+无 `push_error` 或 `push_warning` 输出即为成功。列在 `modules` 中的模块（及其依赖）的服务会按初始化顺序追加在后面；启动失败时控制台打印 `[mkit] GameBootstrap failed at <步骤>: <原因>`。
 
 ## 常见错误
 

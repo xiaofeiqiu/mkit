@@ -75,7 +75,7 @@ Mkit.commands().dispatch(command)
 - **常驻 HUD**（血条、金币、Buff 图标）：自己放在 `CanvasLayer` 下常驻场景，**拉取数据靠订阅**——绝不每帧轮询。游戏逻辑不知道 HUD 存在。
 - **开关面板**（背包、商店、奖励选择）：注册进 `UIManager.screen_scene_map`，用 `open_screen/close_screen` 管理。同一 screen 不会重复打开；`modal=true` 自动暂停 `TimeService`（物理时间不受影响，UI 自身照常响应）。
 
-`UIManager` **不在** `ModuleBootstrap` 的默认服务里——它是场景节点，`_ready()` 时把自己注册为 `"ui"` 服务，之后才能用 `Mkit.ui()` 取到。
+`UIManager` **不由任何模块创建**——它是场景节点，进入场景树时把自己注册为 `"ui"` 服务、离开时注销，之后才能用 `Mkit.ui()` 取到。
 
 ## 步骤
 

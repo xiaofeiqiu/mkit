@@ -4,8 +4,8 @@
 
 ## 当前实现边界
 
-- `ServiceRegistry` 是唯一 autoload，`GameBootstrap` 注册 kernel 服务，`ModuleBootstrap` 在此基础上追加内置 gameplay module 服务。
-- 内置服务通过固定 service id 注册，并可通过 `Mkit` 类型化门面访问；当前没有独立的模块声明文件、拓扑排序加载器或插件式模块依赖解析器。
+- `ServiceRegistry` 是唯一 autoload，并拥有组合出的服务；`GameBootstrap` 按 `modules` 列表做显式模块组合（`MkitModule` 声明、`ModuleCatalog` 补齐依赖与拓扑排序、先创建后登记、初始化失败整体回滚），见 [architecture.md](architecture.md#模块组合与服务生命周期)。
+- 内置服务通过固定 service id 注册，并可通过 `Mkit` 类型化门面访问；访问未组合模块的服务时报错。
 - `ServiceRegistry.get_port(...)` 是当前唯一的低层服务查找入口；当前没有 `MkitRuntimeContext` 或第二套 service port 容器。
 - `addons/mkit/` 只放 reusable runtime 和 gameplay modules；具体敌人、物品、房间、任务、商店价格等内容属于 `game/` 或项目自己的内容目录。
 - 静态内容以 `ContentDefinition` / `ResourceDatabase` 进入 `ContentService`；运行时状态由 service、component、controller、instance、state、result 等对象维护。
@@ -15,7 +15,7 @@
 ## 暂不承诺的能力
 
 - 不承诺 `addons/mkit/` 自动扫描并加载任意第三方模块。
-- 不承诺运行时 module graph、module manifest、拓扑排序装配或自动 module discovery。
+- 不承诺自动 module discovery、动态加载、运行时增删模块、复杂版本管理或额外的服务容器；模块组合只在启动时按声明完成一次。
 - 不承诺新增 `MkitRuntimeContext` 或第二套 service port container；服务访问继续以 `ServiceRegistry` + `Mkit` 门面为边界。
 - 不承诺通用 event DSL、事件 catalog compiler 或另一套事件描述语言；公共事件继续由 `DomainEvent`、typed signal 和模块事件工厂表达。
 - 不承诺通用 save schema / migration framework；当前维护的是 `roots` / `entities` / `scopes` envelope 和当前 schema 版本，不把旧档兼容作为默认能力。

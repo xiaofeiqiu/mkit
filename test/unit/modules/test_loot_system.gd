@@ -138,6 +138,7 @@ func test_tc_loot_08_roll_table_missing_service_returns_empty() -> void:
 	ServiceRegistry.unregister_service("content")
 	var result := loot.roll_table("goblin_drops", ctx)
 	assert_eq(result.item_instances.size(), 0)
+	assert_push_error("Mkit.content(): module 'core' is not composed")
 
 
 func test_tc_loot_09_roll_table_unknown_id_returns_empty() -> void:

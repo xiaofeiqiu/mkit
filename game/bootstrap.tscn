@@ -1,9 +1,10 @@
 [gd_scene load_steps=3 format=3]
 
-[ext_resource type="Script" path="res://addons/mkit/modules/module_bootstrap.gd" id="1_boot"]
+[ext_resource type="Script" path="res://game/demo_bootstrap.gd" id="1_boot"]
 [ext_resource type="Resource" path="res://game/resources/village_rpg_content.tres" id="2_content"]
 
 [node name="Bootstrap" type="Node"]
 script = ExtResource("1_boot")
+modules = PackedStringArray("commands", "effects", "pool", "audio", "scenes", "combat", "progression", "loot", "death_loot", "quest", "shop", "dialogue", "world")
 resource_databases = Array[Resource]([ExtResource("2_content")])
 initial_scene_path = "res://game/village_rpg_demo.tscn"

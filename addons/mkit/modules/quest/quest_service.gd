@@ -29,22 +29,30 @@ var _effects: EffectService = null
 func _ready() -> void:
 	if save_id == "":
 		save_id = "quest"
-	_on_services_ready()
 
 
-func _on_services_ready() -> void:
+## 初始化钩子：取得必需依赖（content、events、effects）并订阅 `ANY_EVENT` 与 `entity_died`；依赖缺失时返回 `ERR_UNCONFIGURED`。
+func _on_services_ready() -> Error:
 	_content = Mkit.content()
 	_events = Mkit.events()
 	_effects = Mkit.effects()
-	_connect_events()
+	if _content == null or _events == null or _effects == null:
+		return ERR_UNCONFIGURED
+	_events.subscribe(EventService.ANY_EVENT, notify_event)
+	_events.subscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
+	return OK
 
 
-func _connect_events() -> void:
-	var events := _get_events()
-	if events == null:
-		return
-	events.subscribe(EventService.ANY_EVENT, notify_event)
-	events.subscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
+## 关闭钩子：退订初始化时的两个事件并释放缓存的服务引用；任何状态下都可以安全调用。
+func _on_services_shutdown() -> void:
+	if _events != null and is_instance_valid(_events):
+		if _events.is_subscribed(EventService.ANY_EVENT, notify_event):
+			_events.unsubscribe(EventService.ANY_EVENT, notify_event)
+		if _events.is_subscribed(CombatEvents.ENTITY_DIED, _on_entity_died):
+			_events.unsubscribe(CombatEvents.ENTITY_DIED, _on_entity_died)
+	_content = null
+	_events = null
+	_effects = null
 
 
 ## 检查 quest definition、现有状态、前置任务和 accept_conditions；不会修改 QuestLog。

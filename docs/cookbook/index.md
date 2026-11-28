@@ -18,7 +18,7 @@ Cookbook 是一条**单一项目的累进构建主线**。每篇 Recipe 在上�
 flowchart LR
     A["① 定义数据\nContentDefinition\n(.tres)"]:::userOwned -->
     B["② 注册内容\nResourceDatabase\n挂到 GameBootstrap"]:::userOwned -->
-    C["③ 启动 / Boot\nGameBootstrap 注册 services\n加载并校验内容"]:::mkitCore -->
+    C["③ 启动 / Boot\nGameBootstrap 组合模块\n加载并校验内容"]:::mkitCore -->
     D["④ 构建实体\nEntityRoot 默认布局\nEntityContract 访问组件/控制器"]:::userOwned -->
     E["⑤ 发出命令\nGameCommand\n→ CommandReceiver"]:::userOwned -->
     F["⑥ 状态决策\nStateMachine\nState.handle_command"]:::mkitCore -->
@@ -38,7 +38,7 @@ flowchart LR
 |------|----------|------------|
 | ① 定义数据 | 继承 `ContentDefinition`，加 `@export` 字段，设 `get_content_id()` | — |
 | ② 注册内容 | 把 `.tres` 文件放入 `ResourceDatabase.resources` | — |
-| ③ Boot | 挂好 `GameBootstrap` 并设 `resource_databases` | 注册全部内置服务，加载内容，校验 ID 唯一性 |
+| ③ Boot | 挂好 `GameBootstrap`，设 `modules` 与 `resource_databases` | 补齐依赖并按顺序组合服务，加载内容，校验 ID 唯一性 |
 | ④ 构建实体 | 在场景树搭 EntityRoot / Components / Controllers | `EntityContract` / `EntityRoot` 提供组件和控制器语义入口 |
 | ⑤ 发出命令 | 同实体控制器调用 `CommandReceiver.receive_command`；只知道目标 id 时才用 `CommandService.dispatch` | 将命令交给目标实体的状态机入口 |
 | ⑥ 状态决策 | 在 `State.handle_command` 返回 `true`/`false`，决定是否响应 | HFSM 从叶往根冒泡找第一个处理者 |

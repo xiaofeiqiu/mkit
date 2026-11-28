@@ -117,7 +117,7 @@ Forest  (Node2D)
 
 ### 步骤 3：给区域配置 BGM（可选）
 
-`GameBootstrap` 默认会注册全局 `"audio"` 服务。新建 Resource → `AudioDefinition`，存为 `res://game/resources/audio/forest_theme.tres`：
+组合 `world` 模块时会同时组合 `audio`（必需依赖），提供全局 `"audio"` 服务。新建 Resource → `AudioDefinition`，存为 `res://game/resources/audio/forest_theme.tres`：
 
 | 字段 | 值 |
 |------|----|
@@ -232,7 +232,7 @@ if world != null:
 | 切场景成功但玩家没有到出生点 | 目标场景里没有 `"player"` group 玩家，或没有匹配 `spawn_id` 的 `SpawnPoint` | 给玩家加 `"player"` group；确认 `SpawnPoint.spawn_id` 与 `target_spawn_id` 完全一致 |
 | 每次都落到默认点 | `target_spawn_id` 留空，或目标 spawn id 拼错 | 明确设置 `Portal.target_spawn_id`，或改 `ZoneDefinition.default_spawn_id` |
 | 没有 BGM | `ZoneDefinition.bgm_id` 为空，或没有同名 `AudioDefinition(kind=MUSIC)` 入库 | 填 `bgm_id`，并把匹配的 `AudioDefinition` 加入 `ResourceDatabase` |
-| 读档没有回到正确区域 | 没用 `SaveService.save_game(root)`，或 `WorldService` 没注册 scope | 确认 `GameBootstrap` 注册 `"world"` / `"save"` 服务，且用 `SaveService` 正常存读档 |
+| 读档没有回到正确区域 | 没用 `SaveService.save_game(root)`，或 `WorldService` 没注册 scope | 确认 `modules` 中列出了 `world`（`save` 随 core 组合），且用 `SaveService` 正常存读档 |
 
 ## 延伸阅读
 

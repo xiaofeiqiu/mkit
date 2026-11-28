@@ -251,6 +251,7 @@ func test_tc_rc_18_get_definition_null_when_no_content_service() -> void:
 	ServiceRegistry.unregister_service("content")
 	ctrl.setup("dungeon_a")
 	assert_null(ctrl.get_definition())
+	assert_push_error("Mkit.content(): module 'core' is not composed")
 
 
 func test_tc_rc_19_get_definition_null_when_empty_id() -> void:

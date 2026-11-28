@@ -21,17 +21,40 @@ var _pending_spawn_id: String = ""
 ## WorldService 使用的 SceneService 引用；切换区域时通过它加载场景。
 var scene_router: SceneService = null
 var _connected_scene_router: SceneService = null
+var _save: SaveService = null
 
 
 func _ready() -> void:
 	if save_id == "":
 		save_id = "world"
+
+
+## 初始化钩子：取得 SceneService 并连接其 `scene_changed`，向 SaveService 注册 `world.zone` scope；
+## 必需依赖 scenes 或 core 的 save 缺失时返回 `ERR_UNCONFIGURED`。
+func _on_services_ready() -> Error:
 	_resolve_services()
-	register_save_scopes()
+	_save = ServiceRegistry.get_port(SaveService.SERVICE_ID) as SaveService
+	if scene_router == null or _save == null:
+		return ERR_UNCONFIGURED
+	_save.register_saveable_scope(self)
+	return OK
 
 
-func _exit_tree() -> void:
-	unregister_save_scopes()
+## 关闭钩子：注销存档 scope、断开 `scene_changed` 并清除进行中的 zone 切换；任何状态下都可以安全调用。
+func _on_services_shutdown() -> void:
+	if _save != null and is_instance_valid(_save):
+		_save.unregister_saveable_scope(self)
+	_save = null
+	if (
+		_connected_scene_router != null
+		and is_instance_valid(_connected_scene_router)
+		and _connected_scene_router.scene_changed.is_connected(_on_scene_changed)
+	):
+		_connected_scene_router.scene_changed.disconnect(_on_scene_changed)
+	_connected_scene_router = null
+	scene_router = null
+	_pending_zone_id = ""
+	_pending_spawn_id = ""
 
 
 ## 声明 WorldService 写入 `scopes` 的 zone scope；由 SaveService.save_game 调用。

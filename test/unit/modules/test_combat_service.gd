@@ -62,6 +62,8 @@ func _make_entity_with_stats() -> EntityRoot:
 func before_each() -> void:
 	resolver = CombatService.new()
 	fixed_random = FixedRandom.new()
+	# RandomService is a core service; unit tests outside a composition register it explicitly.
+	ServiceRegistry.register_service("random", fixed_random)
 
 
 func after_each() -> void:
@@ -186,7 +188,6 @@ func test_tc_cmbt_07_damage_cannot_go_below_zero() -> void:
 
 func test_tc_cmbt_08_crit_multiplies_damage_when_roll_passes() -> void:
 	fixed_random.fixed_value = 0.0
-	ServiceRegistry.register_service("random", fixed_random)
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -207,7 +208,6 @@ func test_tc_cmbt_08_crit_multiplies_damage_when_roll_passes() -> void:
 
 func test_tc_cmbt_09_crit_does_not_trigger_when_can_crit_false() -> void:
 	fixed_random.fixed_value = 0.0
-	ServiceRegistry.register_service("random", fixed_random)
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -228,7 +228,6 @@ func test_tc_cmbt_09_crit_does_not_trigger_when_can_crit_false() -> void:
 
 func test_tc_cmbt_10_crit_does_not_trigger_when_roll_fails() -> void:
 	fixed_random.fixed_value = 0.99
-	ServiceRegistry.register_service("random", fixed_random)
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -249,7 +248,6 @@ func test_tc_cmbt_10_crit_does_not_trigger_when_roll_fails() -> void:
 
 func test_tc_cmbt_11_on_hit_status_chance_1_always_applies() -> void:
 	fixed_random.fixed_value = 0.0
-	ServiceRegistry.register_service("random", fixed_random)
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -267,7 +265,6 @@ func test_tc_cmbt_11_on_hit_status_chance_1_always_applies() -> void:
 
 func test_tc_cmbt_12_on_hit_status_chance_0_never_applies() -> void:
 	fixed_random.fixed_value = 0.5
-	ServiceRegistry.register_service("random", fixed_random)
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -284,7 +281,6 @@ func test_tc_cmbt_12_on_hit_status_chance_0_never_applies() -> void:
 
 func test_tc_cmbt_13_on_hit_status_skipped_if_evaded() -> void:
 	fixed_random.fixed_value = 0.0
-	ServiceRegistry.register_service("random", fixed_random)
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -337,7 +333,6 @@ func test_tc_cmbt_15_combat_service_returns_registered_instance() -> void:
 
 func test_tc_cmbt_16_evade_chance_1_always_evades() -> void:
 	fixed_random.fixed_value = 0.0
-	ServiceRegistry.register_service("random", fixed_random)
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -356,7 +351,6 @@ func test_tc_cmbt_16_evade_chance_1_always_evades() -> void:
 
 func test_tc_cmbt_17_evade_chance_0_never_evades() -> void:
 	fixed_random.fixed_value = 0.5
-	ServiceRegistry.register_service("random", fixed_random)
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()

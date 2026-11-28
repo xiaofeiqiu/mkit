@@ -6,7 +6,7 @@ This is the smallest game-side slice meant for copying into a new project. It is
 
 | File | Purpose |
 |------|---------|
-| `bootstrap.tscn` | Boots through `ModuleBootstrap` and enters the starter scene |
+| `bootstrap.tscn` | Boots through `starter_bootstrap.gd` (a `GameBootstrap` that registers `MkitModules`), composes `commands`, `scenes` and `quest`, and enters the starter scene |
 | `starter_scene.tscn` | Minimal playable scene |
 | `starter_scene.gd` | Player movement, command-routed attack, one enemy, and one quest |
 

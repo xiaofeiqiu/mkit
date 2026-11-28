@@ -32,6 +32,7 @@ func before_each() -> void:
 	ServiceRegistry.register_service("content", content)
 	ServiceRegistry.register_service("events", events)
 	ServiceRegistry.register_service("progression", progression)
+	ServiceRegistry.register_service("effects", EffectService.new())
 	shop = ShopService.new()
 	add_child_autofree(shop)
 	ServiceRegistry.register_service("shop", shop)

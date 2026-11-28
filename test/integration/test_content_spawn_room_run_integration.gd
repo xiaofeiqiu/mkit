@@ -48,7 +48,7 @@ func after_each() -> void:
 func test_tc_int_spawn_room_run_01_spawn_scene_effect_direct_loads_scene_and_sets_transform() -> void:
 	_save_spawn_probe_scene()
 	var world := _make_current_scene_root("SpawnWorld")
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := IntTestHelpers.make_bootstrap()
 	bootstrap.save_path = SAVE_PATH
 	world.add_child(bootstrap)
 
@@ -110,11 +110,14 @@ func test_tc_int_spawn_room_run_02_run_room_entity_reward_and_loot_pipeline() ->
 	_save_entity_scene()
 	_save_room_scene()
 	var world := _make_current_scene_root("RunWorld")
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := IntTestHelpers.make_bootstrap()
 	bootstrap.resource_databases = [_make_content_database()]
 	bootstrap.save_path = SAVE_PATH
+	bootstrap.replacements = [
+		IntTestHelpers.module_with("core", RandomService.SERVICE_ID, IntTestHelpers.DeterministicRandom)
+	]
 	world.add_child(bootstrap)
-	_replace_random_service()
+	_configure_deterministic_random()
 
 	var player := IntTestHelpers.make_inventory_entity("Player", PLAYER_ID, 8)
 	player.add_to_group("player")
@@ -229,7 +232,7 @@ func test_tc_int_spawn_room_run_02_run_room_entity_reward_and_loot_pipeline() ->
 
 func test_tc_int_spawn_room_run_03_object_pool_acquire_release_roundtrip() -> void:
 	_save_spawn_probe_scene()
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := IntTestHelpers.make_bootstrap()
 	bootstrap.save_path = SAVE_PATH
 	add_child_autofree(bootstrap)
 	var pool := ServiceRegistry.get_port("pool") as PoolService
@@ -272,12 +275,10 @@ func _make_spawn_effect(spawn_at_target: bool) -> SpawnSceneEffect:
 	return effect
 
 
-func _replace_random_service() -> void:
-	var random := IntTestHelpers.DeterministicRandom.new()
+func _configure_deterministic_random() -> void:
+	var random := ServiceRegistry.get_port("random") as IntTestHelpers.DeterministicRandom
 	random.randf_range_values = [0.0, 0.0]
 	random.randi_range_values = [3]
-	ServiceRegistry.unregister_service("random")
-	ServiceRegistry.register_service("random", random)
 
 
 func _make_content_database() -> ResourceDatabase:

@@ -84,6 +84,7 @@ func test_tc_rwd_03_missing_content_service_returns_empty() -> void:
 	ServiceRegistry.unregister_service("content")
 	var result := system.generate_options(["any_pool"], 3, ctx)
 	assert_eq(result.size(), 0)
+	assert_push_error("Mkit.content(): module 'core' is not composed")
 
 
 func test_tc_rwd_04_unknown_pool_id_produces_no_candidates() -> void:
@@ -205,6 +206,9 @@ func test_tc_rwd_15_option_with_failing_effect_returns_false() -> void:
 func test_tc_rwd_16_apply_null_context_falls_back_gracefully() -> void:
 	var executor := EffectService.new()
 	ServiceRegistry.register_service("effects", executor)
+	var events := EventService.new()
+	add_child_autofree(events)
+	ServiceRegistry.register_service("events", events)
 	var option := RewardOption.new()
 	option.reward_id = "safe"
 	option.effects = []

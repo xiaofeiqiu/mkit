@@ -69,6 +69,8 @@ func after_each() -> void:
 func _make_world() -> WorldService:
 	var world := WorldService.new()
 	add_child_autofree(world)
+	# Constructed without GameBootstrap, so the initialization hook is called explicitly.
+	assert_eq(world._on_services_ready(), OK)
 	return world
 
 
@@ -264,6 +266,7 @@ func test_tc_world_08_scoped_zone_state_restores_without_scene_root() -> void:
 	world._pending_spawn_id = "spawn.pending"
 
 	assert_true(save_manager.save_game(null))
+	world._on_services_shutdown()
 	world.free()
 
 	var restored := _make_world()

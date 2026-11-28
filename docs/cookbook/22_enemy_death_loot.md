@@ -46,7 +46,7 @@ print(result.debug_rolls)
 ### Standard path：死亡事件驱动掉落规则
 
 1. 按步骤 3 创建 `DeathLootRuleDefinition("death_loot.field_beast")`，让 `entity_definition_ids = ["enemy.field_beast"]`，`loot_table_ids = ["loot.field_beast"]`。
-2. 把 rule 和 loot table 都加入 `ResourceDatabase`；`ModuleBootstrap` 会注册 `DeathLootService`。
+2. 把 rule 和 loot table 都加入 `ResourceDatabase`；在 `modules` 中列出 `death_loot`（loot、effects 自动补齐）后会创建 `DeathLootService`。
 3. 敌人由 `EntitySpawner` 生成时，确认 `EntityIdentity.definition_id = "enemy.field_beast"`。
 4. 杀死敌人，`HealthComponent.die(killer)` 发出 `CombatEvents.ENTITY_DIED`，`DeathLootService` 自动匹配 rule 并 roll 表。
 5. 订阅 `LootEvents.LOOT_DROPPED`，把 `drop.roll_result.item_instances` 放进背包或生成地面拾取物。
@@ -128,7 +128,7 @@ res://data/loot/field_beast_drops.tres
 res://data/loot/field_beast_death_loot.tres
 ```
 
-`ModuleBootstrap` 默认注册 `DeathLootService` 和 `LootService`。没有 `DeathLootRuleDefinition` 时，死亡掉落服务无副作用。
+组合 `death_loot` 模块时会同时组合 `loot`（必需依赖），创建 `DeathLootService` 和 `LootService`。没有 `DeathLootRuleDefinition` 时，死亡掉落服务无副作用。
 
 ### 步骤 5：监听掉落事件并交付
 

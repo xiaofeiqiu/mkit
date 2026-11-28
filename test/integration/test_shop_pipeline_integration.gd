@@ -10,7 +10,7 @@ func after_each() -> void:
 
 
 func test_tc_int_shop_01_open_buy_sell_and_stock_pipeline() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := IntTestHelpers.make_bootstrap()
 	bootstrap.resource_databases = [_make_database()]
 	bootstrap.save_path = SAVE_PATH
 	add_child_autofree(bootstrap)

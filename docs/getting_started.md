@@ -59,11 +59,11 @@ res://addons/mkit/
 **预期输出（顺序可能不同）：**
 
 ```
-[mkit] GameBootstrap runtime services: actions, audio, commands, content,
-effects, events, pool, random, save, scenes, time
+[mkit] GameBootstrap modules: core
+[mkit] GameBootstrap services: events, content, random, ids, save, time, actions
 ```
 
-看到上述输出说明 Bootstrap 成功运行，kernel 服务在线。若你改用 `ModuleBootstrap`，还会看到 `combat`、`death_loot`、`dialogue`、`loot`、`progression`、`quest`、`shop`、`world`。`ui` 服务由场景中的 `UIManager` 节点自注册，所以只有游戏场景包含 UIManager 且已进入该场景后才会出现。
+看到上述输出说明 Bootstrap 成功运行，core 服务在线。在 `modules` 中列出的模块（例如登记 `MkitModules` 后的 `combat`、`quest`）及其依赖会追加在后面；设置了 `initial_scene_path` 时，确认进入后还会打印 `[mkit] application ready: entered <path>`。`ui` 服务由场景中的 `UIManager` 节点自注册，所以只有游戏场景包含 UIManager 且已进入该场景后才会出现。
 
 这一步只是安装验证，不是最终体验。下一步应该让你看到一个能移动、能交互、能触发 mkit command/effect 的可玩切片。
 

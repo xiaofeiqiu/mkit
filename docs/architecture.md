@@ -33,9 +33,9 @@ flowchart TB
 
 **依赖只能向下，不能反向。** kernel 不依赖任何 module；modules 不依赖 game。该规则由 `make layering`（`tools/check_layering.py`）在 CI 中强制：kernel 引用任何 module 类即失败。
 
-模块服务的接入走**组合根**：`GameBootstrap` 只注册 kernel 服务，`ModuleBootstrap`（`addons/mkit/modules/module_bootstrap.gd`）继承它并追加内置模块服务（combat、progression、quest、shop、dialogue、world、loot、death_loot），游戏模板默认用后者。同样，`EventService` 只提供通用总线，业务事件的类型常量与构造函数住在各模块的事件目录（`CombatEvents`、`QuestEvents`、`WorldEvents`、`DialogueEvents`、`ShopEvents`、`InventoryEvents`、`LootEvents`）。
+模块服务的接入走**显式模块组合**（见下文「模块组合与服务生命周期」）：游戏在 `GameBootstrap.modules` 中列出要用的模块 id，依赖自动补齐；kernel 的模块（core、effects、commands、scenes、pool、audio）由 `GameBootstrap` 自动登记，modules 层的模块（combat、progression、loot、death_loot、quest、shop、dialogue、world）由游戏在 `_register_modules()` 中调用 `MkitModules.register(catalog)` 登记。同样，`EventService` 只提供通用总线，业务事件的类型常量与构造函数住在各模块的事件目录（`CombatEvents`、`QuestEvents`、`WorldEvents`、`DialogueEvents`、`ShopEvents`、`InventoryEvents`、`LootEvents`）。
 
-当前可以通过继承 `ModuleBootstrap` 并在 `_build_services()` 中 `erase()` 某个服务来做到"运行时不注册该服务"。这不等同于物理删除模块源码：若要从 addon 中删掉 `shop/` 等模块目录，还需要同步删除 `Mkit` 对应访问器、`ModuleBootstrap` 对应注册行以及依赖该模块的源码/文档引用。当前没有运行时模块图加载器；内置模块服务由 `ModuleBootstrap` 显式组合。
+没有列出的模块不会创建服务，`Mkit` 门面访问它们时报错 `module '<id>' is not composed`。inventory、entity、ai、interaction、ui 只含类、不提供服务，无需组合，直接使用其类。
 
 ---
 
@@ -52,38 +52,73 @@ flowchart TB
 | 货币 | `Wallet` | 货币从普通 Dictionary 语义收敛为离散余额模型 |
 | 存档 scope | `SaveService.register_saveable_scope(...)` + `Saveable.get_save_scopes()` | 场景树扫描仍可用，scope provider 支持无完整场景树恢复 |
 
-当前没有运行时按拓扑装配模块的能力；`ModuleBootstrap` 显式列出内置服务。文档和代码不要把模块清单、自动发现、拓扑装配、event DSL、通用存档迁移框架或 ECS/component registry 写成当前能力。
+模块组合在启动时按依赖拓扑排序一次完成；不支持自动插件发现、动态加载、运行时增删模块或替换拥有的服务。文档和代码不要把自动发现、运行时模块图、event DSL、通用存档迁移框架或 ECS/component registry 写成当前能力。
 
 ---
 
 ## ServiceRegistry / Mkit 门面模式
 
-`ServiceRegistry` 是整个框架唯一的 autoload。`GameBootstrap.boot()` 注册 kernel 内置服务，`ModuleBootstrap.boot()` 在此之上追加内置模块服务。游戏/模块代码统一通过类型化门面 `Mkit` 获取内置服务（kernel 内部及自定义服务用 `ServiceRegistry.get_port`）：
+`ServiceRegistry` 是整个框架唯一的 autoload。游戏/模块代码统一通过类型化门面 `Mkit` 获取内置服务（kernel 内部及自定义服务用 `ServiceRegistry.get_port`）：
 
 ```gdscript
-# 获取服务；ModuleBootstrap 启动成功后内置服务保证存在
+# 获取已组合模块的服务；boot() 成功后组合内的服务保证存在
 var combat := Mkit.combat()
 var result := combat.resolve(req)
 
-# 检查服务是否存在
-if ServiceRegistry.get_port(SaveService.SERVICE_ID) != null:
-    var save := Mkit.save()
-
-# 注册自定义服务（在 GameBootstrap/ModuleBootstrap 子类中 override _build_services）
-func _build_services() -> Dictionary:
-    var services := super()
-    services["my_service"] = MyService.new()
-    return services
+# 可选使用某个模块：先判断，只在 boot() 完成后的运行期取用
+if ServiceRegistry.has_service(PoolService.SERVICE_ID):
+    var pool := Mkit.pool()
 ```
 
-`ServiceRegistry.register_service()` 只接受新 id；空 id、null service、重复 id 都会报错并返回 `false`。需要在测试或调试工具里有意替换已注册服务时，使用 `replace_service()`，不要依赖重复注册隐式覆盖。
+`ServiceRegistry.register_service()` 只接受新 id；空 id、null service、重复 id 都会报错并返回 `false`。它用于不被拥有的登记：场景节点自注册的服务（`UIManager` 的 `ui`、`DebugOverlay` 的 `debug`，它们在离开场景树时注销自己）与单元测试替身。`GameBootstrap` 组合出的服务归 `ServiceRegistry` 所有，运行期不能 `unregister_service()` 或 `replace_service()`；需要不同实现时，在启动前用 `ModuleCatalog.replace()` 换入。
 
-`GameBootstrap._ready()` 在启动时自动注册内置服务，顺序：
-1. `_register_kernel_services()` — 按 `_build_services()` 服务表创建并注册服务
-2. `_load_content()` — 将 `resource_databases` 加载进 ContentService
-3. `_validate_content()` — 校验所有 ContentDefinition 的合法性
-4. `_load_profile()` — 若存档文件存在则自动 load
-5. `_enter_initial_scene()` — 切换到 `initial_scene_path`（deferred）
+## 模块组合与服务生命周期
+
+### 模块与目录
+
+- `MkitModule`：静态声明 `id`、`requires`（必需依赖，先于本模块初始化）、`optional`（可选依赖，不加入组合、不参与排序）与 `services`（service_id → 服务类）。`create_services()` 只构造，不产生副作用。
+- `ModuleCatalog`：`add()` 登记，`replace()` 在启动前换入同一模块的实现（服务 id 集合相同、每个类相同或是子类、`requires` 不减少），`resolve()` 补齐依赖并排序：先放 core，再按 `modules` 列表顺序深度优先后序遍历，同一输入总是得到同一顺序。
+
+| 模块 | 服务 | requires | optional |
+|---|---|---|---|
+| core | events、content、random、ids、save、time、actions | — | effects |
+| effects | effects | — | pool |
+| commands | commands | — | — |
+| scenes | scenes | — | — |
+| pool | pool | — | — |
+| audio | audio | — | — |
+| combat、progression、loot、quest、shop、dialogue | 同名服务 | effects | — |
+| death_loot | death_loot | loot | — |
+| world | world | audio、loot、scenes | — |
+
+### 启动步骤（`GameBootstrap.boot()`，在 `_ready()` 中调用）
+
+| 步骤 | 失败条件 | 失败时 |
+|---|---|---|
+| PRECONDITION | 注册表不为空；`initial_scene_path` 不是存在的场景或就是启动节点所在的场景 | 不创建任何服务，已有登记不变 |
+| RESOLVE | 目录错误、未知模块、依赖成环；设置了初始场景却没有组合 scenes | 不创建任何服务 |
+| CREATE | 服务 id 冲突；创建结果与声明不符 | 释放已创建的 Node 服务，不调用钩子 |
+| REGISTER | `adopt_services()` 拒绝 | 同上 |
+| INITIALIZE | 按顺序调用 `_on_services_ready() -> Error`，返回值不是 `OK`（包括没有返回值） | `shutdown_owned_services()` |
+| CONTENT | `fail_on_content_errors` 下内容校验有错误 | 同上，不读档 |
+| PROFILE | `load_profile_on_boot` 为真且读档结果为 `blocked` | 同上，不请求进入 |
+| ENTRY | 初始场景的进入请求被拒绝 | 同上，启动场景保持为当前场景 |
+
+`boot()` 返回 true 表示服务全部就绪、内容有效、存档按配置处理完毕，并且初始场景的进入请求已被接受。**应用就绪**以初始场景确认进入为准：`SceneService` 发出 `scene_changed` 并打印 `[mkit] application ready: entered <path>`。已接受的进入请求之后发生的失败是致命错误，应用以退出码 1 退出。失败时 `failed_step`、`boot_errors` 记录失败步骤与全部原因。`save_path`、`save_backup_count` 在创建 SaveService 后立即应用，与是否读档无关。
+
+### 服务钩子（鸭子类型）
+
+| 钩子 | 何时调用 | 要求 |
+|---|---|---|
+| `_on_services_ready() -> Error` | 启动时按初始化顺序 | 跨服务的初始化放这里，不放 `_ready()`；必需依赖缺失返回 `ERR_UNCONFIGURED` |
+| `_services_shutdown_blocker() -> String` | 显式关闭前 | 只读；返回非空表示现在不能安全关闭（`SceneService`：原生切换已执行、无法撤回） |
+| `_on_services_stopping()` | 显式关闭第一阶段，全部服务仍可用 | 停止仍会使用服务的外部活动（`SceneService` 卸载它进入的业务场景） |
+| `_on_services_shutdown()` | 两条关闭路径，按初始化逆序 | 撤销订阅、信号连接、存档 scope、缓存的服务引用、进行中的动作与请求；任何状态下都能安全调用；不得假设节点仍在树中，不得调用可选依赖 |
+
+### 两条关闭路径
+
+- **显式关闭** `ServiceRegistry.shutdown_owned_services()`（启动回滚、测试、headless 入口）：先查询全部 blocker，有任何一个就整次拒绝、不改变状态；然后逆序 stopping、逆序 shutdown 钩子（期间全部服务仍登记），最后逆序注销并释放（Node `free()`，RefCounted 释放引用）。关闭期间所有权保护一直有效：重入关闭、`clear()`、`adopt_services()`、对拥有 id 的注销与替换都被拒绝，查找照常可用。调用方负责事先移除不是由 `SceneService` 进入、却仍在使用服务的节点。
+- **应用退出** `ServiceRegistry._exit_tree()`：引擎退出时当前场景先离开，之后只逆序调用 shutdown 钩子并丢弃引用，Node 服务随 `ServiceRegistry` 由引擎释放。
 
 ### 完整服务 ID 对照表
 
@@ -110,8 +145,8 @@ func _build_services() -> Dictionary:
 | `DeathLootService.SERVICE_ID`* | `"death_loot"` | `DeathLootService` | 敌人死亡事件到掉落规则的桥接 |
 | `UIManager.SERVICE_ID` | `"ui"` | `UIManager` | UIManager.open_screen 与 UI 生命周期；由场景中的 UIManager 自注册 |
 
-> `*` 是模块服务，由 `ModuleBootstrap` 注册。
-> `random`、`time`、`effects`、`combat`、`loot` 是 `RefCounted` 风格服务，不作为 `ServiceRegistry` 子节点加入场景树；大多数其他内置服务是 `Node` 并由 `GameBootstrap` 加到 `ServiceRegistry` 下。`ui` 不在 `GameBootstrap._build_services()` / `ModuleBootstrap` 中创建，通常由游戏场景里的 `UIManager` 节点自注册。
+> `*` 是 modules 层的模块服务，游戏在 `_register_modules()` 中登记 `MkitModules` 后才能组合。`IdService.SERVICE_ID`（`"ids"`，`IdService`，可持久化的实例 ID 序列）随 core 组合。
+> `random`、`ids`、`time`、`effects`、`combat`、`loot` 是 `RefCounted` 服务，不作为 `ServiceRegistry` 子节点加入场景树；其他内置服务是 `Node`，由 `ServiceRegistry.adopt_services()` 挂到 `ServiceRegistry` 下。`ui` 不由任何模块提供，由游戏场景里的 `UIManager` 节点自注册。
 
 ---
 
@@ -177,18 +212,23 @@ var health := get_node("/root/World/Player/Components/HealthComponent")  # 脆�
 
 ## 扩展 Bootstrap
 
-需要注册自定义服务时，继承 `ModuleBootstrap`（或只要 kernel 服务时继承 `GameBootstrap`）并 override `_build_services`：
+游戏的启动脚本是 `GameBootstrap` 的小子类：登记 modules 层的内置模块和游戏自己的模块，模块列表写在启动场景里。
 
 ```gdscript
-class_name MyBootstrap
-extends ModuleBootstrap
+extends GameBootstrap
 
-func _build_services() -> Dictionary:
-    var services := super()                    # 先拿内置服务表
-    services["my_service"] = MyCustomService.new()
-    return services
+func _register_modules(catalog: ModuleCatalog) -> void:
+    MkitModules.register(catalog)
+    catalog.add(MkitModule.define("my_game", ["combat", "scenes"], {
+        MyService.SERVICE_ID: MyService,
+    }))
+    # 需要不同实现时，在启动前按替换契约换入子类：
+    catalog.replace(MkitModule.define("combat", ["effects"], {CombatService.SERVICE_ID: MyCombat}))
 ```
 
-> 服务表有序：`super()` 的表在前，自定义服务追加在后注册。
+```text
+# bootstrap.tscn
+modules = PackedStringArray("my_game")   # combat、effects、scenes 自动补齐
+```
 
 > 当前限制、下一步路线和实现边界见 [roadmap.md](roadmap.md)；本文描述的是当前代码已实现的运行时形态。

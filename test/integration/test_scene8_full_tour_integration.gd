@@ -64,7 +64,7 @@ func after_each() -> void:
 # and ATTACK commands run a TimedAttackAction whose HitboxComponent overlaps the field
 # beast HurtboxComponent, feeding CombatService until the beast dies.
 func test_tc_int_scene8_00_command_hfsm_action_drives_combat_to_death() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -182,7 +182,7 @@ func test_tc_int_scene8_00_command_hfsm_action_drives_combat_to_death() -> void:
 # cooldown starts. TargetInRangeCondition now lives on the damage/burn effects, so an
 # out-of-range cast launches and pays cost but misses; CooldownReadyCondition blocks recasts.
 func test_tc_int_scene8_01_firebolt_pipeline_spends_mana_misses_range_and_burns() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -285,7 +285,7 @@ func test_tc_int_scene8_01_firebolt_pipeline_spends_mana_misses_range_and_burns(
 # when duration expires, and the elder dialogue exposes an ApplyStatModifierEffect
 # blessing that CombatService reads through StatsComponent.
 func test_tc_int_scene8_02_burn_ticks_logs_restores_stats_and_elder_blesses_attack() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -395,7 +395,7 @@ func test_tc_int_scene8_02_burn_ticks_logs_restores_stats_and_elder_blesses_atta
 # CombatService damage; unequipping restores both; and a Saveable round-trip on the controller
 # re-applies the equipped item and its modifier.
 func test_tc_int_scene8_03_field_blade_equip_boosts_attack_changes_damage_and_round_trips() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -477,7 +477,7 @@ func test_tc_int_scene8_03_field_blade_equip_boosts_attack_changes_damage_and_ro
 # EntityDefinition in live content, enters the field, and creates the beast through
 # EntitySpawner so identity, tags and base stats all come from data.
 func test_tc_int_scene8_04_field_beast_spawns_from_entity_definition() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -595,7 +595,7 @@ func test_tc_int_scene8_04_field_beast_spawns_from_entity_definition() -> void:
 
 
 func test_tc_int_scene8_05_enemy_ai_approaches_attacks_and_damages_player() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -669,7 +669,7 @@ func test_tc_int_scene8_05_enemy_ai_approaches_attacks_and_damages_player() -> v
 
 
 func test_tc_int_scene8_06_trial_cave_run_rooms_rewards_and_upgrade() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -806,7 +806,7 @@ func test_tc_int_scene8_06_trial_cave_run_rooms_rewards_and_upgrade() -> void:
 
 
 func test_tc_int_scene8_07_save_manager_round_trips_player_components_and_scopes() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -902,7 +902,7 @@ func test_tc_int_scene8_07_save_manager_round_trips_player_components_and_scopes
 
 
 func test_tc_int_scene8_09_presentation_tools_spawn_feedback_reuse_pool_and_debug_runtime() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -1057,7 +1057,7 @@ func test_tc_int_scene8_09_presentation_tools_spawn_feedback_reuse_pool_and_debu
 
 
 func test_tc_int_scene8_10_interaction_manual_quest_and_dash() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -1144,7 +1144,7 @@ func test_tc_int_scene8_10_interaction_manual_quest_and_dash() -> void:
 
 
 func test_tc_int_scene8_11_trial_cave_shortcuts_close_room_without_zone_mismatch() -> void:
-	var bootstrap := ModuleBootstrap.new()
+	var bootstrap := _make_demo_bootstrap()
 	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
 	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
 	add_child_autofree(bootstrap)
@@ -1285,3 +1285,14 @@ func _reward_options_have(options: Array[RewardOption], reward_id: String) -> bo
 		if option.reward_id == reward_id:
 			return true
 	return false
+
+
+# Composes like game/bootstrap.tscn: every built-in module, with the demo's embedded router in `scenes`.
+func _make_demo_bootstrap() -> IntTestHelpers.ModulesBootstrap:
+	var bootstrap := IntTestHelpers.make_bootstrap()
+	bootstrap.replacements = [
+		IntTestHelpers.module_with(
+			"scenes", SceneService.SERVICE_ID, preload("res://game/embedded_scene_router.gd")
+		)
+	]
+	return bootstrap

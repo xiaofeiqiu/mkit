@@ -11,73 +11,63 @@
 | Advanced path | 只知道目标 id，或有前摇、持续、取消、统一 effect 链 | `CommandService.dispatch()`；`GameAction` + `ActionService` |
 
 > 当前实现：游戏/模块代码统一走 `Mkit.xxx()`；kernel 内部和自定义服务使用 `ServiceRegistry.get_port(XxxService.SERVICE_ID)`。
-> `ServiceRegistry` 是唯一 autoload，`GameBootstrap` 在启动时把所有内置服务注册进它。
+> `ServiceRegistry` 是唯一 autoload，`GameBootstrap` 在启动时把 `modules` 列出的模块（依赖自动补齐）组合出的服务交给它拥有。
 
 ---
 
 ## P0-1：Runtime Bootstrap
 
 **触发点：** `GameBootstrap._ready()`
-**涉及系统：** `GameBootstrap`、`ServiceRegistry`、`ContentService`、`AudioService`、`SaveService`、`SceneService`
-**输出：** 所有服务在线，内容已注册，内容驱动的服务配置已应用，存档已加载，初始场景已切换
+**涉及系统：** `GameBootstrap`、`ModuleCatalog`、`ServiceRegistry`、`ContentService`、`AudioService`、`SaveService`、`SceneService`
+**输出：** 组合内的服务全部初始化，内容已注册并校验，存档按配置处理，初始场景的进入请求已被接受；确认进入后应用就绪
 
 ### 流程
 
 ```mermaid
 sequenceDiagram
     participant GB as GameBootstrap
+    participant MC as ModuleCatalog
     participant SR as ServiceRegistry
     participant CS as ContentService
-    participant AS as AudioService
     participant SS as SaveService
     participant SC as SceneService
 
     Note over GB: _ready() 自动调用 boot()
-    GB->>SR: register_service("events", EventService)
-    GB->>SR: register_service("content", ContentService)
-    GB->>SR: register_service("actions", ActionService)
-    GB->>SR: ... (所有内置服务)
-    Note over SR: [mkit 内部] 服务表建立完毕
-    GB->>CS: load_database(db) × N
-    CS->>CS: register_resource(def) per entry
-    GB->>AS: register_audio_definitions(AudioDefinition[])
-    GB->>CS: validate_all()
-    CS-->>GB: ContentValidationResult
-    Note over GB: 若 result.success == false → push_error
-    GB->>SS: load_game(root) 若存档文件存在
-    SS-->>GB: load_completed
-    GB->>SC: change_scene(initial_scene_path)  [call_deferred]
-    Note over SC: [mkit 内部] 场景切换完成
+    GB->>SR: 前置检查：注册表必须为空
+    GB->>MC: KernelModules.register() + _register_modules()
+    GB->>MC: resolve(modules)：补齐依赖、拓扑排序
+    GB->>GB: 按顺序 create_services()，检查与声明一致
+    GB->>SR: adopt_services(有序服务表)：登记并取得所有权
+    GB->>GB: 按顺序 _on_services_ready() -> Error
+    GB->>CS: load_database(db) × N，validate_all()
+    GB->>SS: load_game(root)（load_profile_on_boot 且有存档时）
+    GB->>SC: change_scene(initial_scene_path, true)
+    Note over SC: 下一次空闲时 change_scene_to_node()
+    SC->>SC: SceneTree.scene_changed 确认进入
+    Note over SC: scene_changed + "[mkit] application ready"
 ```
+
+任一步失败时 `boot()` 返回 false，`failed_step` / `boot_errors` 报告失败步骤与原因；从初始化开始的失败会调用 `ServiceRegistry.shutdown_owned_services()`，本次启动不留下任何服务。
 
 ### 关键代码
 
 ```gdscript
-# 最小 Bootstrap 场景脚本（无需修改，Inspector 配置即可）
-# 节点：Node → 挂 GameBootstrap script
-# Inspector：
+# 启动脚本：登记 modules 层的内置模块（kernel 模块自动登记）
+extends GameBootstrap
+
+func _register_modules(catalog: ModuleCatalog) -> void:
+    MkitModules.register(catalog)
+    catalog.add(MkitModule.define("my_game", ["combat"], {"my_game": MyGameService}))
+
+# 启动场景（Inspector）：
+#   modules = ["my_game", "scenes"]
 #   resource_databases = [res://game/content/content_db.tres]
 #   initial_scene_path = "res://game/scenes/main.tscn"
 #   save_path = ""  # 留空使用 SaveService 默认 user://save.json
-
-# 验证内容入库（在任意节点的 _ready 中）
-func _ready() -> void:
-    var content := Mkit.content()
-    print("Registered abilities: ", content.get_all_by_type("AbilityDefinition"))
+#   load_profile_on_boot = true
 ```
 
-```gdscript
-# 自定义服务注册（继承 GameBootstrap，override _build_services）
-class_name MyBootstrap
-extends GameBootstrap
-
-func _build_services() -> Dictionary:
-    var services := super()    # 先拿内置服务表
-    services["my_game"] = MyGameService.new()
-    return services
-```
-
-> `UIManager` 不由 `GameBootstrap._build_services()` / `ModuleBootstrap` 创建；场景中存在 `UIManager` 节点时，它会自注册 `"ui"` 服务。
+> `UIManager` 不由任何模块创建；场景中存在 `UIManager` 节点时，它在进入场景树时自注册 `"ui"` 服务，离开时注销。
 
 ### 相关文档
 

@@ -28,6 +28,9 @@ func before_each() -> void:
 	add_child_autofree(content)
 	ServiceRegistry.register_service("content", content)
 	ServiceRegistry.register_service("effects", EffectService.new())
+	var events := EventService.new()
+	add_child_autofree(events)
+	ServiceRegistry.register_service("events", events)
 
 
 func after_each() -> void:

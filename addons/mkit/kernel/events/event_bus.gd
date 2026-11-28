@@ -6,6 +6,7 @@ extends RefCounted
 
 ## Wildcard subscription key; it cannot be published as a simulation event type.
 const ANY_EVENT: String = "*"
+## Reserved top-level key injected only by simulation publication.
 const _SIM_TIME_KEY: String = "sim_time_ms"
 
 class Registration:

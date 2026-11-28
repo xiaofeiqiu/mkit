@@ -8,6 +8,8 @@ allowed but must be listed.
 
 ### Breaking
 
+- SimulationClock owns an integer-millisecond indexed task heap, nested cancellation scopes, and pause revisions. RealtimeDriver obtains one exclusive binding and translates accepted frame time to the same clock advance path; no frame-time debt or shared simulation service is introduced.
+
 - Application EventService delegates to EventBus. Registration snapshots cover both precise and wildcard groups before notification; retired registrations cannot rejoin the active publication. Registry shutdown and clear refuse active synchronous event publication, including nesting. Shutdown permanently closes the adapter. Simulation events use local clock/IDs, finite acyclic value payloads and isolated observer snapshots; they do not publish on the application bus.
 
 - `TimeService.get_unix_time()` is removed. Use core `WallClock` (`Mkit.wall_clock().now_unix()`) for real Unix seconds; test overrides accept a nonnegative integer, a valid zero-argument Callable, or null. A bad dynamic value returns -1 and reports an error, never silently falls back to system time. `DomainEvent.create_at()` and `GameCommand.create_at()` accept explicit metadata without reading ticks; application factories keep their existing behavior.

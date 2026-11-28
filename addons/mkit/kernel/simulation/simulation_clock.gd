@@ -4,7 +4,9 @@ extends RefCounted
 ## real-time advancement use the same execution path. No scene tree or global time.
 ## The simulation owner must explicitly close its clock to release captured callbacks.
 
+## Largest representable logical millisecond, task ID and sequence counter.
 const _MAX_INT: int = 9223372036854775807
+## Reserved sticky fault pause reason; callers cannot remove it.
 const _FAULT: StringName = &"fault"
 
 class TaskRecord:

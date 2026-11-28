@@ -105,7 +105,7 @@ addons/mkit/
     services/         # ServiceRegistry, TimeService, WallClock, RandomService,
                       # SceneService, PoolService, AudioService
     events/           # DomainEvent, EventService, EventBus
-    simulation/       # Simulation, SimulationClock, TaskScope, TaskHandle
+    simulation/       # Simulation, SimulationClock, TaskScope, TaskHandle, RealtimeDriver
     commands/         # GameCommand, CommandService, CommandReceiver, BuiltinCommands
     context/          # GameplayContext, Blackboard, ActionContext
     registry/         # ContentDefinition, ContentService, ResourceDatabase

@@ -212,3 +212,38 @@ func test_indexed_heap_matches_reference_order_after_cancellations() -> void:
 	assert_eq(clock.next_due_ms(), -1)
 	assert_eq(clock.root_scope.pending_count(), 0)
 	clock._close()
+
+
+func test_periodic_overflow_retires_task_without_wrapping_due_time() -> void:
+	var clock := SimulationClock.new()
+	var log: Array[int] = []
+	var handle := clock.every(9223372036854775807, func() -> void: log.append(clock.now_ms), 1)
+	assert_eq(clock.advance(1), 1)
+	assert_push_error("SimulationClock: periodic due time or queue sequence overflow")
+	assert_eq(log, [1] as Array[int])
+	assert_false(handle.is_pending())
+	assert_eq(clock.next_due_ms(), -1)
+	clock._close()
+
+
+func test_scope_cancellation_removes_callback_owner_and_weak_child_links() -> void:
+	var clock := SimulationClock.new()
+	var parent := clock.root_scope.child()
+	var child := parent.child()
+	var child_ref := weakref(child) as WeakRef
+	var owner := RefCounted.new()
+	var owner_ref := weakref(owner) as WeakRef
+	clock.after(100, _hold.bind(owner), child)
+	owner = null
+	child = null
+	assert_not_null(owner_ref.get_ref())
+	assert_not_null(child_ref.get_ref())
+	parent.cancel()
+	assert_null(owner_ref.get_ref())
+	assert_null(child_ref.get_ref())
+	assert_eq(clock.root_scope.pending_count(), 0)
+	clock._close()
+
+
+func _hold(_owner: RefCounted) -> void:
+	pass

@@ -158,7 +158,7 @@ func _initialize_abilities(entity: EntityRoot, definition: EntityDefinition) -> 
 			return false
 		if not abilities.register_ability(ability_id):
 			return false
-		if not abilities.can_grant_initial_abilities():
+		if not abilities.can_grant_initial_abilities() or not abilities.has_ability(ability_id):
 			entity.fail_runtime_initialization("definition_ability_grant_interrupted: " + ability_id)
 			return false
 	return entity.is_runtime_initializing() and abilities.can_grant_initial_abilities()

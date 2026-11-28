@@ -129,7 +129,7 @@ func finalize_runtime() -> bool:
 	_finalizing = true
 	_operation_depth += 1
 	_machine_required = _requires_state_machine()
-	var configured := _configure_state_machine()
+	var configured := is_runtime_initializing() and _configure_state_machine()
 	var machine_ready := (
 		(_machine == null and not _machine_required)
 		or (_machine != null and _machine.can_accept_command())
@@ -158,7 +158,7 @@ func finalize_runtime() -> bool:
 
 ## 仅在派生配置 hook 内安装并启动机器；机器必须属于当前实体。
 func start_state_machine(machine: StateMachine, initial_path: String, ctx: Dictionary = {}) -> bool:
-	if not _finalizing or _runtime_phase != _RuntimePhase.INITIALIZING or _machine != null:
+	if not _finalizing or not is_runtime_initializing() or _machine != null:
 		return false
 	if machine == null or machine.owner != self:
 		return false

@@ -9,6 +9,13 @@ class StubContent:
 		return _defs.get(id, null)
 
 
+class TestEntity extends EntityRoot:
+	var cast_feedback_finishes: int = 0
+
+	func on_cast_action_finished(_action: CastAction) -> void:
+		cast_feedback_finishes += 1
+
+
 class TestPool extends ResourcePoolComponent:
 	var reject_spend: bool = false
 	var spend_attempts: int = 0
@@ -58,7 +65,7 @@ var ctrl: AbilityController
 var content: StubContent
 var actions: ActionService
 var time: TimeService
-var entity: EntityRoot
+var entity: TestEntity
 var pool: TestPool
 var ctx: GameplayContext
 
@@ -81,8 +88,8 @@ func before_each() -> void:
 	ctx.source = entity
 
 
-func _make_entity_root() -> EntityRoot:
-	var entity_root := EntityRoot.new()
+func _make_entity_root() -> TestEntity:
+	var entity_root := TestEntity.new()
 	entity_root.name = "AbilityEntity"
 	var identity := EntityIdentity.new()
 	identity.name = "EntityIdentity"
@@ -543,6 +550,10 @@ func _assert_resource_spent_closure(duration: float) -> void:
 	var probe := _attach_completion_probe()
 	var trace: Array[String] = []
 	var accepted_actions: Array[GameAction] = []
+	var start_effect := CompletionEffect.new()
+	start_effect.effect_id = "probe.cast.start"
+	var cancel_effect := CompletionEffect.new()
+	cancel_effect.effect_id = "probe.cast.cancel"
 	pool.resource_changed.connect(func(_id, _value, _max): trace.append("changed"))
 	pool.resource_spent.connect(func(_id, _amount):
 		trace.append("spent")
@@ -550,7 +561,10 @@ func _assert_resource_spent_closure(duration: float) -> void:
 	)
 	ctrl.ability_cast_started.connect(func(_id):
 		trace.append("accepted")
-		accepted_actions.append(ctrl.active_cast_actions[0])
+		var action := ctrl.active_cast_actions[0]
+		accepted_actions.append(action)
+		action.on_start_effects = [start_effect]
+		action.on_cancel_effects = [cancel_effect]
 	)
 	ctrl.ability_failed.connect(func(_id, _reason): trace.append("cancelled"))
 	watch_signals(pool)
@@ -576,6 +590,9 @@ func _assert_resource_spent_closure(duration: float) -> void:
 		assert_eq(action.cancelled.get_connections().size(), 0)
 	actions._process(1.0)
 	_assert_no_cast_completion(probe)
+	assert_eq(start_effect.calls, 0)
+	assert_eq(cancel_effect.calls, 0)
+	assert_eq(entity.cast_feedback_finishes, 0)
 	assert_eq(actions.active_actions.size(), 0)
 
 
@@ -584,11 +601,14 @@ func test_runner_action_started_controller_close_cancels_actual_start() -> void:
 	var probe := _attach_completion_probe()
 	var started: Array[GameAction] = []
 	var trace: Array[String] = []
+	var cancel_effect := CompletionEffect.new()
+	cancel_effect.effect_id = "probe.cast.cancel_started"
 	pool.resource_spent.connect(func(_id, _amount): trace.append("spent"))
 	ctrl.ability_cast_started.connect(func(_id): trace.append("accepted"))
 	actions.action_started.connect(func(action: GameAction):
 		trace.append("runner_started")
 		started.append(action)
+		action.on_cancel_effects = [cancel_effect]
 		ctrl.close_casts()
 	)
 	ctrl.ability_failed.connect(func(_id, _reason): trace.append("cast_cancelled"))
@@ -614,5 +634,7 @@ func test_runner_action_started_controller_close_cancels_actual_start() -> void:
 		assert_eq(action.cancelled.get_connections().size(), 0)
 		assert_eq(action.elapsed, 0.0)
 	_assert_no_cast_completion(probe)
+	assert_eq(entity.cast_feedback_finishes, 1)
+	assert_eq(cancel_effect.calls, 1)
 	assert_eq(actions.active_actions.size(), 0)
 	assert_signal_not_emitted(actions, "action_completed")

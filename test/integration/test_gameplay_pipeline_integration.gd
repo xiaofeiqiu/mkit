@@ -153,6 +153,11 @@ class PipelineCastState:
 
 
 class PipelineEntity extends EntityRoot:
+	var cast_feedback_finishes: int = 0
+
+	func on_cast_action_finished(_action: CastAction) -> void:
+		cast_feedback_finishes += 1
+
 	func _requires_state_machine() -> bool:
 		return true
 
@@ -578,7 +583,7 @@ class DestroyTargetEffect extends GameEffect:
 
 func test_same_runner_pass_health_death_cancels_cast_before_update() -> void:
 	_boot_gameplay()
-	var victim := _make_player(["ability.int.grant"])
+	var victim := _make_player(["ability.int.grant"]) as PipelineEntity
 	var health := victim.get_component("HealthComponent") as HealthComponent
 	health.destroy_on_death = true
 	var abilities := victim.get_controller("AbilityController") as AbilityController
@@ -606,6 +611,9 @@ func test_same_runner_pass_health_death_cancels_cast_before_update() -> void:
 	assert_true(abilities.cast("ability.int.grant", GameplayContext.new().with_source(victim)))
 	assert_eq(abilities.active_cast_actions.size(), 1)
 	var b := abilities.active_cast_actions[0]
+	var cancel_effect := ProbeEffect.new()
+	cancel_effect.effect_id = "probe.cast_cancel"
+	b.on_cancel_effects = [cancel_effect]
 	var c := CompleteOnUpdate.new()
 	var survive_effect := ProbeEffect.new()
 	survive_effect.effect_id = "probe.survivor"
@@ -636,7 +644,9 @@ func test_same_runner_pass_health_death_cancels_cast_before_update() -> void:
 	var effects_seen: Array[String] = []
 	for result in effect_service.recent_results:
 		effects_seen.append(result.effect_id)
-	assert_eq(effects_seen, ["probe.lethal", "probe.survivor"])
+	assert_eq(effects_seen, ["probe.lethal", "probe.cast_cancel", "probe.survivor"])
+	assert_eq(victim.cast_feedback_finishes, 1)
+	assert_eq(cancel_effect.calls, ["probe.cast_cancel"])
 	assert_signal_emit_count(actions, "action_cancelled", 1)
 	assert_signal_emit_count(actions, "action_completed", 2)
 	assert_eq(abilities.active_cast_actions.size(), 0)
@@ -646,5 +656,6 @@ func test_same_runner_pass_health_death_cancels_cast_before_update() -> void:
 	assert_eq(actions.active_actions.size(), 0)
 	await get_tree().process_frame
 	actions._process(0.5)
+	assert_eq(cancel_effect.calls, ["probe.cast_cancel"])
 	assert_signal_emit_count(actions, "action_cancelled", 1)
 	assert_signal_emit_count(actions, "action_completed", 2)

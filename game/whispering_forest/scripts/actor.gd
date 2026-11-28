@@ -44,9 +44,6 @@ func setup(kind: String, at: Vector2, hp: float, game: Node, is_elite: bool = fa
 	identity_node.name = "EntityIdentity"
 	identity_node.entity_id = "wf.%s.%d" % [kind,get_instance_id()]
 	add_child(identity_node)
-	var machine := Fsm.new()
-	machine.name = "StateMachine"
-	add_child(machine)
 	var components := Node.new()
 	components.name = "Components"
 	add_child(components)

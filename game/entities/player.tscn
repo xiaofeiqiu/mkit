@@ -1,14 +1,8 @@
-[gd_scene load_steps=29 format=3]
+[gd_scene load_steps=22 format=3]
 
-[ext_resource type="Script" path="res://addons/mkit/kernel/entity/entity_root.gd" id="1_root"]
+[ext_resource type="Script" path="res://game/entities/player_entity.gd" id="1_root"]
 [ext_resource type="Script" path="res://addons/mkit/kernel/entity/entity_identity.gd" id="2_identity"]
 [ext_resource type="Script" path="res://addons/mkit/kernel/commands/command_receiver.gd" id="3_recv"]
-[ext_resource type="Script" path="res://addons/mkit/kernel/state_machine/hfsm.gd" id="4_sm"]
-[ext_resource type="Script" path="res://addons/mkit/kernel/state_machine/hfsm_state.gd" id="5_state"]
-[ext_resource type="Script" path="res://game/entities/states/player_idle_state.gd" id="6_idle"]
-[ext_resource type="Script" path="res://game/entities/states/player_move_state.gd" id="7_move"]
-[ext_resource type="Script" path="res://game/entities/states/player_attack_state.gd" id="8_attack"]
-[ext_resource type="Script" path="res://game/entities/states/player_cast_ability_state.gd" id="9_cast"]
 [ext_resource type="Script" path="res://addons/mkit/modules/combat/stats/stats_component.gd" id="10_stats"]
 [ext_resource type="Script" path="res://addons/mkit/modules/combat/health/health_component.gd" id="11_health"]
 [ext_resource type="Script" path="res://addons/mkit/modules/combat/hitbox_component.gd" id="12_hitbox"]
@@ -19,7 +13,6 @@
 [ext_resource type="Script" path="res://addons/mkit/modules/inventory/inventory_controller.gd" id="17_inv"]
 [ext_resource type="Script" path="res://addons/mkit/modules/inventory/equipment_controller.gd" id="18_equip"]
 [ext_resource type="Script" path="res://addons/mkit/modules/combat/hurtbox_component.gd" id="19_hurtbox"]
-[ext_resource type="Script" path="res://game/entities/states/player_dash_state.gd" id="20_dash"]
 [ext_resource type="Script" path="res://addons/mkit/modules/interaction/interaction_component.gd" id="21_interaction"]
 [ext_resource type="Script" path="res://addons/mkit/modules/progression/experience_component.gd" id="22_exp"]
 [ext_resource type="Script" path="res://addons/mkit/modules/progression/experience_curve.gd" id="23_curve"]
@@ -56,34 +49,6 @@ receiver_id = "player_001"
 script = ExtResource("24_save_agent")
 entity_id = "player_001"
 scene_path = "res://game/entities/player.tscn"
-
-[node name="StateMachine" type="Node" parent="."]
-script = ExtResource("4_sm")
-initial_state_path = "Player/Idle"
-
-[node name="Player" type="Node" parent="StateMachine"]
-script = ExtResource("5_state")
-state_id = "Player"
-
-[node name="Idle" type="Node" parent="StateMachine/Player"]
-script = ExtResource("6_idle")
-state_id = "Idle"
-
-[node name="Move" type="Node" parent="StateMachine/Player"]
-script = ExtResource("7_move")
-state_id = "Move"
-
-[node name="Attack" type="Node" parent="StateMachine/Player"]
-script = ExtResource("8_attack")
-state_id = "Attack"
-
-[node name="CastAbility" type="Node" parent="StateMachine/Player"]
-script = ExtResource("9_cast")
-state_id = "CastAbility"
-
-[node name="Dash" type="Node" parent="StateMachine/Player"]
-script = ExtResource("20_dash")
-state_id = "Dash"
 
 [node name="Components" type="Node2D" parent="."]
 

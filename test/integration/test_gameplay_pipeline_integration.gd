@@ -73,7 +73,7 @@ class TraceEventEffect:
 
 
 class PipelineIdleState:
-	extends HfsmState
+	extends State
 	var transition_trace: Array[String] = []
 
 	func enter(_context: Dictionary = {}) -> void:
@@ -85,8 +85,8 @@ class PipelineIdleState:
 	func handle_command(command: GameCommand) -> bool:
 		if command.command_type != BuiltinCommands.CAST_ABILITY:
 			return false
-		var gameplay_context := GameplayContext.from_command(command, owner_entity)
-		var action_context := ActionContext.from_command(command, owner_entity)
+		var gameplay_context := GameplayContext.from_command(command, (owner as Node))
+		var action_context := ActionContext.from_command(command, (owner as Node))
 		blackboard.set_value("last_command_type", command.command_type)
 		blackboard.set_value("payload_marker", str(command.payload.get("marker", "")))
 		blackboard.set_value(
@@ -101,7 +101,7 @@ class PipelineIdleState:
 
 
 class PipelineCastState:
-	extends HfsmState
+	extends State
 	var transition_trace: Array[String] = []
 
 	func enter(context: Dictionary = {}) -> void:
@@ -111,15 +111,15 @@ class PipelineCastState:
 			blackboard.set_value("last_cast_result", false)
 			blackboard.set_value("last_cast_failure", "missing_command")
 			return
-		var gameplay_context := GameplayContext.from_command(command, owner_entity)
-		var action_context := ActionContext.from_command(command, owner_entity)
+		var gameplay_context := GameplayContext.from_command(command, (owner as Node))
+		var action_context := ActionContext.from_command(command, (owner as Node))
 		var ability_id := str(gameplay_context.get_payload_value("ability_id", ""))
 		blackboard.set_value("cast_context_ability_id", ability_id)
 		blackboard.set_value(
 			"cast_action_context_trace_id", str(action_context.get_payload_value("trace_id", ""))
 		)
 		var abilities := (
-			owner_entity.get_node_or_null("Controllers/AbilityController") as AbilityController
+			(owner as Node).get_node_or_null("Controllers/AbilityController") as AbilityController
 		)
 		if abilities == null:
 			blackboard.set_value("last_cast_result", false)
@@ -134,6 +134,14 @@ class PipelineCastState:
 
 	func exit(_context: Dictionary = {}) -> void:
 		transition_trace.append("exit:cast")
+		var root := owner as EntityRoot
+		if root != null:
+			var abilities := root.get_controller("AbilityController") as AbilityController
+			if is_instance_valid(abilities):
+				if abilities.ability_cast_finished.is_connected(_on_ability_cast_finished):
+					abilities.ability_cast_finished.disconnect(_on_ability_cast_finished)
+				if abilities.ability_failed.is_connected(_on_ability_failed):
+					abilities.ability_failed.disconnect(_on_ability_failed)
 
 	func _on_ability_cast_finished(ability_id: String) -> void:
 		blackboard.set_value("last_finished_ability_id", ability_id)
@@ -142,6 +150,30 @@ class PipelineCastState:
 	func _on_ability_failed(ability_id: String, reason: String) -> void:
 		blackboard.set_value("last_failed_ability_id", ability_id)
 		blackboard.set_value("last_cast_failure", reason)
+
+
+class PipelineEntity extends EntityRoot:
+	var cast_feedback_finishes: int = 0
+
+	func on_cast_action_finished(_action: CastAction) -> void:
+		cast_feedback_finishes += 1
+
+	func _requires_state_machine() -> bool:
+		return true
+
+	func _configure_state_machine() -> bool:
+		var trace: Array[String] = []
+		var sm := StateMachine.new(self)
+		var idle := PipelineIdleState.new("idle")
+		idle.transition_trace = trace
+		var cast := PipelineCastState.new("cast")
+		cast.transition_trace = trace
+		return sm.add_state(State.new("root", "idle")) and sm.add_state(idle, "root") and sm.add_state(cast, "root") and start_state_machine(sm, "root/idle")
+
+	func _on_runtime_stopping() -> void:
+		var abilities := get_controller("AbilityController") as AbilityController
+		if is_instance_valid(abilities):
+			abilities.close_casts()
 
 
 func after_each() -> void:
@@ -156,7 +188,7 @@ func test_tc_int_game_01_command_to_ability_to_inventory_event() -> void:
 	var actions := ServiceRegistry.get_port("actions") as ActionService
 	var events := ServiceRegistry.get_port("events") as EventService
 	var receiver := player.get_node("CommandReceiver") as CommandReceiver
-	var state_machine := player.get_node("StateMachine") as Hfsm
+	var state_machine := player.get_state_machine()
 	var abilities := player.get_node("Controllers/AbilityController") as AbilityController
 	var inventory := player.get_node("Controllers/InventoryController") as InventoryController
 	var resources := player.get_node("Components/ResourcePoolComponent") as ResourcePoolComponent
@@ -228,7 +260,7 @@ func test_tc_int_game_02_failed_condition_blocks_effects_and_emits_failure() -> 
 	var abilities := player.get_node("Controllers/AbilityController") as AbilityController
 	var inventory := player.get_node("Controllers/InventoryController") as InventoryController
 	var resources := player.get_node("Components/ResourcePoolComponent") as ResourcePoolComponent
-	var state_machine := player.get_node("StateMachine") as Hfsm
+	var state_machine := player.get_state_machine()
 
 	watch_signals(router)
 	watch_signals(actions)
@@ -340,7 +372,7 @@ func test_tc_int_game_05_command_payload_context_blackboard_effect_event_trace()
 	var actions := ServiceRegistry.get_port("actions") as ActionService
 	var effects := ServiceRegistry.get_port("effects") as EffectService
 	var events := ServiceRegistry.get_port("events") as EventService
-	var state_machine := player.get_node("StateMachine") as Hfsm
+	var state_machine := player.get_state_machine()
 
 	var command := GameCommand.create(
 		BuiltinCommands.CAST_ABILITY,
@@ -478,8 +510,8 @@ func _make_database() -> ResourceDatabase:
 	return IntTestHelpers.make_resource_database("gameplay_int", resources)
 
 
-func _make_player(ability_ids: Array[String]) -> Node:
-	var player := IntTestHelpers.make_entity("Player", "player.int", [], "neutral")
+func _make_player(ability_ids: Array[String]) -> EntityRoot:
+	var player := IntTestHelpers.make_entity("Player", "player.int", [], "neutral", PipelineEntity.new())
 	player.name = "Player"
 	IntTestHelpers.assign_owner(player, player)
 	var stats := player.get_node("Components/StatsComponent") as StatsComponent
@@ -504,22 +536,6 @@ func _make_player(ability_ids: Array[String]) -> Node:
 	receiver.receiver_id = "player.int"
 	receiver.auto_register = false
 
-	var trace: Array[String] = []
-	var root_state := player.get_node("StateMachine/Root") as HfsmState
-	var existing_idle := root_state.get_node_or_null("Idle") as HfsmState
-	if existing_idle != null:
-		root_state.remove_child(existing_idle)
-		existing_idle.queue_free()
-	var idle := PipelineIdleState.new()
-	idle.name = "Idle"
-	idle.state_id = "idle"
-	idle.transition_trace = trace
-	root_state.add_child(idle)
-	if root_state.get_node_or_null("Cast") == null:
-		var cast := PipelineCastState.new()
-		cast.state_id = "cast"
-		cast.transition_trace = trace
-		root_state.add_child(cast)
 	var resources := player.get_node("Components") as Node
 	if resources != null:
 		var resource_pool := resources.get_node_or_null("ResourcePoolComponent") as ResourcePoolComponent
@@ -535,8 +551,8 @@ func _make_player(ability_ids: Array[String]) -> Node:
 	IntTestHelpers.add_equipment_controller(player)
 	IntTestHelpers.add_animation_player(player)
 	IntTestHelpers.assign_owner(player, player)
-	(ServiceRegistry.get_port("commands") as CommandService).register_receiver("player.int", receiver)
 	add_child_autofree(player)
+	assert_true((ServiceRegistry.get_port("commands") as CommandService).register_receiver("player.int", receiver))
 	return player
 
 
@@ -551,3 +567,95 @@ func _find_event(events: EventService, event_type: String) -> DomainEvent:
 		if event.event_type == event_type:
 			return event
 	return null
+
+
+class CompleteOnUpdate extends GameAction:
+	func _on_update(_delta: float) -> void:
+		complete()
+
+
+class DestroyTargetEffect extends GameEffect:
+	func _apply_impl(context: GameplayContext) -> EffectResult:
+		var health := EntityContract.get_component(context.target, "HealthComponent") as HealthComponent
+		health.die(context.source)
+		return EffectResult.ok(effect_id)
+
+
+func test_same_runner_pass_health_death_cancels_cast_before_update() -> void:
+	_boot_gameplay()
+	var victim := _make_player(["ability.int.grant"]) as PipelineEntity
+	var health := victim.get_component("HealthComponent") as HealthComponent
+	health.destroy_on_death = true
+	var abilities := victim.get_controller("AbilityController") as AbilityController
+	var inventory := victim.get_controller("InventoryController") as InventoryController
+	var resources := victim.get_component("ResourcePoolComponent") as ResourcePoolComponent
+	var actions := ServiceRegistry.get_port("actions") as ActionService
+	var effect_service := ServiceRegistry.get_port("effects") as EffectService
+	var killer := IntTestHelpers.make_entity("Killer", "killer.int")
+	add_child_autofree(killer)
+	var survivor := IntTestHelpers.make_entity("Survivor", "survivor.int")
+	add_child_autofree(survivor)
+
+	var a := CompleteOnUpdate.new()
+	var lethal := DestroyTargetEffect.new()
+	lethal.effect_id = "probe.lethal"
+	a.on_complete_effects = [lethal]
+	var a_ctx := ActionContext.new()
+	a_ctx.source = killer
+	a_ctx.target = victim
+	assert_eq(actions.start_action(a, a_ctx), a)
+	watch_signals(abilities)
+	watch_signals(resources)
+	watch_signals(actions)
+	watch_signals(health)
+	assert_true(abilities.cast("ability.int.grant", GameplayContext.new().with_source(victim)))
+	assert_eq(abilities.active_cast_actions.size(), 1)
+	var b := abilities.active_cast_actions[0]
+	var cancel_effect := ProbeEffect.new()
+	cancel_effect.effect_id = "probe.cast_cancel"
+	b.on_cancel_effects = [cancel_effect]
+	var c := CompleteOnUpdate.new()
+	var survive_effect := ProbeEffect.new()
+	survive_effect.effect_id = "probe.survivor"
+	c.on_complete_effects = [survive_effect]
+	var c_ctx := ActionContext.new()
+	c_ctx.source = survivor
+	assert_eq(actions.start_action(c, c_ctx), c)
+	var before := inventory.to_save_data()
+	# No await or frame boundary: B is still a valid in-tree object when A kills it.
+	actions._process(0.5)
+	assert_true(health.dead)
+	assert_true(victim.is_inside_tree())
+	assert_true(victim.is_queued_for_deletion())
+	assert_signal_emit_count(health, "died", 1)
+	assert_true(a.finished)
+	assert_true(c.finished)
+	assert_eq(survive_effect.calls, ["probe.survivor"])
+	assert_true(b.cancelled_flag)
+	assert_false(b.finished)
+	assert_eq(b.elapsed, 0.0, "B must not enter update at all")
+	assert_eq(resources.get_current("mana"), 18.0)
+	assert_signal_emit_count(resources, "resource_spent", 1)
+	assert_signal_emit_count(abilities, "ability_cast_started", 1)
+	assert_signal_emit_count(abilities, "ability_failed", 1)
+	assert_signal_not_emitted(abilities, "ability_cast_finished")
+	assert_signal_not_emitted(abilities, "cooldown_started")
+	assert_eq(inventory.to_save_data(), before)
+	var effects_seen: Array[String] = []
+	for result in effect_service.recent_results:
+		effects_seen.append(result.effect_id)
+	assert_eq(effects_seen, ["probe.lethal", "probe.cast_cancel", "probe.survivor"])
+	assert_eq(victim.cast_feedback_finishes, 1)
+	assert_eq(cancel_effect.calls, ["probe.cast_cancel"])
+	assert_signal_emit_count(actions, "action_cancelled", 1)
+	assert_signal_emit_count(actions, "action_completed", 2)
+	assert_eq(abilities.active_cast_actions.size(), 0)
+	assert_eq(abilities._cast_entries.size(), 0)
+	assert_eq(b.completed.get_connections().size(), 0)
+	assert_eq(b.cancelled.get_connections().size(), 0)
+	assert_eq(actions.active_actions.size(), 0)
+	await get_tree().process_frame
+	actions._process(0.5)
+	assert_eq(cancel_effect.calls, ["probe.cast_cancel"])
+	assert_signal_emit_count(actions, "action_cancelled", 1)
+	assert_signal_emit_count(actions, "action_completed", 2)

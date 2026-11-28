@@ -80,7 +80,7 @@ func _register_modules(catalog: ModuleCatalog) -> void:
 ## P0-2：Main Gameplay Loop（每帧）
 
 **触发点：** Godot `_process(delta)`
-**涉及系统：** `Hfsm`、`HfsmState`、`ActionService`、`AbilityController`
+**涉及系统：** `StateMachine`、`State`、`ActionService`、`AbilityController`
 **输出：** 状态 update、action 推进（含完成检测）、冷却 tick
 
 ### 流程
@@ -89,14 +89,14 @@ func _register_modules(catalog: ModuleCatalog) -> void:
 sequenceDiagram
     participant Godot as Godot Engine
     participant SM as StateMachine
-    participant Chain as HfsmState 链（leaf→root）
+    participant Chain as State 链（root→leaf）
     participant AS as ActionService
     participant GA as GameAction
     participant AC as AbilityController
 
-    Godot->>SM: _process(delta)
+    Godot->>SM: EntityRoot._physics_process → update(delta)
     SM->>Chain: update(delta) — 从 root 到 leaf 顺序
-    Note over Chain: [你实现] HfsmState.update() 里的逻辑
+    Note over Chain: [你实现] State.update() 里的逻辑
     Godot->>AS: _process(delta)  [ActionService 是 Node]
     loop active_actions
         AS->>GA: update(scaled_delta)
@@ -116,9 +116,9 @@ sequenceDiagram
 ### 关键代码
 
 ```gdscript
-# HfsmState.update 中根据逻辑主动完成 action（以 TimedAttackAction 为例）
+# State.update 中根据逻辑主动完成 action（以 TimedAttackAction 为例）
 class_name AttackState
-extends HfsmState
+extends State
 
 var _action: TimedAttackAction = null
 
@@ -130,7 +130,7 @@ func enter(context: Dictionary = {}) -> void:
     _action.completed.connect(_on_attack_done)
     var as_svc := Mkit.actions()
     var ctx := ActionContext.new()
-    ctx.source = owner_entity
+    ctx.source = (owner as Node)
     as_svc.start_action(_action, ctx)
 
 func _on_attack_done(_action: GameAction) -> void:
@@ -141,15 +141,15 @@ func _on_attack_done(_action: GameAction) -> void:
 
 → [concepts.md — 可伸缩管线](concepts.md)
 → [generated/html/classes/ActionService.html](generated/html/classes/ActionService.html)
-→ [generated/html/classes/Hfsm.html](generated/html/classes/Hfsm.html)
+→ [generated/html/classes/StateMachine.html](generated/html/classes/StateMachine.html)
 
 ---
 
 ## P1-3：Command Dispatch
 
 **触发点：** 任意代码发出 `GameCommand`（玩家输入处理、AI Brain、脚本事件）
-**涉及系统：** `CommandReceiver`、`Hfsm`、`HfsmState`；跨实体按 id 路由时可选用 `CommandService`
-**输出：** 目标实体的 HfsmState 处理命令，或命令被拒绝并发 `command_failed`
+**涉及系统：** `CommandReceiver`、`StateMachine`、`State`；跨实体按 id 路由时可选用 `CommandService`
+**输出：** 目标实体的 State 处理命令，或命令被拒绝并发 `command_failed`
 
 ### 流程
 
@@ -159,7 +159,7 @@ sequenceDiagram
     participant CR as CommandReceiver
     participant CS as CommandService（可选）
     participant SM as StateMachine
-    participant S as HfsmState（leaf→root）
+    participant S as State（leaf→root）
 
     Note over You: [你实现] 输入处理 / AI / 脚本
     alt 已持有实体 / CommandReceiver
@@ -172,14 +172,15 @@ sequenceDiagram
         end
         CS->>CR: receive_command(command)
     end
+    Note over CR: runtime ready、非 busy/fault、有效 source 才准入
     CR->>SM: handle_command(command)
     SM->>S: handle_command(command) — leaf 开始向 root 冒泡
-    Note over S: [你实现] HfsmState.handle_command → return true 消费命令
+    Note over S: [你实现] State.handle_command → return true 消费命令
     alt 命令被处理
         S-->>SM: true
         SM-->>CR: true
         CR->>CR: command.mark_consumed()
-    else 命令未处理
+    else 合法命令未处理（不是拒绝）
         CR->>CR: handle_unhandled_command(command)  [可 override]
     end
     CS-->>You: command_dispatched 信号（仅 dispatch 路径）
@@ -199,9 +200,9 @@ func _unhandled_input(event: InputEvent) -> void:
 ```
 
 ```gdscript
-# HfsmState 处理命令
+# State 处理命令
 class_name IdleState
-extends HfsmState
+extends State
 
 func handle_command(command: GameCommand) -> bool:
     if command.command_type == "attack":
@@ -224,54 +225,54 @@ func handle_command(command: GameCommand) -> bool:
 
 ## P1-4：HFSM Transition
 
-**触发点：** `HfsmState.request_transition(path)` 或 `Hfsm.transition_to(path)`
-**涉及系统：** `Hfsm`、`HfsmState`（当前链 + 目标链）
+**触发点：** `State.request_transition(path)` 或 `StateMachine.transition_to(path)`
+**涉及系统：** `StateMachine`、`State`（当前链 + 目标链）
 **输出：** 当前状态链 exit，目标状态链 enter，`state_changed` 信号
 
 ### 流程
 
 ```mermaid
 sequenceDiagram
-    participant S as [你的 HfsmState]
+    participant S as [你的 State]
     participant SM as StateMachine
     participant From as 当前状态链
     participant To as 目标状态链
 
     S->>SM: request_transition("Root/Combat/Attack")
-    SM->>SM: find_state_by_path("Root/Combat/Attack")
+    Note over SM: hook 内请求先入 FIFO，外层操作结束前消费
+    SM->>SM: 解析目标路径及全部默认子状态
     alt 路径不存在
-        SM-->>S: false + transition_failed 信号
+        SM-->>S: transition_failed 信号
     end
     SM->>SM: 找 LCA（最近公共祖先）
     SM->>From: can_exit() — leaf → LCA
-    alt can_exit 返回 false
-        SM-->>S: false + last_failed_transition_reason
+    alt can_exit 返回非空原因
+        SM-->>S: transition_failed + last_failed_transition_reason
     end
     SM->>To: can_enter() — LCA → target
-    alt can_enter 返回 false
-        SM-->>S: false + last_failed_transition_reason
+    alt can_enter 返回非空原因
+        SM-->>S: transition_failed + last_failed_transition_reason
     end
     SM->>From: exit(context) — leaf → LCA（不含 LCA）
     SM->>To: enter(context) — LCA → target（不含 LCA）
-    SM->>SM: _enter_initial_children(target)  若有 initial_child_state_id
-    SM-->>S: state_changed(from_path, to_path)
+    SM-->>S: state_changed(from_path, to_path, reason)
 ```
 
 ### 关键代码
 
 ```gdscript
-# HfsmState 实现 can_enter / can_exit 守卫
+# State 实现 can_enter / can_exit 守卫
 class_name DashState
-extends HfsmState
+extends State
 
-func can_enter(context: Dictionary = {}) -> bool:
-    var health := EntityContract.get_component(owner_entity, "HealthComponent") as HealthComponent
+func can_enter(context: Dictionary = {}) -> String:
+    var health := EntityContract.get_component((owner as Node), "HealthComponent") as HealthComponent
     if health == null or health.current_hp <= 0.0:
-        return false   # 死亡时不能进入 Dash
-    return true
+        return "dead"   # 死亡时不能进入 Dash
+    return ""
 
 func enter(context: Dictionary = {}) -> void:
-    blackboard.set_value("dash_start_pos", owner_entity.global_position)
+    blackboard.set_value("dash_start_pos", (owner as Node2D).global_position)
 
 func exit(context: Dictionary = {}) -> void:
     blackboard.erase_value("dash_start_pos")
@@ -287,8 +288,8 @@ sm.transition_failed.connect(func(from: String, to: String, reason: String) -> v
 
 ### 相关文档
 
-→ [generated/html/classes/Hfsm.html](generated/html/classes/Hfsm.html)
-→ [generated/html/classes/HfsmState.html](generated/html/classes/HfsmState.html)
+→ [generated/html/classes/StateMachine.html](generated/html/classes/StateMachine.html)
+→ [generated/html/classes/State.html](generated/html/classes/State.html)
 → [debugging.md — 状态没切换](debugging.md#常见问题速查表)
 
 ---
@@ -316,17 +317,17 @@ sequenceDiagram
     alt 检查失败
         AC-->>: ability_failed(reason)
     end
-    AC->>AC: _pay_cost(definition)
-    AC-->>: ability_cast_started(ability_id)
 
     alt cast_time > 0
-        AC->>AS: start_action(CastAction, ctx)
+        AC->>AS: start_action(CastAction, ctx, commit)
+        AS->>AC: 验证 source/runner 后同步 commit（支付 + started）
         AS->>GA: start(ctx) → _on_start() 播 "cast" 动画
         loop 每帧 update
             GA->>GA: elapsed >= duration → complete()
         end
         GA->>ES: _fire_effects(on_complete_effects)
     else instant（cast_time == 0）
+        AC->>AC: 验证 source 后同步 commit（支付 + started）
         AC->>GA: new GameAction; on_complete_effects = definition.effects
         GA->>GA: start(ctx) + complete()
         GA->>ES: _fire_effects(on_complete_effects)
@@ -339,25 +340,27 @@ sequenceDiagram
     AC-->>: cooldown_started(ability_id, duration)
 ```
 
+拒绝不扣费；已接受后取消保留费用、不正常完成。每次 update / completion 前重新检查实际 source 生命周期。
+
 **两条路径的关键区别：**
 - `cast_time > 0`：`CastAction` 被 `ActionService` 管理，可被 `cancel_tags`（"stun"、"death"、"silence"）打断
-- `cast_time == 0`：同帧完成，不进入 `ActionService`，不可被打断
+- `cast_time == 0`：同帧完成，不进入 `ActionService`；支付或 started 通知若同步关闭 source，则已接受但取消，不执行完成效果
 
 ### 关键代码
 
 ```gdscript
-# HfsmState 中触发技能施法
+# State 中触发技能施法
 class_name CombatState
-extends HfsmState
+extends State
 
 func handle_command(command: GameCommand) -> bool:
     if command.command_type != "cast_ability":
         return false
     var ability_id := command.get_string("ability_id")
-    var ac := EntityContract.get_controller(owner_entity, "AbilityController") as AbilityController
+    var ac := EntityContract.get_controller((owner as Node), "AbilityController") as AbilityController
     if ac == null:
         return false
-    var ctx := GameplayContext.from_command(command, owner_entity, null)
+    var ctx := GameplayContext.from_command(command, (owner as Node), null)
     if not ac.cast(ability_id, ctx):
         # get_cast_failure_reason 已由 cast() 内部记录并 emit ability_failed
         return false
@@ -652,7 +655,7 @@ if enemy != null:
 
 ```mermaid
 flowchart LR
-    A["HfsmState.enter →<br/>ActionService.start_action"]:::userOwned -->
+    A["State.enter →<br/>ActionService.start_action"]:::userOwned -->
     B["GameAction._on_start()"]:::userOwned -->
     C["source/Presentation/<br/>AnimationPlayer.play('attack')"]:::userOwned
     B --> D["_on_update(delta)"]:::userOwned -->

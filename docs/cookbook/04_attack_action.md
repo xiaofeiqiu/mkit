@@ -51,7 +51,7 @@ if command.command_type == BuiltinCommands.ATTACK:
     return request_transition("Root/Attack")
 ```
 
-3. 在 `StateMachine/Root/` 下新增 `Attack` state，脚本使用步骤 2 的 `PlayerAttackState`。
+3. 在根脚本注册 `sm.add_state(PlayerAttackState.new("Attack"), "Root")`。
 4. 运行后按攻击键，状态应从 `Idle` / `Move` 切到 `Attack`。
 
 ### Advanced path：Attack 状态启动跨帧 action
@@ -61,7 +61,7 @@ if command.command_type == BuiltinCommands.ATTACK:
 3. 用玩家作为 source 创建上下文：
 
 ```gdscript
-var ctx := ActionContext.from_nodes(owner_entity, owner_entity)
+var ctx := ActionContext.from_nodes((owner as Node), (owner as Node))
 _current_action = Mkit.actions().start_action(attack, ctx)
 ```
 
@@ -90,19 +90,14 @@ HitboxComponent 的 `set_active(true/false)` 切换命中检测开关（开启�
 
 ### 步骤 2：添加 Attack 状态
 
-在 `StateMachine/Root/` 下新增 `Attack` State 节点（`state_id = "Attack"`）：
+实现下面的纯对象 State，并在根脚本注册：
 
 ```gdscript
 # res://game/player/states/player_attack_state.gd
 class_name PlayerAttackState
 extends State
 
-var _action_svc: ActionService = null
 var _current_action: GameAction = null
-
-
-func _ready() -> void:
-    _action_svc = Mkit.actions()
 
 
 func enter(_context: Dictionary = {}) -> void:
@@ -121,19 +116,24 @@ func enter(_context: Dictionary = {}) -> void:
     attack.on_complete_effects = [dmg]
 
     var ctx := ActionContext.new()
-    ctx.source = owner_entity
+    ctx.source = (owner as Node)
     ctx.payload["ability_id"] = "melee_attack"
 
-    _current_action = _action_svc.start_action(attack, ctx)
-    if _current_action != null:
-        _current_action.completed.connect(_on_attack_done)
-        _current_action.cancelled.connect(_on_attack_done_or_cancelled)
+    _current_action = attack
+    attack.completed.connect(_on_attack_done)
+    attack.cancelled.connect(_on_attack_done_or_cancelled)
+    if Mkit.actions().start_action(attack, ctx) == null:
+        request_transition("Root/Idle", {"reason": "attack_rejected"})
 
 
 func exit(_context: Dictionary = {}) -> void:
-    if _current_action != null and not _current_action.is_finished():
-        _current_action.cancel("state_exit")
+    var action := _current_action
     _current_action = null
+    if action != null:
+        action.completed.disconnect(_on_attack_done)
+        action.cancelled.disconnect(_on_attack_done_or_cancelled)
+        if not action.is_finished():
+            action.cancel("state_exit")
 
 
 func handle_command(command: GameCommand) -> bool:
@@ -181,7 +181,7 @@ if Input.is_action_just_pressed("ui_select"):  # 或自定义攻击键
 只想要"挥刀命中区域内敌人"时，配好路径 1 即可（在 Inspector 设 `HitboxComponent.base_damage = 15.0`），可以删掉步骤 2 里的 `on_complete_effects`。要测试路径 2，临时在 `PlayerAttackState.enter` 中硬编码 target：
 
 ```gdscript
-ctx.target = get_tree().get_first_node_in_group("enemy")  # Recipe 06 会换成真实敌人
+ctx.target = (owner as Node).get_tree().get_first_node_in_group("enemy")  # Recipe 06 会换成真实敌人
 ```
 
 ## 运行验证

@@ -8,6 +8,11 @@ allowed but must be listed.
 
 ### Breaking
 
+- The single pure-object `StateMachine` / `State` replaces the five legacy node-based state machine classes. Explicitly register and start, use String guards (empty allows), FIFO transitions, stable-path snapshot/restore, and weak ownership. Entity scenes no longer contain a StateMachine child: derived EntityRoot configures the machine during runtime finalization.
+- Entity command admission now distinguishes rejection from valid unhandled commands; receiver registration occurs after complete initialization. Duplicate route registrations are rejected rather than overwritten.
+- GameAction instances represent one accepted execution. ActionService validates the bound source and runner before a synchronous commit and rechecks source lifecycle before each update and completion. AbilityController requires its canonical entity source; rejected casts are not charged, accepted-then-cancelled casts do not replay/refund their committed payment.
+
+
 - `ResourceDatabase.get_all_resources(errors: Array[String])` now requires a diagnostic
   array. Missing, empty or unloadable paths add a structured error rather than warning
   and silently disappearing. `ContentService.load_database()` preserves these errors in

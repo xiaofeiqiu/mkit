@@ -9,6 +9,30 @@ class StubContent:
 		return _defs.get(id, null)
 
 
+class TestEntity extends EntityRoot:
+	var cast_feedback_finishes: int = 0
+
+	func on_cast_action_finished(_action: CastAction) -> void:
+		cast_feedback_finishes += 1
+
+
+class TestPool extends ResourcePoolComponent:
+	var reject_spend: bool = false
+	var spend_attempts: int = 0
+
+	func spend(resource_id: String, amount: float) -> bool:
+		spend_attempts += 1
+		return false if reject_spend else super.spend(resource_id, amount)
+
+
+class CompletionEffect extends GameEffect:
+	var calls: int = 0
+
+	func _apply_impl(_ctx: GameplayContext) -> EffectResult:
+		calls += 1
+		return EffectResult.ok(effect_id)
+
+
 class _NeverCondition:
 	extends Condition
 	var calls: int = 0
@@ -41,7 +65,8 @@ var ctrl: AbilityController
 var content: StubContent
 var actions: ActionService
 var time: TimeService
-var entity: EntityRoot
+var entity: TestEntity
+var pool: TestPool
 var ctx: GameplayContext
 
 
@@ -56,31 +81,39 @@ func before_each() -> void:
 	time = TimeService.new()
 	ServiceRegistry.register_service("time", time)
 	ctrl = AbilityController.new()
-	entity.add_child(ctrl)
+	ctrl.name = "AbilityController"
+	entity.get_node("Controllers").add_child(ctrl)
+	add_child_autofree(entity)
 	ctx = GameplayContext.new()
 	ctx.source = entity
 
 
-func _make_entity_root() -> EntityRoot:
-	var entity_root := EntityRoot.new()
+func _make_entity_root() -> TestEntity:
+	var entity_root := TestEntity.new()
 	entity_root.name = "AbilityEntity"
 	var identity := EntityIdentity.new()
 	identity.name = "EntityIdentity"
 	identity.entity_id = "ability.entity"
 	entity_root.add_child(identity)
-	var state_machine := Hfsm.new()
-	state_machine.name = "StateMachine"
-	entity_root.add_child(state_machine)
 	var receiver := CommandReceiver.new()
 	receiver.name = "CommandReceiver"
 	entity_root.add_child(receiver)
 	var components := Node.new()
 	components.name = "Components"
 	entity_root.add_child(components)
+	var stats := StatsComponent.new()
+	stats.name = "StatsComponent"
+	stats.base_stats = {"max_mana": 20.0}
+	components.add_child(stats)
+	stats.owner = entity_root
+	pool = TestPool.new()
+	pool.name = "ResourcePoolComponent"
+	pool.starting_values = {"mana": 20.0}
+	components.add_child(pool)
+	pool.owner = entity_root
 	var controllers := Node.new()
 	controllers.name = "Controllers"
 	entity_root.add_child(controllers)
-	add_child_autofree(entity_root)
 	return entity_root
 
 
@@ -339,3 +372,269 @@ func test_tc_ab_24_unregister_nonexistent_is_safe() -> void:
 	ctrl.unregister_ability("ghost_ability")
 	assert_true(ctrl.has_ability("slash"))
 	assert_eq(ctrl.abilities.size(), 1)
+
+func _register_costed_ability(cast_time: float) -> void:
+	var definition := _make_ability("costed", 5.0)
+	definition.cost_type = "mana"
+	definition.cost_amount = 5.0
+	definition.cast_time = cast_time
+	content._defs["costed"] = definition
+	assert_true(ctrl.register_ability("costed"))
+
+
+func test_canonical_source_mismatch_rejects_without_payment() -> void:
+	_register_costed_ability(0.0)
+	var other := Node.new()
+	add_child_autofree(other)
+	ctx.source = other
+	watch_signals(ctrl)
+	assert_false(ctrl.cast("costed", ctx))
+	assert_eq(pool.get_current("mana"), 20.0)
+	assert_signal_not_emitted(ctrl, "ability_cast_started")
+	assert_signal_emitted_with_parameters(ctrl, "ability_failed", ["costed", "source_mismatch"])
+
+
+func test_delayed_runner_rejection_does_not_charge() -> void:
+	_register_costed_ability(1.0)
+	actions._on_services_shutdown()
+	watch_signals(ctrl)
+	assert_false(ctrl.cast("costed", ctx))
+	assert_eq(pool.get_current("mana"), 20.0)
+	assert_signal_not_emitted(ctrl, "ability_cast_started")
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+
+
+func test_instant_commit_rejects_nested_cast_and_detach() -> void:
+	_register_costed_ability(0.0)
+	var nested: Array[bool] = []
+	ctrl.ability_cast_started.connect(func(_id: String) -> void:
+		nested.append(ctrl.cast("costed", ctx))
+		nested.append(entity.prepare_for_detach())
+	)
+	watch_signals(ctrl)
+	assert_true(ctrl.cast("costed", ctx))
+	assert_eq(nested, [false, false])
+	assert_eq(pool.get_current("mana"), 15.0)
+	assert_true(entity.is_runtime_ready())
+	assert_signal_emit_count(ctrl, "ability_cast_finished", 1)
+
+
+func test_resource_notification_closing_is_accepted_then_cancelled() -> void:
+	_register_costed_ability(0.0)
+	pool.resource_changed.connect(func(_id: String, _current: float, _max: float) -> void:
+		entity.begin_runtime_closing()
+	)
+	watch_signals(ctrl)
+	assert_true(ctrl.cast("costed", ctx))
+	assert_eq(pool.get_current("mana"), 15.0)
+	assert_signal_emit_count(ctrl, "ability_cast_started", 1)
+	assert_signal_emit_count(ctrl, "ability_failed", 1)
+	assert_signal_not_emitted(ctrl, "ability_cast_finished")
+	assert_signal_not_emitted(ctrl, "cooldown_started")
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+
+
+func test_delayed_started_notification_closing_cancels_before_start() -> void:
+	_register_costed_ability(1.0)
+	ctrl.ability_cast_started.connect(func(_id: String) -> void:
+		entity.begin_runtime_closing()
+	)
+	watch_signals(ctrl)
+	watch_signals(actions)
+	assert_true(ctrl.cast("costed", ctx))
+	assert_eq(pool.get_current("mana"), 15.0)
+	assert_signal_emit_count(ctrl, "ability_cast_started", 1)
+	assert_signal_not_emitted(actions, "action_started")
+	assert_signal_emit_count(actions, "action_cancelled", 1)
+	assert_signal_not_emitted(ctrl, "ability_cast_finished")
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+	assert_eq(actions.active_actions.size(), 0)
+
+
+func test_queued_delayed_source_cannot_complete_or_cooldown() -> void:
+	_register_costed_ability(0.5)
+	assert_true(ctrl.cast("costed", ctx))
+	watch_signals(ctrl)
+	entity.queue_free()
+	actions._process(1.0)
+	assert_signal_not_emitted(ctrl, "ability_cast_finished")
+	assert_signal_not_emitted(ctrl, "cooldown_started")
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+	assert_eq(actions.active_actions.size(), 0)
+
+
+func test_delayed_cast_raw_detach_cancels_and_reentry_is_clean() -> void:
+	_register_costed_ability(0.5)
+	assert_true(ctrl.cast("costed", ctx))
+	var action := ctrl.active_cast_actions[0]
+	watch_signals(ctrl)
+	watch_signals(actions)
+	remove_child(entity)
+	assert_false(entity.is_runtime_ready())
+	assert_true(action.cancelled_flag)
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+	actions._process(1.0)
+	assert_eq(actions.active_actions.size(), 0)
+	assert_signal_not_emitted(ctrl, "cooldown_started")
+	assert_signal_not_emitted(ctrl, "ability_cast_finished")
+	assert_signal_emit_count(actions, "action_cancelled", 1)
+	add_child(entity)
+	assert_true(entity.is_runtime_ready())
+	assert_true(ctrl.has_ability("costed"))
+	assert_true(ctrl.cast("costed", ctx))
+	actions._process(1.0)
+	assert_signal_emit_count(ctrl, "ability_cast_finished", 1)
+	assert_signal_emit_count(ctrl, "cooldown_started", 1)
+
+
+func _attach_completion_probe() -> CompletionEffect:
+	var effects := EffectService.new()
+	ServiceRegistry.register_service("effects", effects)
+	var definition := content._defs["costed"] as AbilityDefinition
+	var probe := CompletionEffect.new()
+	probe.effect_id = "probe.cast.complete"
+	definition.effects = [probe]
+	return probe
+
+
+func _assert_no_cast_completion(probe: CompletionEffect) -> void:
+	assert_eq(probe.calls, 0)
+	assert_signal_not_emitted(ctrl, "ability_cast_finished")
+	assert_signal_not_emitted(ctrl, "cooldown_started")
+	assert_eq(ctrl.get_cooldown_remaining("costed"), 0.0)
+	assert_eq(ctrl.active_cast_actions.size(), 0)
+	assert_eq(ctrl._cast_entries.size(), 0)
+
+
+func test_final_spend_failure_rejects_instant_without_mutation() -> void:
+	_assert_final_spend_failure(0.0)
+
+
+func test_final_spend_failure_rejects_delayed_without_mutation() -> void:
+	_assert_final_spend_failure(0.5)
+
+
+func _assert_final_spend_failure(duration: float) -> void:
+	_register_costed_ability(duration)
+	var probe := _attach_completion_probe()
+	pool.reject_spend = true
+	assert_true(ctrl.can_cast("costed", ctx), "Preflight approves; actual spend must still be checked")
+	watch_signals(pool)
+	watch_signals(ctrl)
+	watch_signals(actions)
+	assert_false(ctrl.cast("costed", ctx))
+	assert_eq(pool.spend_attempts, 1)
+	assert_eq(pool.get_current("mana"), 20.0)
+	assert_signal_not_emitted(pool, "resource_spent")
+	assert_signal_not_emitted(pool, "resource_changed")
+	assert_signal_not_emitted(ctrl, "ability_cast_started")
+	assert_signal_emit_count(ctrl, "ability_failed", 1)
+	assert_signal_emitted_with_parameters(ctrl, "ability_failed", ["costed", "cost_spend_failed"])
+	assert_signal_not_emitted(actions, "action_started")
+	assert_signal_not_emitted(actions, "action_cancelled")
+	assert_eq(actions.active_actions.size(), 0)
+	actions._process(1.0)
+	_assert_no_cast_completion(probe)
+
+
+func test_resource_spent_closure_cancels_accepted_instant_before_start() -> void:
+	_assert_resource_spent_closure(0.0)
+
+
+func test_resource_spent_closure_cancels_accepted_delayed_before_start() -> void:
+	_assert_resource_spent_closure(0.5)
+
+
+func _assert_resource_spent_closure(duration: float) -> void:
+	_register_costed_ability(duration)
+	var probe := _attach_completion_probe()
+	var trace: Array[String] = []
+	var accepted_actions: Array[GameAction] = []
+	var start_effect := CompletionEffect.new()
+	start_effect.effect_id = "probe.cast.start"
+	var cancel_effect := CompletionEffect.new()
+	cancel_effect.effect_id = "probe.cast.cancel"
+	pool.resource_changed.connect(func(_id, _value, _max): trace.append("changed"))
+	pool.resource_spent.connect(func(_id, _amount):
+		trace.append("spent")
+		ctrl.close_casts()
+	)
+	ctrl.ability_cast_started.connect(func(_id):
+		trace.append("accepted")
+		var action := ctrl.active_cast_actions[0]
+		accepted_actions.append(action)
+		action.on_start_effects = [start_effect]
+		action.on_cancel_effects = [cancel_effect]
+	)
+	ctrl.ability_failed.connect(func(_id, _reason): trace.append("cancelled"))
+	watch_signals(pool)
+	watch_signals(ctrl)
+	watch_signals(actions)
+	assert_true(ctrl.cast("costed", ctx))
+	assert_eq(trace, ["changed", "spent", "accepted", "cancelled"])
+	assert_true(entity.is_runtime_ready(), "Only the controller was closed")
+	assert_eq(pool.spend_attempts, 1)
+	assert_eq(pool.get_current("mana"), 15.0)
+	assert_signal_emit_count(pool, "resource_spent", 1)
+	assert_signal_emit_count(ctrl, "ability_cast_started", 1)
+	assert_signal_emit_count(ctrl, "ability_failed", 1)
+	assert_signal_not_emitted(actions, "action_started")
+	assert_signal_emit_count(actions, "action_cancelled", 1 if duration > 0.0 else 0)
+	assert_eq(accepted_actions.size(), 1)
+	if accepted_actions.size() == 1:
+		var action := accepted_actions[0]
+		assert_true(action.cancelled_flag)
+		assert_false(action._started)
+		assert_eq(action.elapsed, 0.0)
+		assert_eq(action.completed.get_connections().size(), 0)
+		assert_eq(action.cancelled.get_connections().size(), 0)
+	actions._process(1.0)
+	_assert_no_cast_completion(probe)
+	assert_eq(start_effect.calls, 0)
+	assert_eq(cancel_effect.calls, 0)
+	assert_eq(entity.cast_feedback_finishes, 0)
+	assert_eq(actions.active_actions.size(), 0)
+
+
+func test_runner_action_started_controller_close_cancels_actual_start() -> void:
+	_register_costed_ability(0.5)
+	var probe := _attach_completion_probe()
+	var started: Array[GameAction] = []
+	var trace: Array[String] = []
+	var cancel_effect := CompletionEffect.new()
+	cancel_effect.effect_id = "probe.cast.cancel_started"
+	pool.resource_spent.connect(func(_id, _amount): trace.append("spent"))
+	ctrl.ability_cast_started.connect(func(_id): trace.append("accepted"))
+	actions.action_started.connect(func(action: GameAction):
+		trace.append("runner_started")
+		started.append(action)
+		action.on_cancel_effects = [cancel_effect]
+		ctrl.close_casts()
+	)
+	ctrl.ability_failed.connect(func(_id, _reason): trace.append("cast_cancelled"))
+	actions.action_cancelled.connect(func(_action, _reason): trace.append("runner_cancelled"))
+	watch_signals(ctrl)
+	watch_signals(actions)
+	assert_true(ctrl.cast("costed", ctx))
+	assert_true(entity.is_runtime_ready())
+	assert_eq(trace, ["spent", "accepted", "runner_started", "cast_cancelled", "runner_cancelled"])
+	assert_eq(pool.spend_attempts, 1)
+	assert_eq(pool.get_current("mana"), 15.0)
+	assert_signal_emit_count(ctrl, "ability_cast_started", 1)
+	assert_signal_emit_count(ctrl, "ability_failed", 1)
+	assert_signal_emit_count(actions, "action_started", 1)
+	assert_signal_emit_count(actions, "action_cancelled", 1)
+	assert_eq(started.size(), 1)
+	if started.size() == 1:
+		var action := started[0]
+		assert_true(action._started)
+		assert_true(action.cancelled_flag)
+		assert_eq(action.completed.get_connections().size(), 0)
+		actions._process(1.0)
+		assert_eq(action.cancelled.get_connections().size(), 0)
+		assert_eq(action.elapsed, 0.0)
+	_assert_no_cast_completion(probe)
+	assert_eq(entity.cast_feedback_finishes, 1)
+	assert_eq(cancel_effect.calls, 1)
+	assert_eq(actions.active_actions.size(), 0)
+	assert_signal_not_emitted(actions, "action_completed")

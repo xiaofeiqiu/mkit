@@ -10,7 +10,7 @@ Mkit 的当前分层模型、依赖规则、ServiceRegistry 服务边界、实�
 flowchart TB
     Game["**Game Content**\nres://game/\n你的场景、关卡、角色脚本\n.tres 配置资源"]
     Modules["**Mkit Modules**\naddons/mkit/modules/\ncombat、entity、inventory、quest、dialogue、world、shop…"]
-    Kernel["**Kernel Runtime**\naddons/mkit/kernel/\nCommand / HFSM + FSM / Action / Effect / Event\nContentService / SaveService / ServiceRegistry"]
+    Kernel["**Kernel Runtime**\naddons/mkit/kernel/\nCommand / StateMachine / Action / Effect / Event\nContentService / SaveService / ServiceRegistry"]
 
     Game -->|"依赖"| Modules
     Game -->|"依赖"| Kernel
@@ -55,6 +55,16 @@ flowchart TB
 模块组合在启动时按依赖拓扑排序一次完成；不支持自动插件发现、动态加载、运行时增删模块或替换拥有的服务。文档和代码不要把自动发现、运行时模块图、event DSL、通用存档迁移框架或 ECS/component registry 写成当前能力。
 
 ---
+
+## 状态机与实体生命周期
+
+- `StateMachine` / `State` 是 RefCounted 纯对象。扁平状态、嵌套状态共用一个实现，不依赖场景树和全局时间。
+- owner 显式注册状态、启动、推进和停止；机器独占拓扑，状态与 owner 的回指为弱引用。首次成功启动或恢复后拓扑冻结。
+- 转换先解析完整目标链及默认子状态，再按 LCA 预检全部 Guard；Guard 返回空字符串表示通过，非空为拒绝原因。通过后才 exit/enter。钩子中的转换进入 FIFO，外层操作返回前排空；超限进入 sticky fault。同步观察者不得重入。
+- snapshot 只保存稳定活动路径，业务持久数据由 owner 持有。restore 先严格校验，清空临时 Blackboard，调用 restore 而非 enter；不重复触发业务效果。
+- `EntityRoot` 在完整初始化后才发布 ready 并注册 receiver；外部 spawner 通过 `initialize_external_runtime(assemble)` 在根节点持有的同步装配作用域内完成挂载、身份、位置、属性和能力授予；定义生成要求有效 `EntityIdentity`，非空 `base_stats` 要求有效 `StatsComponent`，已有 `CommandReceiver` 必须类型正确且与 runtime identity 一致；回调成功返回后由根节点执行唯一 finalization。装配中的公开 `finalize_runtime()` 调用被拒绝，不会提前启动机器或发布路由。实体可不需要机器；需要机器的实体覆盖 `_requires_state_machine()` 与 `_configure_state_machine()`。根节点负责唯一的物理帧驱动。
+- direct 和 routed 命令共享准入；busy、closing、fault 不是合法未处理，不进入 fallback。显式 detach 先关闭准入，再 stop、清理路由和在途动作。
+- `ActionService` 绑定真实 source，在支付前验证准入，并通过同步 commit 接缝接受；已接受后同步关闭可取消，但不回滚已提交的费用。每次 update 和 completion 前重查 source 生命周期（含排队销毁的祖先）。
 
 ## ServiceRegistry / Mkit 门面模式
 

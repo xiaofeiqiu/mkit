@@ -16,12 +16,10 @@ GAME = ROOT / "game"
 ENTITY_ROOT_SCRIPT = "res://addons/mkit/kernel/entity/entity_root.gd"
 ENTITY_IDENTITY_SCRIPT = "res://addons/mkit/kernel/entity/entity_identity.gd"
 COMMAND_RECEIVER_SCRIPT = "res://addons/mkit/kernel/commands/command_receiver.gd"
-STATE_MACHINE_SCRIPT = "res://addons/mkit/kernel/state_machine/hfsm.gd"
 ENTITY_SAVE_AGENT_SCRIPT = "res://addons/mkit/kernel/save/entity_save_agent.gd"
 
 REQUIRED_ENTITY_NODES = (
     "EntityIdentity",
-    "StateMachine",
     "CommandReceiver",
     "Components",
     "Controllers",
@@ -29,12 +27,11 @@ REQUIRED_ENTITY_NODES = (
 )
 EXPECTED_ENTITY_NODE_SCRIPTS = {
     "EntityIdentity": ENTITY_IDENTITY_SCRIPT,
-    "StateMachine": STATE_MACHINE_SCRIPT,
     "CommandReceiver": COMMAND_RECEIVER_SCRIPT,
 }
 
 EXT_RESOURCE_RE = re.compile(
-    r'^\[ext_resource\s+type="Script"\s+path="([^"]+)"\s+id="([^"]+)"\]'
+    r'^\[ext_resource\s+type="Script"\s+(?:uid="[^"]+"\s+)?path="([^"]+)"\s+(?:uid="[^"]+"\s+)?id="([^"]+)"\]'
 )
 NODE_RE = re.compile(r'^\[node\s+name="([^"]+)"\s+type="([^"]+)"(?:\s+parent="([^"]+)")?')
 PROPERTY_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_/]*)\s*=\s*(.+)$")
@@ -149,19 +146,54 @@ def check_service_ids(issues: list[str]) -> None:
             add_issue(issues, "service-id", None, f'duplicate SERVICE_ID "{service_id}": {locations}')
 
 
+def script_class_index() -> dict[str, str]:
+    result: dict[str, str] = {}
+    for directory in (ADDON, GAME, ROOT / "game_template"):
+        for path in directory.rglob("*.gd"):
+            match = re.search(r"^class_name\s+(\w+)", path.read_text(encoding="utf-8"), re.MULTILINE)
+            if match:
+                result[match.group(1)] = f"res://{rel(path)}"
+    return result
+
+
+def inherits_script(script: str, target: str, classes: dict[str, str]) -> bool:
+    seen: set[str] = set()
+    while script and script not in seen:
+        if script == target:
+            return True
+        seen.add(script)
+        if not script.startswith("res://"):
+            return False
+        path = ROOT / script.removeprefix("res://")
+        if not path.is_file():
+            return False
+        match = re.search(r'^extends\s+(?:"([^"]+)"|(\w+))', path.read_text(encoding="utf-8"), re.MULTILINE)
+        if not match:
+            return False
+        if match.group(1):
+            parent = match.group(1)
+            script = parent if parent.startswith("res://") else f"res://{rel((path.parent / parent).resolve())}"
+        else:
+            script = classes.get(match.group(2), "")
+    return False
+
+
 def check_entity_scenes(issues: list[str]) -> None:
+    classes = script_class_index()
     for path in sorted(GAME.rglob("*.tscn")):
         scene = parse_tscn(path)
-        if script_path(scene, scene.root_node) != ENTITY_ROOT_SCRIPT:
+        if not inherits_script(script_path(scene, scene.root_node), ENTITY_ROOT_SCRIPT, classes):
             continue
 
+        if "StateMachine" in scene.nodes:
+            add_issue(issues, "entity-scene", path, "legacy StateMachine child; construct the machine in EntityRoot")
         for required in REQUIRED_ENTITY_NODES:
             if required not in scene.nodes:
                 add_issue(issues, "entity-scene", path, f"missing EntityRoot child {required}")
 
         for node_path, expected_script in EXPECTED_ENTITY_NODE_SCRIPTS.items():
             actual = script_path(scene, scene.nodes.get(node_path))
-            if actual and actual != expected_script:
+            if not inherits_script(actual, expected_script, classes):
                 add_issue(
                     issues,
                     "entity-scene",
@@ -266,11 +298,23 @@ def check_game_scene_save_ids(issues: list[str]) -> None:
             )
 
 
+def check_removed_machine_references(issues: list[str]) -> None:
+    legacy = re.compile(r"\b(?:Fsm|FsmState|Hfsm|HfsmState|StateMachineBase|get_state_machine_node)\b|/state_machine/(?:fsm|fsm_state|hfsm|hfsm_state|state_machine_base)\.gd")
+    for directory in (ADDON, GAME, ROOT / "game_template", ROOT / "test"):
+        for path in sorted(directory.rglob("*")):
+            if not path.is_file() or path.suffix not in (".gd", ".tscn", ".tres"):
+                continue
+            for line, source in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if legacy.search(source):
+                    add_issue(issues, "state-machine", path, f"line {line}: obsolete state machine reference")
+
+
 def main() -> int:
     issues: list[str] = []
 
     check_service_ids(issues)
     check_entity_scenes(issues)
+    check_removed_machine_references(issues)
     check_addon_save_contracts(issues)
     check_game_scene_save_ids(issues)
 

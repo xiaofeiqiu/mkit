@@ -92,7 +92,7 @@ func test_tc_int_scene8_00_command_hfsm_action_drives_combat_to_death() -> void:
 	add_child_autofree(player)
 
 	var receiver := player.get_node("CommandReceiver") as CommandReceiver
-	var state_machine := player.get_node("StateMachine") as Hfsm
+	var state_machine := player.get_state_machine()
 	var player_stats := player.get_node("Components/StatsComponent") as StatsComponent
 	# crit is the only random factor in the damage formula; zero it for a deterministic hit
 	player_stats.set_base_stat("crit_chance", 0.0)
@@ -100,7 +100,7 @@ func test_tc_int_scene8_00_command_hfsm_action_drives_combat_to_death() -> void:
 	assert_eq(receiver.receiver_id, PLAYER_ID)
 	assert_eq(state_machine.get_current_path(), "Player/Idle")
 
-	# --- MOVE: command -> CommandReceiver -> HFSM Move state moves the body ---
+	# --- MOVE: command -> CommandReceiver -> StateMachine Move state moves the body ---
 	var start_pos := player.global_position
 	assert_true(
 		router.dispatch(
@@ -622,7 +622,7 @@ func test_tc_int_scene8_05_enemy_ai_approaches_attacks_and_damages_player() -> v
 	beast.global_position = Vector2(110.0, 0.0)
 	var brain := beast.get_node("Controllers/SimpleAIEnemyBrain") as SimpleAIEnemyBrain
 	var receiver := beast.get_node("CommandReceiver") as CommandReceiver
-	var state_machine := beast.get_node("StateMachine") as Hfsm
+	var state_machine := beast.get_state_machine()
 	var hitbox := beast.get_node("Components/HitboxComponent") as HitboxComponent
 	assert_not_null(brain)
 	assert_not_null(hitbox)
@@ -1083,7 +1083,7 @@ func test_tc_int_scene8_10_interaction_manual_quest_and_dash() -> void:
 
 	var player := demo.get_node("Player") as EntityRoot
 	var interaction := player.get_node("Components/InteractionComponent") as InteractionComponent
-	var state_machine := player.get_node("StateMachine") as Hfsm
+	var state_machine := player.get_state_machine()
 	assert_not_null(interaction)
 	assert_not_null(state_machine)
 
@@ -1296,3 +1296,101 @@ func _make_demo_bootstrap() -> IntTestHelpers.ModulesBootstrap:
 		)
 	]
 	return bootstrap
+
+
+func test_action_states_exit_on_sync_cancel_runtime_cancel_and_completion() -> void:
+	var bootstrap := _make_demo_bootstrap()
+	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
+	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
+	add_child_autofree(bootstrap)
+	var runner := ServiceRegistry.get_port("actions") as ActionService
+	var router := ServiceRegistry.get_port("commands") as CommandService
+	var audio := ServiceRegistry.get_port("audio") as AudioService
+	audio.sfx_bus = "Master"
+	var player := (load(PLAYER_SCENE) as PackedScene).instantiate() as EntityRoot
+	add_child_autofree(player)
+	var beast := (load(BEAST_SCENE) as PackedScene).instantiate() as EntityRoot
+	_disable_beast_ai(beast)
+	beast.position = Vector2(800, 800)
+	add_child_autofree(beast)
+	for row in [
+		[player, PLAYER_ID, BuiltinCommands.ATTACK, "Player/Attack", "Player/Idle"],
+		[player, PLAYER_ID, BuiltinCommands.DASH, "Player/Dash", "Player/Idle"],
+		[beast, BEAST_ID, BuiltinCommands.ATTACK, "Enemy/Attack", "Enemy/Idle"]
+	]:
+		var entity: EntityRoot = row[0]
+		var receiver_id: String = row[1]
+		var command_type: String = row[2]
+		var active_path: String = row[3]
+		var idle_path: String = row[4]
+		var machine := entity.get_state_machine()
+		var cancelled: Array[GameAction] = []
+		var cancel_at_start := func(action: GameAction):
+			cancelled.append(action)
+			action.cancel("sync_observer")
+		runner.action_started.connect(cancel_at_start)
+		assert_true(router.dispatch(GameCommand.create(command_type, receiver_id, receiver_id, {"direction": Vector2.RIGHT})))
+		runner.action_started.disconnect(cancel_at_start)
+		assert_eq(machine.get_current_path(), idle_path)
+		assert_eq(cancelled.size(), 1)
+		if cancelled.size() == 1:
+			assert_true(cancelled[0].cancelled_flag)
+			assert_eq(cancelled[0].completed.get_connections().size(), 0)
+		runner._process(0.0)
+		assert_eq(runner.active_actions.size(), 0)
+
+		assert_true(router.dispatch(GameCommand.create(command_type, receiver_id, receiver_id, {"direction": Vector2.RIGHT})))
+		assert_eq(machine.get_current_path(), active_path)
+		assert_eq(runner.active_actions.size(), 1)
+		if runner.active_actions.size() != 1:
+			return
+		var running := runner.active_actions[0]
+		running.cancel("runtime_cancel")
+		assert_eq(machine.get_current_path(), idle_path)
+		assert_eq(running.completed.get_connections().size(), 0)
+		runner._process(0.0)
+		assert_eq(running.cancelled.get_connections().size(), 0)
+		assert_eq(runner.active_actions.size(), 0)
+
+		assert_true(router.dispatch(GameCommand.create(command_type, receiver_id, receiver_id, {"direction": Vector2.RIGHT})))
+		assert_eq(machine.get_current_path(), active_path)
+		for i in range(8):
+			runner._process(0.1)
+		assert_eq(machine.get_current_path(), idle_path)
+		assert_eq(runner.active_actions.size(), 0)
+		assert_eq(entity.velocity, Vector2.ZERO)
+		var hitbox := entity.get_component("HitboxComponent") as HitboxComponent
+		var indicator := hitbox.get_node_or_null("DebugShape") as CanvasItem
+		if indicator != null:
+			assert_false(indicator.visible)
+
+
+func test_action_state_teardown_does_not_start_idle_activation() -> void:
+	var bootstrap := _make_demo_bootstrap()
+	bootstrap.resource_databases = [load(CONTENT_DB) as ResourceDatabase]
+	bootstrap.save_path = SCENE8_BOOT_SAVE_PATH
+	add_child_autofree(bootstrap)
+	var runner := ServiceRegistry.get_port("actions") as ActionService
+	var router := ServiceRegistry.get_port("commands") as CommandService
+	var audio := ServiceRegistry.get_port("audio") as AudioService
+	audio.sfx_bus = "Master"
+	var player := (load(PLAYER_SCENE) as PackedScene).instantiate() as EntityRoot
+	add_child_autofree(player)
+	var machine := player.get_state_machine()
+	assert_true(router.dispatch(GameCommand.create(BuiltinCommands.DASH, PLAYER_ID, PLAYER_ID, {"direction": Vector2.RIGHT})))
+	assert_eq(machine.get_current_path(), "Player/Dash")
+	assert_eq(runner.active_actions.size(), 1)
+	if runner.active_actions.size() != 1:
+		return
+	var action := runner.active_actions[0]
+	watch_signals(machine)
+	assert_true(player.prepare_for_detach())
+	assert_eq(machine.get_current_path(), "")
+	assert_true(action.cancelled_flag)
+	assert_eq(player.velocity, Vector2.ZERO)
+	assert_signal_emit_count(machine, "state_changed", 1)
+	assert_signal_emitted_with_parameters(machine, "state_changed", ["Player/Dash", "", "stop"])
+	runner._process(0.0)
+	assert_eq(runner.active_actions.size(), 0)
+	assert_eq(action.completed.get_connections().size(), 0)
+	assert_eq(action.cancelled.get_connections().size(), 0)

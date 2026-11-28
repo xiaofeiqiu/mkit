@@ -1,120 +1,165 @@
 class_name CommandReceiver
 extends Node
-## 说明：`CommandReceiver` 是 命令路由 的命令接收器，负责把 GameCommand 转交给实体状态机或本地处理逻辑。
-## 上游：通常由 CommandService 或直接持有目标实体的脚本创建或调用。
-## 下游：会连接状态机、命令历史和未处理命令 hook，不直接依赖具体游戏内容。
-## 使用：当项目实体需要被 CommandService 通过 target_id 路由命令时使用它。
-## 示例：`var instance := CommandReceiver.new()`
-##
-## 可选依赖 commands（等价回退）：组合了 commands 时自动注册到 CommandService，命令可按 `receiver_id` 路由；
-## 没有组合时不注册，`receive_command()` 与 `_process()` 在本地处理命令，结果相同，只是不能经 CommandService 按 id 分发。
+## 命令接收器。统一 direct/routed 准入，只有真正未消费时才执行 fallback。
+## 可选依赖 commands：不存在时保留 direct 命令；存在时可按 receiver_id 路由。
+## 实体 receiver 的 readiness 由 EntityRoot 的唯一 finalization 发布。
 
-## CommandService 路由命令时使用的接收者 id；同一运行场景内应保持唯一。
+## 路由 id；应在实体装配期间配置。
 @export var receiver_id: String = ""
-## 进入场景树时是否自动注册到 CommandService；关闭后需要手动注册接收者。
+## 是否在 ready 后自动登记到可选 CommandService。
 @export var auto_register: bool = true
-## 拥有该运行时对象的实体节点；通常是 EntityRoot 或其子节点。
-var owner_entity: Node = null
-## 绑定到同一实体的状态机引用；可以是 Hfsm 或 Fsm，准备阶段解析后用于转发命令。
-var state_machine: StateMachineBase = null
-## 最近接收的命令列表；用于调试、测试和有限历史回放。
+## 最近通过准入的命令；被拒绝的命令不写入历史。
 var command_history: Array[GameCommand] = []
-## 保留的历史命令数量上限；超过后丢弃最旧记录。
+## 历史长度上限。
 var max_history: int = 20
-var _registered_router: CommandService = null
+
+var _root: EntityRoot
+var _ready_for_commands: bool = false
+var _closing: bool = false
+var _dispatching: bool = false
+var _registered_router: CommandService
+var _registered_id: String = ""
+
+
+func _enter_tree() -> void:
+	_root = EntityContract.resolve_entity_root(self)
+	_closing = false
+	_ready_for_commands = false
+	set_process(false)
 
 
 func _ready() -> void:
-	owner_entity = owner if owner != null else get_parent()
-	_resolve_state_machine()
-	if receiver_id == "":
-		var identity := EntityContract.get_identity(owner_entity)
-		if identity != null and "entity_id" in identity:
-			receiver_id = str(identity.entity_id)
-	_register_with_router()
+	if receiver_id.is_empty() and _root != null:
+		var identity := _root.get_entity_identity()
+		if identity != null:
+			receiver_id = identity.entity_id
+	_ready_for_commands = true
+	if _root == null:
+		_publish_runtime_ready()
 
 
 func _process(_delta: float) -> void:
-	if state_machine == null:
-		_resolve_state_machine()
-	if auto_register and _registered_router == null:
-		_register_with_router()
-	if state_machine != null and (not auto_register or _registered_router != null):
+	if not _attachment_ready():
 		set_process(false)
+		return
+	if not _publish_runtime_ready():
+		push_error("CommandReceiver: late route registration failed: " + receiver_id)
+		close_runtime_connection()
+		if is_instance_valid(_root):
+			_root.begin_runtime_closing()
 
 
 func _exit_tree() -> void:
-	if _registered_router != null and receiver_id != "":
-		_registered_router.unregister_receiver(receiver_id)
-	_registered_router = null
+	if is_instance_valid(_root):
+		_root.begin_runtime_closing()
+	close_runtime_connection()
+	_ready_for_commands = false
+	request_ready()
 
 
-## 运行时改写 receiver_id；如果已经注册到 CommandService，会先注销旧 id 再用新 id 注册。
+## 是否处于完整同步投递操作（包括 fallback）。
+func is_dispatching() -> bool:
+	return _dispatching
+
+
+## 幂等停止接收与迟到注册，注销当前准确的 router/id。
+func close_runtime_connection() -> void:
+	_closing = true
+	set_process(false)
+	_unregister_router()
+
+
+## 在装配或显式运行期配置 id。未 ready 时仅保存配置，不注册。
 func configure_receiver_id(id: String) -> void:
-	if id == "":
+	if id.is_empty() or id == receiver_id:
 		return
-	if _registered_router != null and receiver_id != id:
-		_registered_router.unregister_receiver(receiver_id)
-		_registered_router = null
+	_unregister_router()
 	receiver_id = id
-	_register_with_router()
+	if _attachment_ready() and not _publish_runtime_ready():
+		close_runtime_connection()
+		if is_instance_valid(_root):
+			_root.begin_runtime_closing()
 
 
-## 接收 GameCommand、记录 history，并优先转发给状态机；状态机未处理时调用 handle_unhandled_command。
-## 任一路径处理成功都会 mark_consumed 并返回 true。
+## 接受未消费的命令；busy、fault、未 ready、closing 等拒绝不进入 fallback。
 func receive_command(command: GameCommand) -> bool:
-	if command == null:
-		push_warning("CommandReceiver.receive_command: command is null")
+	if command == null or command.consumed or _dispatching or not _attachment_ready():
 		return false
-	if state_machine == null:
-		_resolve_state_machine()
+	var machine := _root.get_state_machine() if _root != null else null
+	if machine != null and not machine.can_accept_command():
+		return false
+	_dispatching = true
 	_record_command(command)
-	if state_machine != null:
-		var handled := state_machine.handle_command(command)
-		if handled:
-			command.mark_consumed()
-			return true
-	var fallback_handled := handle_unhandled_command(command)
-	if fallback_handled:
+	var handled := false
+	if machine != null:
+		handled = machine.handle_command(command)
+		_root._report_machine_fault()
+	if not handled and _attachment_ready():
+		var current := _root.get_state_machine() if _root != null else null
+		if current == machine and (current == null or current.can_accept_command()):
+			handled = handle_unhandled_command(command)
+	if handled:
 		command.mark_consumed()
-	return fallback_handled
+	_dispatching = false
+	return handled
 
 
-## 子类覆写的兜底命令处理入口；默认不消费命令。
-func handle_unhandled_command(command: GameCommand) -> bool:
+## 子类仅在合法未消费或无机/standalone 路径中处理命令。
+func handle_unhandled_command(_command: GameCommand) -> bool:
 	return false
 
 
 func _record_command(command: GameCommand) -> void:
-	if command == null:
-		return
 	command_history.append(command)
-	if command_history.size() > max_history:
+	while command_history.size() > maxi(0, max_history):
 		command_history.pop_front()
 
 
-func _resolve_state_machine() -> void:
-	state_machine = null
-	if owner_entity == null:
-		return
-	state_machine = EntityContract.get_state_machine(owner_entity)
+func _attachment_ready() -> bool:
+	if not _ready_for_commands or _closing or not EntityContract.is_live_node(self):
+		return false
+	if _root != null:
+		return is_instance_valid(_root) and EntityContract.resolve_entity_root(self) == _root and _root.is_runtime_ready()
+	return EntityContract.resolve_entity_root(self) == null
 
 
-func _register_with_router() -> void:
-	if not auto_register:
-		set_process(state_machine == null)
-		return
-	if receiver_id == "":
-		push_warning("CommandReceiver auto_register skipped: receiver_id is empty")
-		set_process(true)
-		return
+func _publish_runtime_ready() -> bool:
+	if not _attachment_ready():
+		return false
+	if not auto_register or receiver_id.is_empty() or is_instance_valid(_registered_router):
+		set_process(false)
+		return true
 	if not ServiceRegistry.has_service(CommandService.SERVICE_ID):
 		set_process(true)
-		return
+		return true
 	var router := ServiceRegistry.get_port(CommandService.SERVICE_ID) as CommandService
-	if router == null:
-		set_process(true)
-		return
-	router.register_receiver(receiver_id, self)
+	if not is_instance_valid(router):
+		return false
+	var registered := router.register_receiver(receiver_id, self)
+	set_process(false)
+	return registered
+
+
+func _bind_router(router: CommandService, id: String) -> bool:
+	if not _attachment_ready():
+		return false
+	if is_instance_valid(_registered_router):
+		return _registered_router == router and _registered_id == id
 	_registered_router = router
-	set_process(state_machine == null)
+	_registered_id = id
+	return true
+
+
+func _router_unregistered(router: CommandService, id: String) -> void:
+	if _registered_router == router and _registered_id == id:
+		_registered_router = null
+		_registered_id = ""
+
+
+func _unregister_router() -> void:
+	var router := _registered_router
+	var id := _registered_id
+	_registered_router = null
+	_registered_id = ""
+	if is_instance_valid(router):
+		router.unregister_receiver(id, self)

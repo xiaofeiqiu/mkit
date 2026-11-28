@@ -80,10 +80,6 @@ func _build_world() -> void:
 	_enemy = _make_actor(Color(1.0, 0.35, 0.25), 18.0)
 	_enemy.name = "Enemy"
 	_enemy.position = Vector2(520.0, 240.0)
-	var enemy_state_machine := StateMachine.new()
-	enemy_state_machine.name = "StateMachine"
-	_enemy.add_child(enemy_state_machine)
-	add_child(_enemy)
 
 	var canvas := CanvasLayer.new()
 	add_child(canvas)
@@ -120,6 +116,7 @@ func _register_enemy_receiver() -> void:
 	receiver.auto_register = false
 	receiver.scene = self
 	_enemy.add_child(receiver)
+	add_child(_enemy)
 	_commands.register_receiver(ENEMY_ID, receiver)
 
 

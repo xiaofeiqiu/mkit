@@ -48,19 +48,26 @@ ut: layering sandbox-guard-check ut-kernel ut-modules
 
 # Prove the GUT sandbox guard refuses to run outside a marked sandbox (throwaway HOMEs only).
 sandbox-guard-check: reimport
+	python3 tools/test_check_gut_log.py
 	GODOT_BIN="$(GODOT)" sh tools/check_sandbox_guard.sh res://test/unit/kernel
 
 # Run GUT unit tests under test/unit/kernel.
 ut-kernel: reimport
+	@rm -f "$(KERNEL_LOG)"
 	$(SANDBOX_GODOT) --headless --log-file $(KERNEL_LOG) -s $(GUT) -gdir=res://test/unit/kernel -gexit
+	python3 tools/check_gut_log.py "$(KERNEL_LOG)"
 
 # Run GUT unit tests under test/unit/modules.
 ut-modules: reimport
+	@rm -f "$(MODULE_LOG)"
 	$(SANDBOX_GODOT) --headless --log-file $(MODULE_LOG) -s $(GUT) -gdir=res://test/unit/modules -gexit
+	python3 tools/check_gut_log.py "$(MODULE_LOG)"
 
 # Run integration tests under test/integration after layering and reimport.
 int: layering reimport
+	@rm -f "$(INT_LOG)"
 	$(SANDBOX_GODOT) --headless --log-file $(INT_LOG) -s $(GUT) -gdir=res://test/integration -gexit
+	python3 tools/check_gut_log.py "$(INT_LOG)"
 
 # Run the playable demo headlessly with --demo-auto-run through the sandbox entry; fails on any error output.
 demo-test:
@@ -102,6 +109,7 @@ modules-check:
 
 # Check stable runtime ids and entity scene contracts.
 contract-check:
+	python3 tools/test_check_runtime_contracts.py
 	python3 tools/check_runtime_contracts.py
 
 # Audit cookbook field-documentation coverage.

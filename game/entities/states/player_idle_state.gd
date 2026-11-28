@@ -1,9 +1,9 @@
 class_name PlayerIdleState
-extends HfsmState
+extends State
 
 
 func enter(context: Dictionary = {}) -> void:
-	var body := owner_entity as CharacterBody2D
+	var body := (owner as Node) as CharacterBody2D
 	if body != null:
 		body.velocity = Vector2.ZERO
 

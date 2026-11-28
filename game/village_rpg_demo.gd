@@ -740,7 +740,7 @@ func _engage_field_beast_via_commands() -> void:
 
 
 func _attack_field_beast() -> void:
-	var state_machine := _player.get_state_machine_node()
+	var state_machine := _player.get_state_machine()
 	if state_machine == null:
 		return
 	var attacks := 0
@@ -771,7 +771,7 @@ func _cast_firebolt_command() -> void:
 
 
 func _dash_player_once() -> void:
-	var state_machine := _player.get_state_machine_node()
+	var state_machine := _player.get_state_machine()
 	if state_machine == null:
 		return
 	var start := _player.global_position
@@ -1256,7 +1256,7 @@ func _firebolt_visual_target() -> Node2D:
 
 
 func _player_facing_direction() -> Vector2:
-	var state_machine := _player.get_state_machine_node()
+	var state_machine := _player.get_state_machine()
 	if state_machine != null:
 		var facing: Vector2 = state_machine.blackboard.get_value("facing", Vector2.RIGHT)
 		if facing != Vector2.ZERO:

@@ -50,9 +50,6 @@ func _make_entity_root() -> EntityRoot:
 	identity.name = "EntityIdentity"
 	identity.entity_id = "inv.entity"
 	entity_root.add_child(identity)
-	var state_machine := Hfsm.new()
-	state_machine.name = "StateMachine"
-	entity_root.add_child(state_machine)
 	var receiver := CommandReceiver.new()
 	receiver.name = "CommandReceiver"
 	entity_root.add_child(receiver)

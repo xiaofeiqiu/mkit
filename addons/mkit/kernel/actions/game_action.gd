@@ -32,37 +32,162 @@ var on_complete_effects: Array[GameEffect] = []
 var on_cancel_effects: Array[GameEffect] = []
 
 
-## 绑定 ActionContext、重置 elapsed/finished/cancelled 状态，调用 `_on_start()`，并执行 on_start_effects 与动态 effects。
-func start(ctx: ActionContext) -> void:
+
+var _reserved: bool = false
+var _accepted: bool = false
+var _started: bool = false
+var _source_ref: WeakRef
+var _root_ref: WeakRef
+
+## 一次执行的实际 source；不随调用方修改 context.source 而改变。
+func get_bound_source() -> Node:
+	return _source_ref.get_ref() as Node if _source_ref != null else null
+
+
+## 当前实例是否可用于一次新的动作；terminal 或已预留的实例不可复用。
+func is_available_to_start() -> bool:
+	return not _reserved and not _started and not is_finished()
+
+
+## 查询本次绑定的生命周期。真正无源动作合法；已释放或改变归属的源拒绝。
+func source_failure_reason() -> String:
+	if not _reserved or context == null:
+		return "missing_action_binding"
+	if _source_ref == null:
+		return "" if typeof(context.source) == TYPE_NIL else "source_changed"
+	var source := get_bound_source()
+	if not is_instance_valid(source):
+		return "source_freed"
+	if context.source != source:
+		return "source_changed"
+	var root := EntityContract.resolve_entity_root(source)
+	if _root_ref != null:
+		var original := _root_ref.get_ref() as EntityRoot
+		if not is_instance_valid(original) or original != root:
+			return "source_root_changed"
+	elif root != null:
+		return "source_root_changed"
+	return EntityContract.source_lifecycle_failure(source)
+
+
+func _reserve_context(ctx: ActionContext) -> bool:
+	if not is_available_to_start() or ctx == null:
+		return false
+	if typeof(ctx.source) != TYPE_NIL:
+		if not is_instance_valid(ctx.source) or not EntityContract.source_lifecycle_failure(ctx.source).is_empty():
+			return false
+		_source_ref = weakref(ctx.source)
+		var root := EntityContract.resolve_entity_root(ctx.source)
+		if root != null:
+			_root_ref = weakref(root)
 	context = ctx
-	elapsed = 0.0
-	finished = false
-	cancelled_flag = false
-	_on_start()
-	_fire_effects(on_start_effects + _resolve_effects(context))
+	_reserved = true
+	return true
 
 
-## 在未完成且未取消时累加 elapsed，并把 delta 交给 `_on_update()`。
-func update(delta: float) -> void:
-	if finished or cancelled_flag:
+func _release_reservation() -> void:
+	if _accepted or _started or is_finished():
 		return
-	elapsed += delta
-	_on_update(delta)
+	context = null
+	_reserved = false
+	_source_ref = null
+	_root_ref = null
 
 
-## 标记 action 已取消，调用 `_on_cancel(reason)`，执行 on_cancel_effects 并发 `cancelled` signal。
-func cancel(reason: String = "") -> void:
-	if finished or cancelled_flag:
+func _accept_reserved() -> void:
+	_accepted = _reserved
+
+
+func _start_reserved() -> void:
+	if not _accepted or _started or is_finished():
+		return
+	var reason := source_failure_reason()
+	if not reason.is_empty():
+		_cancel_unstarted(reason)
+		return
+	_started = true
+	elapsed = 0.0
+	_on_start()
+	if cancelled_flag:
+		return
+	reason = source_failure_reason()
+	if not reason.is_empty():
+		if not is_finished():
+			cancel(reason)
+		return
+	_fire_effects(on_start_effects + _resolve_effects(context))
+	if not is_finished():
+		reason = source_failure_reason()
+		if not reason.is_empty():
+			cancel(reason)
+
+
+func _cancel_unstarted(reason: String) -> void:
+	if not _accepted or _started or is_finished():
 		return
 	cancelled_flag = true
-	_on_cancel(reason)
-	_fire_effects(on_cancel_effects)
 	cancelled.emit(self, reason)
 
 
-## 标记 action 已完成，调用 `_on_complete()`，执行 completion effects 与动态 effects，并发 `completed` signal。
+func _cancel_if_invalid() -> bool:
+	if is_finished():
+		return true
+	var reason := source_failure_reason()
+	if reason.is_empty():
+		return false
+	cancel(reason)
+	return true
+
+
+func _has_safe_cancel_context() -> bool:
+	if context == null:
+		return false
+	if _source_ref == null:
+		return typeof(context.source) == TYPE_NIL
+	var source := get_bound_source()
+	return is_instance_valid(source) and context.source == source
+
+
+## 直接同步启动一次动作。无效 source 或重复实例不执行业务 hook。
+func start(ctx: ActionContext) -> void:
+	if not _reserve_context(ctx):
+		push_warning("GameAction.start: action or source rejected")
+		return
+	_accept_reserved()
+	_start_reserved()
+
+
+## 仅推进已启动且 source 仍有效的动作。每次 hook 后再次检查关闭状态。
+func update(delta: float) -> void:
+	if not _started or is_finished() or _cancel_if_invalid():
+		return
+	elapsed += delta
+	_on_update(delta)
+	if not is_finished():
+		_cancel_if_invalid()
+
+
+## 取消已接受的动作；未实际启动时不运行取消 hook/effects。
+## 已失效 source/context 仅安全终止并报告生命周期错误。
+func cancel(reason: String = "") -> void:
+	if not _accepted or is_finished():
+		return
+	if not _started:
+		_cancel_unstarted(reason)
+		return
+	cancelled_flag = true
+	if _has_safe_cancel_context():
+		_on_cancel(reason)
+		_fire_effects(on_cancel_effects)
+	else:
+		push_error("GameAction: source or context invalid during cancellation: " + reason)
+	cancelled.emit(self, reason)
+
+
+## 在不可逆 completion 之前重新验证已绑定 source。
+## 通过后开始的 completion 不因其内部通知请求关闭而回滚。
 func complete() -> void:
-	if finished or cancelled_flag:
+	if not _started or is_finished() or _cancel_if_invalid():
 		return
 	finished = true
 	_on_complete()

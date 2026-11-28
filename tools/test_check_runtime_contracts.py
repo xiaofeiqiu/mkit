@@ -1,0 +1,47 @@
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import check_runtime_contracts as contracts
+
+
+class EntitySceneContracts(unittest.TestCase):
+    def test_indirect_entity_inheritance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = root / "game"
+            game.mkdir()
+            (game / "parent.gd").write_text("extends EntityRoot\nclass_name CustomRoot\n")
+            (game / "child.gd").write_text('extends "res://game/parent.gd"\n')
+            with patch.multiple(contracts, ROOT=root, GAME=game, ADDON=root / "addons"):
+                index = contracts.script_class_index()
+                index["EntityRoot"] = contracts.ENTITY_ROOT_SCRIPT
+                self.assertTrue(contracts.inherits_script("res://game/child.gd", contracts.ENTITY_ROOT_SCRIPT, index))
+                self.assertFalse(contracts.inherits_script("res://game/unknown.gd", contracts.ENTITY_ROOT_SCRIPT, index))
+
+    def test_derived_scene_rejects_legacy_node_and_missing_contract(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            game = root / "game"
+            addon = root / "addons" / "mkit"
+            game.mkdir()
+            kernel = addon / "kernel" / "entity"
+            kernel.mkdir(parents=True)
+            (kernel / "entity_root.gd").write_text("extends CharacterBody2D\nclass_name EntityRoot\n")
+            (game / "child.gd").write_text("extends EntityRoot\n")
+            (game / "child.tscn").write_text(
+                '[gd_scene format=3]\n'
+                '[ext_resource type="Script" path="res://game/child.gd" id="1"]\n'
+                '[node name="Child" type="CharacterBody2D"]\nscript = ExtResource("1")\n'
+                '[node name="StateMachine" type="Node" parent="."]\n'
+            )
+            with patch.multiple(contracts, ROOT=root, GAME=game, ADDON=addon):
+                issues = []
+                contracts.check_entity_scenes(issues)
+                self.assertTrue(any("legacy StateMachine child" in x for x in issues))
+                self.assertTrue(any("missing EntityRoot child EntityIdentity" in x for x in issues))
+
+
+if __name__ == "__main__":
+    unittest.main()

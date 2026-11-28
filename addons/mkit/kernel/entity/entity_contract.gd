@@ -53,18 +53,22 @@ static func get_entity_id(node: Node) -> String:
 	return identity.entity_id if identity != null else str(node.name if node != null else "")
 
 
-## 读取当前对象中的 `state_machine`；未找到时返回 null、空集合或该 API 的默认值。
-static func get_state_machine(node: Node) -> StateMachineBase:
+## 读取实体拥有的纯对象状态机。无机实体是合法配置，不产生缺失警告。
+static func get_state_machine(node: Node) -> StateMachine:
 	var root := resolve_entity_root(node)
-	if root != null:
-		var state_machine := root.get_state_machine_node()
-		if state_machine == null:
-			_warn_missing(node, "state_machine", "StateMachine")
-		return state_machine
-	if node == null:
-		return null
-	_warn_missing(node, "state_machine", "StateMachine")
-	return null
+	return root.get_state_machine() if root != null else null
+
+
+## 纯生命周期查询：节点已入树，且自身与所有当前祖先均未登记销毁。
+static func is_live_node(node: Node) -> bool:
+	if not is_instance_valid(node) or not node.is_inside_tree():
+		return false
+	var current := node
+	while current != null:
+		if current.is_queued_for_deletion():
+			return false
+		current = current.get_parent()
+	return true
 
 
 ## 读取当前对象中的 `command_receiver`；未找到时返回 null、空集合或该 API 的默认值。
@@ -132,9 +136,18 @@ static func _format_contract_hint(contract_kind: String) -> String:
 			return "Controllers/<controller>"
 		"identity":
 			return "EntityIdentity"
-		"state_machine":
-			return "StateMachine"
 		"command_receiver":
 			return "CommandReceiver"
 		_:
 			return "entity contract"
+
+
+## 统一实际 source 的生命周期准入；由动作和施法在各执行边界复查。
+## 无源动作需由 GameAction 明确记录，不通过此方法把无效 source 当作无源。
+static func source_lifecycle_failure(source: Node) -> String:
+	if not is_live_node(source):
+		return "source_not_live"
+	var root := resolve_entity_root(source)
+	if root != null and not root.is_runtime_ready():
+		return "source_runtime_not_ready"
+	return ""

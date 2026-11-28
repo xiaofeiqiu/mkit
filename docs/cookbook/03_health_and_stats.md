@@ -81,7 +81,6 @@ move_speed     = 160.0
 ```
 PlayerEntity  (EntityRoot)
 ├── EntityIdentity
-├── StateMachine
 │   └── Root
 │       ├── Idle
 │       └── Move

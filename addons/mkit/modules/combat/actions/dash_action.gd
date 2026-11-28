@@ -41,3 +41,10 @@ func _on_complete() -> void:
 	var body := context.source as CharacterBody2D
 	if body != null:
 		body.velocity = Vector2.ZERO
+
+
+## 取消 Dash 时清除本次动作的速度，包含原生离树路径。
+func _on_cancel(_reason: String) -> void:
+	var body := context.source as CharacterBody2D
+	if is_instance_valid(body):
+		body.velocity = Vector2.ZERO

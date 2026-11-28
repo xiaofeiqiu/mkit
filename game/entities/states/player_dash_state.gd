@@ -1,5 +1,5 @@
 class_name PlayerDashState
-extends HfsmState
+extends State
 
 var current_action: GameAction = null
 
@@ -17,25 +17,50 @@ func enter(context: Dictionary = {}) -> void:
 	var action := DashAction.new()
 	action.duration = 0.18
 	action.speed = 520.0
-	action.completed.connect(_on_action_completed)
-	current_action = action
 
 	var ctx := ActionContext.new()
-	ctx.source = owner_entity
+	ctx.source = (owner as Node)
 	ctx.direction = direction
 
 	var runner := Mkit.actions()
-	if runner == null:
-		request_transition.call_deferred("Player/Idle", {"reason": "missing_action_runner"})
-		return
-	runner.start_action(action, ctx)
+	current_action = action
+	action.completed.connect(_on_action_completed)
+	action.cancelled.connect(_on_action_cancelled)
+	if runner == null or runner.start_action(action, ctx) == null:
+		_clear_action("start_rejected")
+		request_transition("Player/Idle", {"reason": "start_rejected"})
 
 
 func exit(context: Dictionary = {}) -> void:
-	if current_action != null and not current_action.is_finished():
-		current_action.cancel("state_exit")
+	_clear_action("state_exit")
+
+
+func _on_action_completed(action: GameAction) -> void:
+	_on_action_terminal(action, "dash_finished")
+
+
+func _on_action_cancelled(action: GameAction, _reason: String) -> void:
+	_on_action_terminal(action, "dash_cancelled")
+
+
+func _on_action_terminal(action: GameAction, reason: String) -> void:
+	if action != current_action:
+		return
+	var root := owner as EntityRoot
+	var sm := machine
+	_clear_action(reason)
+	if root != null and root.is_runtime_ready() and sm != null and sm.is_in("Player/Dash"):
+		request_transition("Player/Idle", {"reason": reason})
+
+
+func _clear_action(reason: String) -> void:
+	var action := current_action
 	current_action = null
-
-
-func _on_action_completed(_action: GameAction) -> void:
-	request_transition("Player/Idle", {"reason": "dash_finished"})
+	if action == null:
+		return
+	if action.completed.is_connected(_on_action_completed):
+		action.completed.disconnect(_on_action_completed)
+	if action.cancelled.is_connected(_on_action_cancelled):
+		action.cancelled.disconnect(_on_action_cancelled)
+	if not action.is_finished():
+		action.cancel(reason)

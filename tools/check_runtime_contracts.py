@@ -311,6 +311,33 @@ def check_removed_machine_references(issues: list[str]) -> None:
                     add_issue(issues, "state-machine", path, f"line {line}: obsolete state machine reference")
 
 
+def check_addon_script_uids(issues: list[str]) -> None:
+    """The vendored addon is compared byte-for-byte. Do not let editor import
+    generate untracked script sidecars in a downstream project.
+    """
+    seen: dict[str, Path] = {}
+    for script in sorted(ADDON.rglob("*.gd")):
+        sidecar = script.with_name(script.name + ".uid")
+        if not sidecar.is_file():
+            add_issue(issues, "script-uid", script, "missing stable .gd.uid sidecar")
+            continue
+        uid = sidecar.read_text(encoding="utf-8").strip()
+        if not re.fullmatch(r"uid://[a-y0-8]{1,13}", uid):
+            add_issue(issues, "script-uid", sidecar, "invalid ResourceUID text")
+            continue
+        value = 0
+        for char in uid[6:]:
+            value = value * 34 + "abcdefghijklmnopqrstuvwxy012345678".index(char)
+        if value > 0x7FFFFFFFFFFFFFFF:
+            add_issue(issues, "script-uid", sidecar, "ResourceUID exceeds signed 63-bit range")
+            continue
+        canonical = str(value)
+        if canonical in seen:
+            add_issue(issues, "script-uid", sidecar, f"duplicate UID also in {rel(seen[canonical])}")
+        else:
+            seen[canonical] = sidecar
+
+
 def check_simulation_boundaries(issues: list[str]) -> None:
     """Reject direct authored wall-time reads and public bypasses of the internal event dispatch.
 
@@ -346,6 +373,7 @@ def main() -> int:
     check_entity_scenes(issues)
     check_removed_machine_references(issues)
     check_simulation_boundaries(issues)
+    check_addon_script_uids(issues)
     check_addon_save_contracts(issues)
     check_game_scene_save_ids(issues)
 
@@ -355,7 +383,7 @@ def main() -> int:
             print(f"  {issue}")
         return 1
 
-    print("runtime-contracts passed: service IDs, entity scenes, save contracts and simulation boundaries.")
+    print("runtime-contracts passed: service IDs, entity scenes, save contracts, simulation boundaries and addon script UIDs.")
     return 0
 
 

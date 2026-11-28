@@ -171,6 +171,10 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 
 ---
 
+## Addon 脚本资源标识
+
+框架的每个 GDScript 与其稳定的 `.gd.uid` 一同纳入版本控制；下游严格按上游 Git tree 同步，不在游戏工程重新生成另一份 UID。runtime contract check 检查 addon 脚本 sidecar 存在、格式及重复标识，防止编辑器导入后产生与锁定提交不同的副本。
+
 ## 模拟逻辑时间与驱动
 
 `SimulationClock` 按 (due_ms, order, enqueue_seq) 使用索引最小堆调度。advance(0) 处理当前逻辑毫秒；周期任务按上次计划时刻重排。TaskScope 组织取消生命周期，TaskHandle 只弱引用时钟；同刻保护和暂停原因属于实例而非帧。RealtimeDriver 从时钟获取唯一推进权，只累积有效帧，暂停/恢复混合帧及绑定首帧不产生时间债务；离树立即撤权，不销毁 Simulation。

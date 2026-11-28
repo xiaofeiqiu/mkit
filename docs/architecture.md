@@ -108,11 +108,13 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 | CREATE | 服务 id 冲突；创建结果与声明不符 | 释放已创建的 Node 服务，不调用钩子 |
 | REGISTER | `adopt_services()` 拒绝 | 同上 |
 | INITIALIZE | 按顺序调用 `_on_services_ready() -> Error`，返回值不是 `OK`（包括没有返回值） | `shutdown_owned_services()` |
-| CONTENT | `fail_on_content_errors` 下内容校验有错误 | 同上，不读档 |
+| CONTENT | `fail_on_content_errors` 下数据库路径加载、资源注册或内容校验有错误（含 null 数据库） | 同上，不读档 |
 | PROFILE | `load_profile_on_boot` 为真且读档结果为 `blocked` | 同上，不请求进入 |
 | ENTRY | 初始场景的进入请求被拒绝 | 同上，启动场景保持为当前场景 |
 
-`boot()` 返回 true 表示服务全部就绪、内容有效、存档按配置处理完毕，并且初始场景的进入请求已被接受。**应用就绪**以初始场景确认进入为准：`SceneService` 发出 `scene_changed` 并打印 `[mkit] application ready: entered <path>`。已接受的进入请求之后发生的失败是致命错误，应用以退出码 1 退出。失败时 `failed_step`、`boot_errors` 记录失败步骤与全部原因。`save_path`、`save_backup_count` 在创建 SaveService 后立即应用，与是否读档无关。
+`boot()` 返回 true 表示服务全部就绪、内容已校验（严格模式下必须有效）、存档按配置处理完毕，并且初始场景的进入请求已被接受。**应用就绪**以初始场景确认进入为准：`SceneService` 发出 `scene_changed` 并打印 `[mkit] application ready: entered <path>`。已接受的进入请求之后发生的失败是致命错误，应用以退出码 1 退出。失败时 `failed_step`、`boot_errors` 记录失败步骤与全部原因。`save_path`、`save_backup_count` 在创建 SaveService 后立即应用，与是否读档无关。
+
+`ResourceDatabase.get_all_resources(errors)` 收集有效资源，并把每条无法加载的路径（数据库 id / 路径 / 索引）加入调用方的错误数组。`ContentService.load_database()` 将加载错误与注册错误一并保留，`validate_all()` 汇总它们和 ContentDefinition 的校验错误。严格模式在 CONTENT 失败、逆序释放服务、不读档、不进入场景；非严格模式继续使用有效资源，但明确报错，且 `content_errors` / `validate_all()` 保留诊断，不得视为内容有效。
 
 ### 服务钩子（鸭子类型）
 

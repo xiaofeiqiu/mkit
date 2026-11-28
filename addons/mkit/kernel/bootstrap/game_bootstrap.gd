@@ -6,7 +6,7 @@ extends Node
 ## 使用：在 `_ready()` 中自动调用 `boot()`。任一步失败都会撤销本次启动创建的全部服务，并在 `failed_step`、`boot_errors` 中报告。
 ## 示例：`func _register_modules(catalog: ModuleCatalog) -> void: MkitModules.register(catalog)`
 ##
-## `boot()` 返回 true 表示服务全部就绪、内容有效、存档按配置处理完毕，并且初始场景已加载、实例化、进入请求已被接受
+## `boot()` 返回 true 表示服务全部就绪、内容已校验（严格模式下必须有效）、存档按配置处理完毕，并且初始场景已加载、实例化、进入请求已被接受
 ## （`initial_scene_path` 为空时没有最后一项，供测试与 headless 入口使用）。应用就绪以初始场景确认进入为准：
 ## `SceneService` 发出 `scene_changed` 并打印 `[mkit] application ready: entered <path>`；已接受的进入请求之后
 ## 发生的失败是致命错误，应用以退出码 1 退出。
@@ -24,7 +24,7 @@ enum BootStep { NONE, PRECONDITION, RESOLVE, CREATE, REGISTER, INITIALIZE, CONTE
 @export var save_path: String = ""
 ## 存档轮换备份数量；创建 SaveService 后立即应用。
 @export_range(0, 2) var save_backup_count := 0
-## 内容校验有错误时终止启动。
+## 内容加载、注册或校验有错误时终止启动；关闭时仍保留 content_errors 并报告错误。
 @export var fail_on_content_errors := false
 ## 启动时是否读档；测试与批量模拟关闭它。
 @export var load_profile_on_boot := true
@@ -210,8 +210,7 @@ func _load_content() -> Array[String]:
 	var errors: Array[String] = []
 	var content := ServiceRegistry.get_port(ContentService.SERVICE_ID) as ContentService
 	for db in resource_databases:
-		if db != null:
-			content.load_database(db)
+		content.load_database(db)
 	if composition.has("audio"):
 		var audio := ServiceRegistry.get_port(AudioService.SERVICE_ID) as AudioService
 		audio.register_audio_definitions(content.get_all_by_type(AudioDefinition.TYPE_NAME))

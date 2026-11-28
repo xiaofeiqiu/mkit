@@ -1,11 +1,22 @@
 extends GutTest
 
 var registry: ContentService
+const DATABASE_TEST_DIR := "user://tests/content_service"
+const VALID_RESOURCE_PATH := DATABASE_TEST_DIR + "/valid.tres"
+const MISSING_RESOURCE_PATH := DATABASE_TEST_DIR + "/missing.tres"
+const CORRUPT_RESOURCE_PATH := DATABASE_TEST_DIR + "/corrupt.tres"
 
 
 func before_each() -> void:
 	registry = ContentService.new()
 	add_child_autofree(registry)
+	DirAccess.make_dir_recursive_absolute(DATABASE_TEST_DIR)
+
+
+func after_each() -> void:
+	for path in [VALID_RESOURCE_PATH, MISSING_RESOURCE_PATH, CORRUPT_RESOURCE_PATH]:
+		if FileAccess.file_exists(path):
+			DirAccess.remove_absolute(path)
 
 
 # --- new rpg content ids resolve through _extract_content_id ---
@@ -83,6 +94,72 @@ func test_tc_cr_09_validation_result_tracks_warnings_and_errors() -> void:
 	result.add_error("missing content id")
 	assert_false(result.success)
 	assert_eq(result.errors, ["missing content id"])
+
+
+func test_database_loads_valid_path_and_embedded_resource() -> void:
+	var stored := AudioDefinition.new()
+	stored.audio_id = "sfx.path_valid"
+	assert_eq(ResourceSaver.save(stored, VALID_RESOURCE_PATH), OK)
+	var embedded := AudioDefinition.new()
+	embedded.audio_id = "sfx.embedded_valid"
+	var database := ResourceDatabase.new()
+	database.database_id = "valid"
+	database.resources = [embedded]
+	database.resource_paths = [VALID_RESOURCE_PATH]
+	registry.load_database(database)
+	assert_eq(registry.get_resource(embedded.audio_id), embedded)
+	var loaded := registry.get_resource(stored.audio_id) as AudioDefinition
+	assert_not_null(loaded)
+	assert_eq(registry.get_all_by_type(AudioDefinition.TYPE_NAME).size(), 2)
+	assert_true(registry.validate_all().success)
+
+
+func test_database_records_missing_and_empty_paths_without_losing_valid_content() -> void:
+	var stored := AudioDefinition.new()
+	stored.audio_id = "sfx.valid_after_missing"
+	assert_eq(ResourceSaver.save(stored, VALID_RESOURCE_PATH), OK)
+	var database := ResourceDatabase.new()
+	database.database_id = "mixed"
+	database.resource_paths = [MISSING_RESOURCE_PATH, VALID_RESOURCE_PATH, ""]
+	registry.load_database(database)
+	var result := registry.validate_all()
+	assert_false(result.success)
+	assert_eq(result.errors, [
+		"ResourceDatabase 'mixed' resource_paths[0]: failed to load resource '%s'" % MISSING_RESOURCE_PATH,
+		"ResourceDatabase 'mixed' resource_paths[2]: failed to load resource ''",
+	] as Array[String])
+	assert_true(registry.has(stored.audio_id))
+	assert_eq(registry.validate_all().errors, result.errors, "Repeated validation retains diagnostics")
+
+
+func test_database_records_a_path_that_exists_but_cannot_load() -> void:
+	var file := FileAccess.open(CORRUPT_RESOURCE_PATH, FileAccess.WRITE)
+	assert_not_null(file)
+	if file == null:
+		return
+	file.store_string("not a valid resource")
+	file.close()
+	assert_true(ResourceLoader.exists(CORRUPT_RESOURCE_PATH))
+	var database := ResourceDatabase.new()
+	database.database_id = "corrupt"
+	database.resource_paths = [CORRUPT_RESOURCE_PATH]
+	registry.load_database(database)
+	# Godot itself reports the parser/load failures; the framework must retain
+	# the path as a structured validation error as well.
+	assert_engine_error("Parse Error")
+	assert_engine_error("Failed loading resource")
+	var result := registry.validate_all()
+	assert_false(result.success)
+	assert_eq(result.errors, [
+		"ResourceDatabase 'corrupt' resource_paths[0]: failed to load resource '%s'" % CORRUPT_RESOURCE_PATH,
+	] as Array[String])
+
+
+func test_null_database_is_invalid_not_silently_ignored() -> void:
+	registry.load_database(null)
+	var result := registry.validate_all()
+	assert_false(result.success)
+	assert_eq(result.errors, ["Resource database is null"] as Array[String])
 
 
 class _QuestRes:

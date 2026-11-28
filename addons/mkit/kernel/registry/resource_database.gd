@@ -14,14 +14,23 @@ extends Resource
 @export var resource_paths: Array[String] = []
 
 
-## 读取当前对象中的 `all_resources`；未找到时返回 null、空集合或该 API 的默认值。
-func get_all_resources() -> Array[Resource]:
+## 返回内嵌资源与成功加载的路径资源，按声明顺序收集。
+## 每个无法加载的路径（包括空路径）向调用者提供的 errors 追加一条诊断，包含数据库来源、索引及路径。
+## 不在此决定是否终止启动；ContentService 将这些错误纳入 validate_all()，由启动配置决定策略。
+func get_all_resources(errors: Array[String]) -> Array[Resource]:
 	var result: Array[Resource] = []
 	result.append_array(resources)
-	for path in resource_paths:
-		var res: Resource = load(path)
+	var source := database_id if not database_id.is_empty() else resource_path
+	if source.is_empty():
+		source = "<unnamed>"
+	for index in range(resource_paths.size()):
+		var path := resource_paths[index]
+		var res: Resource = null
+		# Do not invoke load() for absent/empty paths: the structured diagnostic is sufficient.
+		if not path.strip_edges().is_empty() and ResourceLoader.exists(path):
+			res = ResourceLoader.load(path)
 		if res != null:
 			result.append(res)
 		else:
-			push_warning("Failed to load resource: %s" % path)
+			errors.append("ResourceDatabase '%s' resource_paths[%d]: failed to load resource '%s'" % [source, index, path])
 	return result

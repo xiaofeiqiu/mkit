@@ -147,12 +147,8 @@ func _valid_stop(stop: Callable) -> bool:
 
 func _run_until(stop: Callable, horizon: int, max_tasks: int) -> StopReason:
 	var executed: int = 0
-	while true:
-		# Do not evaluate a predicate whose owner may already have been destroyed.
-		if _closed:
-			return StopReason.DISPOSED
-		if is_faulted():
-			return StopReason.SAME_TIME_LIMIT
+	# A disposed or faulted clock must not evaluate a potentially released owner.
+	while not _closed and not is_faulted():
 		if not _valid_stop(stop):
 			push_error("SimulationClock: run_until predicate is no longer valid")
 			return StopReason.INVALID_CALL
@@ -179,6 +175,8 @@ func _run_until(stop: Callable, horizon: int, max_tasks: int) -> StopReason:
 		if not _execute_next():
 			return StopReason.SAME_TIME_LIMIT
 		executed += 1
+	# Loop exit is only possible on permanent disposal or a sticky same-time fault.
+	return StopReason.DISPOSED if _closed else StopReason.SAME_TIME_LIMIT
 
 
 ## Add a nonempty, nonreserved reason. Effective transition interrupts an active advance.

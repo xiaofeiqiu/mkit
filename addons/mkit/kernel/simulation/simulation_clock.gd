@@ -9,6 +9,19 @@ const _MAX_INT: int = 9223372036854775807
 ## Reserved sticky fault pause reason; callers cannot remove it.
 const _FAULT: StringName = &"fault"
 
+## Eight distinct outcomes of a bounded manual run. Only CONDITION_MET means the
+## requested condition was reached. INVALID_CALL and DISPOSED are not recoverable pauses.
+enum StopReason {
+	CONDITION_MET, ## The supplied predicate is true.
+	PAUSED, ## A pause reason or an in-operation pause interruption stopped advancement.
+	IDLE, ## No queued task can advance an unmet condition.
+	TIME_LIMIT, ## The next task is beyond the inclusive time horizon.
+	TASK_LIMIT, ## The task budget is exhausted before the next eligible task.
+	SAME_TIME_LIMIT, ## Sticky same-millisecond runaway protection.
+	INVALID_CALL, ## Invalid arguments, predicate, reentry or lack of advancement authority.
+	DISPOSED, ## The clock was permanently closed before or during this run.
+}
+
 class TaskRecord:
 	extends RefCounted
 	var id: int
@@ -105,6 +118,67 @@ func next_due_ms() -> int:
 ## Zero advances drain tasks due now. Paused, interrupted or invalid calls do not incur time debt.
 func advance(delta_ms: int) -> int:
 	return _advance(delta_ms, null, 0)
+
+
+## Jump directly between scheduled task times until stop is true or a bounded stop reason occurs.
+## The zero-argument predicate must return bool and only inspect owner state. Both budgets
+## are nonnegative; the time horizon is inclusive and relative to the entry time.
+## Manual run_until is unavailable while a RealtimeDriver owns this clock.
+func run_until(stop: Callable, max_ms: int, max_tasks: int) -> StopReason:
+	if _closed:
+		push_error("SimulationClock: run_until on disposed clock")
+		return StopReason.DISPOSED
+	if _advancing or not _can_add(_now_ms, max_ms) or max_tasks < 0 or not _valid_stop(stop):
+		push_error("SimulationClock: invalid or reentrant run_until")
+		return StopReason.INVALID_CALL
+	if not _authorized(null, 0):
+		push_error("SimulationClock: run_until without current driver authority")
+		return StopReason.INVALID_CALL
+	_advancing = true
+	_interrupted = false
+	var reason: StopReason = _run_until(stop, _now_ms + max_ms, max_tasks)
+	_advancing = false
+	return reason
+
+
+func _valid_stop(stop: Callable) -> bool:
+	return stop.is_valid() and stop.get_argument_count() == 0
+
+
+func _run_until(stop: Callable, horizon: int, max_tasks: int) -> StopReason:
+	var executed: int = 0
+	while true:
+		# Do not evaluate a predicate whose owner may already have been destroyed.
+		if _closed:
+			return StopReason.DISPOSED
+		if is_faulted():
+			return StopReason.SAME_TIME_LIMIT
+		if not _valid_stop(stop):
+			push_error("SimulationClock: run_until predicate is no longer valid")
+			return StopReason.INVALID_CALL
+		var satisfied: Variant = stop.call()
+		# Disposal and sticky fault outrank the result, including a true predicate.
+		if _closed:
+			return StopReason.DISPOSED
+		if is_faulted():
+			return StopReason.SAME_TIME_LIMIT
+		if typeof(satisfied) != TYPE_BOOL:
+			push_error("SimulationClock: run_until predicate must return bool")
+			return StopReason.INVALID_CALL
+		if satisfied:
+			return StopReason.CONDITION_MET
+		if _interrupted or is_paused():
+			return StopReason.PAUSED
+		if _heap.is_empty():
+			return StopReason.IDLE
+		if _heap[0].due_ms > horizon:
+			_move_to(horizon)
+			return StopReason.TIME_LIMIT
+		if executed >= max_tasks:
+			return StopReason.TASK_LIMIT
+		if not _execute_next():
+			return StopReason.SAME_TIME_LIMIT
+		executed += 1
 
 
 ## Add a nonempty, nonreserved reason. Effective transition interrupts an active advance.

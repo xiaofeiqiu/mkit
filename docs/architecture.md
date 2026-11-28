@@ -175,6 +175,8 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 
 `SimulationClock` 按 (due_ms, order, enqueue_seq) 使用索引最小堆调度。advance(0) 处理当前逻辑毫秒；周期任务按上次计划时刻重排。TaskScope 组织取消生命周期，TaskHandle 只弱引用时钟；同刻保护和暂停原因属于实例而非帧。RealtimeDriver 从时钟获取唯一推进权，只累积有效帧，暂停/恢复混合帧及绑定首帧不产生时间债务；离树立即撤权，不销毁 Simulation。
 
+手动 headless 驱动使用 advance 或 run_until；两者共享同一单任务执行路径。run_until 的非负时间/任务预算按入口计算，直接跳到下一任务时刻，不空跑帧。D1 已由项目负责人批准：StopReason 包含 CONDITION_MET、PAUSED、IDLE、TIME_LIMIT、TASK_LIMIT、SAME_TIME_LIMIT、INVALID_CALL、DISPOSED。只有 CONDITION_MET 代表目标条件达成。合法运行中的检查优先级为销毁 → sticky fault → stop 条件 → 暂停/中断 → 空队列 → 下一任务超出 inclusive horizon → task budget。非法参数、无效谓词、重入或缺少推进权报错返回 INVALID_CALL；对已销毁的 clock 调用报错返回 DISPOSED。stop 为无参、只读、返回 bool 的谓词；销毁后不再调用它。
+
 ## 应用事件与模拟事件
 
 `EventService` 保留 Node、原生信号及应用事件对象身份，持有唯一的 `EventBus` 分发实现；`Simulation` 则持有绑定本地时钟和 ID 的 EventBus，不使用应用服务。精确类型订阅先于通配；两组在原生通知前固定快照。退订或关闭立即使尚未调用的登记失效。应用发布的同步嵌套栈内，Registry shutdown / clear 通过已有 blocker 原子拒绝，退出后由 owner 显式重试。

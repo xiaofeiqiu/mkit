@@ -291,3 +291,183 @@ func test_freed_callable_is_retired_without_invocation() -> void:
 	assert_false(handle.is_pending())
 	assert_eq(clock.root_scope.pending_count(), 0)
 	clock._close()
+
+
+
+func _never_stop() -> bool:
+	return false
+
+
+func _always_stop() -> bool:
+	return true
+
+
+func test_run_until_condition_pause_idle_and_budget_precedence() -> void:
+	var clock := SimulationClock.new()
+	var outcomes: Array[int] = []
+	clock.pause(&"ui")
+	assert_eq(clock.run_until(_always_stop, 0, 0), SimulationClock.StopReason.CONDITION_MET)
+	assert_eq(clock.run_until(_never_stop, 0, 0), SimulationClock.StopReason.PAUSED)
+	clock.resume(&"ui")
+	assert_eq(clock.run_until(_never_stop, 50, 0), SimulationClock.StopReason.IDLE)
+	assert_eq(clock.now_ms, 0)
+	clock.at(7, func() -> void: outcomes.append(clock.now_ms))
+	assert_eq(clock.run_until(_never_stop, 5, 0), SimulationClock.StopReason.TIME_LIMIT)
+	assert_eq(clock.now_ms, 5, "time limit takes precedence when next due exceeds horizon")
+	assert_eq(clock.run_until(_never_stop, 2, 0), SimulationClock.StopReason.TASK_LIMIT)
+	assert_eq(clock.now_ms, 5, "task limit does not jump into the future")
+	assert_eq(clock.run_until(func() -> bool: return outcomes.size() == 1, 2, 1), SimulationClock.StopReason.CONDITION_MET)
+	assert_eq(outcomes, [7] as Array[int])
+	assert_eq(clock.now_ms, 7)
+	assert_eq(clock.run_until(_never_stop, 100, 0), SimulationClock.StopReason.IDLE)
+	assert_eq(clock.now_ms, 7)
+	clock._close()
+
+
+func test_run_until_inclusive_horizon_dynamic_order_and_zero_budget() -> void:
+	var clock := SimulationClock.new()
+	var log: Array[String] = []
+	clock.at(10, func() -> void:
+		log.append("first")
+		clock.at(10, func() -> void: log.append("priority"), null, -1)
+		clock.at(10, func() -> void: log.append("new"))
+	)
+	clock.at(10, func() -> void: log.append("existing"))
+	clock.at(11, func() -> void: log.append("future"))
+	assert_eq(clock.run_until(_never_stop, 10, 1), SimulationClock.StopReason.TASK_LIMIT)
+	assert_eq(clock.now_ms, 10)
+	assert_eq(log, ["first"] as Array[String])
+	assert_eq(clock.run_until(_never_stop, 0, 0), SimulationClock.StopReason.TASK_LIMIT)
+	assert_eq(clock.run_until(_never_stop, 0, 3), SimulationClock.StopReason.TIME_LIMIT)
+	assert_eq(log, ["first", "priority", "existing", "new"] as Array[String])
+	assert_eq(clock.now_ms, 10)
+	assert_eq(clock.run_until(_never_stop, 1, 1), SimulationClock.StopReason.IDLE)
+	assert_eq(log, ["first", "priority", "existing", "new", "future"] as Array[String])
+	assert_eq(clock.now_ms, 11)
+	clock._close()
+
+
+func test_run_until_pause_interrupt_and_condition_precedence() -> void:
+	var clock := SimulationClock.new()
+	var done: Array[bool] = [false]
+	var log: Array[int] = []
+	clock.at(8, func() -> void:
+		clock.pause(&"choice")
+		clock.resume(&"choice")
+	)
+	clock.at(8, func() -> void:
+		log.append(clock.now_ms)
+		clock.pause(&"choice")
+		done[0] = true
+	)
+	assert_eq(clock.run_until(_never_stop, 100, 5), SimulationClock.StopReason.PAUSED)
+	assert_eq(clock.now_ms, 8)
+	assert_false(clock.is_paused())
+	assert_true(log.is_empty())
+	assert_eq(clock.run_until(func() -> bool: return done[0], 0, 1), SimulationClock.StopReason.CONDITION_MET)
+	assert_true(clock.is_paused())
+	assert_eq(log, [8] as Array[int])
+	clock.resume(&"choice")
+	assert_eq(clock.run_until(_never_stop, 100, 5), SimulationClock.StopReason.IDLE)
+	assert_eq(clock.now_ms, 8)
+	clock._close()
+
+
+func test_run_until_same_time_cap_shared_across_budgets_advance_and_pause() -> void:
+	var clock := SimulationClock.new(3)
+	var calls: Array[int] = []
+	for i in range(4):
+		clock.at(0, func() -> void: calls.append(i))
+	assert_eq(clock.run_until(_never_stop, 0, 1), SimulationClock.StopReason.TASK_LIMIT)
+	clock.pause(&"ui")
+	assert_eq(clock.run_until(_never_stop, 0, 1), SimulationClock.StopReason.PAUSED)
+	clock.resume(&"ui")
+	assert_eq(clock.run_until(_never_stop, 0, 1), SimulationClock.StopReason.TASK_LIMIT)
+	assert_eq(clock.advance(0), 0)
+	assert_push_error("SimulationClock: same-time task limit")
+	assert_eq(calls, [0, 1, 2] as Array[int])
+	assert_eq(clock.run_until(_always_stop, 100, 10), SimulationClock.StopReason.SAME_TIME_LIMIT)
+	assert_eq(clock.next_due_ms(), 0)
+	assert_eq(clock.now_ms, 0)
+	var other := SimulationClock.new(3)
+	assert_eq(other.run_until(_never_stop, 0, 1), SimulationClock.StopReason.IDLE)
+	clock._close()
+	other._close()
+
+
+func test_run_until_reentry_and_invalid_predicates_are_rejected() -> void:
+	var clock := SimulationClock.new()
+	var calls: Array[int] = []
+	clock.at(3, func() -> void:
+		assert_eq(clock.run_until(_never_stop, 10, 1), SimulationClock.StopReason.INVALID_CALL)
+		assert_push_error("SimulationClock: invalid or reentrant run_until")
+		assert_eq(clock.advance(1), 0)
+		assert_push_error("SimulationClock: invalid or reentrant advance")
+		calls.append(3)
+	)
+	for budgets: Array in [[-1, 1], [1, -1]]:
+		assert_eq(clock.run_until(_never_stop, budgets[0], budgets[1]), SimulationClock.StopReason.INVALID_CALL)
+		assert_push_error("SimulationClock: invalid or reentrant run_until")
+	assert_eq(clock.run_until(Callable(), 1, 1), SimulationClock.StopReason.INVALID_CALL)
+	assert_push_error("SimulationClock: invalid or reentrant run_until")
+	assert_eq(clock.run_until(func(_arg: int) -> bool: return false, 1, 1), SimulationClock.StopReason.INVALID_CALL)
+	assert_push_error("SimulationClock: invalid or reentrant run_until")
+	assert_eq(clock.run_until(func() -> int: return 1, 10, 1), SimulationClock.StopReason.INVALID_CALL)
+	assert_push_error("SimulationClock: run_until predicate must return bool")
+	assert_eq(clock.now_ms, 0)
+	assert_eq(clock.next_due_ms(), 3)
+	var checks: Array[int] = []
+	var stop := func() -> bool:
+		checks.append(clock.now_ms)
+		assert_eq(clock.run_until(_never_stop, 1, 1), SimulationClock.StopReason.INVALID_CALL)
+		assert_push_error("SimulationClock: invalid or reentrant run_until")
+		assert_eq(clock.advance(1), 0)
+		assert_push_error("SimulationClock: invalid or reentrant advance")
+		return not calls.is_empty()
+	assert_eq(clock.run_until(stop, 3, 1), SimulationClock.StopReason.CONDITION_MET)
+	assert_eq(checks, [0, 3] as Array[int])
+	assert_eq(calls, [3] as Array[int])
+	assert_eq(clock.run_until(_never_stop, 9223372036854775807, 1), SimulationClock.StopReason.INVALID_CALL)
+	assert_push_error("SimulationClock: invalid or reentrant run_until")
+	assert_eq(clock.now_ms, 3)
+	clock._close()
+
+
+func test_run_until_disposal_does_not_invoke_owner_predicate_again() -> void:
+	var sim := Simulation.new(4)
+	var clock := sim.clock
+	var checks: Array[int] = []
+	var log: Array[int] = []
+	clock.at(2, func() -> void:
+		log.append(2)
+		sim.dispose()
+	)
+	clock.at(2, func() -> void: log.append(99))
+	var stop := func() -> bool:
+		checks.append(clock.now_ms)
+		return false
+	assert_eq(clock.run_until(stop, 50, 10), SimulationClock.StopReason.DISPOSED)
+	assert_eq(checks, [0] as Array[int])
+	assert_eq(log, [2] as Array[int])
+	assert_eq(clock.now_ms, 2)
+	assert_eq(clock.run_until(stop, 1, 1), SimulationClock.StopReason.DISPOSED)
+	assert_push_error("SimulationClock: run_until on disposed clock")
+	assert_eq(checks, [0] as Array[int])
+
+
+func test_run_until_rejects_manual_execution_during_real_time_binding() -> void:
+	var sim := Simulation.new(2)
+	var driver := RealtimeDriver.new()
+	add_child_autofree(driver)
+	assert_true(driver.bind(sim))
+	var checks: Array[int] = []
+	var stop := func() -> bool:
+		checks.append(1)
+		return true
+	assert_eq(sim.clock.run_until(stop, 1, 1), SimulationClock.StopReason.INVALID_CALL)
+	assert_push_error("SimulationClock: run_until without current driver authority")
+	assert_true(checks.is_empty())
+	driver.unbind()
+	assert_eq(sim.clock.run_until(stop, 0, 0), SimulationClock.StopReason.CONDITION_MET)
+	assert_eq(checks, [1] as Array[int])
+	sim.dispose()

@@ -8,6 +8,8 @@ allowed but must be listed.
 
 ### Breaking
 
+- Owner-approved D1: `SimulationClock.run_until()` provides bounded event-driven execution with eight distinct `StopReason` values. `INVALID_CALL` distinguishes invalid invocations and predicates from budget exhaustion; `DISPOSED` distinguishes irreversible disposal from pause. Only `CONDITION_MET` is successful condition completion.
+
 - SimulationClock owns an integer-millisecond indexed task heap, nested cancellation scopes, and pause revisions. RealtimeDriver obtains one exclusive binding and translates accepted frame time to the same clock advance path; no frame-time debt or shared simulation service is introduced.
 
 - Application EventService delegates to EventBus. Registration snapshots cover both precise and wildcard groups before notification; retired registrations cannot rejoin the active publication. Registry shutdown and clear refuse active synchronous event publication, including nesting. Shutdown permanently closes the adapter. Simulation events use local clock/IDs, finite acyclic value payloads and isolated observer snapshots; they do not publish on the application bus.

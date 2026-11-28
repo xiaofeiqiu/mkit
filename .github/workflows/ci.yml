@@ -93,3 +93,34 @@ jobs:
       - name: Whispering Forest regression
         if: steps.scope.outputs.docs_only != 'true'
         run: make forest-test GODOT=godot
+
+      # Temporary M0.3 acceptance diagnostic; remove after comparing the actual
+      # leaked object types/resources. Do not alter the normal test gate.
+      - name: M0.3 leak comparison (verbose base and head)
+        if: github.event_name == 'pull_request' && steps.scope.outputs.docs_only != 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          baseline="$RUNNER_TEMP/mkit-m03-baseline"
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          git worktree add --detach "$baseline" "$BASE_SHA"
+          trap 'git worktree remove --force "$baseline"' EXIT
+          for label in head base; do
+            source="$GITHUB_WORKSPACE"
+            if [ "$label" = base ]; then source="$baseline"; fi
+            log="$RUNNER_TEMP/mkit-m03-$label-modules.log"
+            echo "::group::M0.3 $label $(git -C "$source" rev-parse HEAD)"
+            (
+              cd "$source"
+              make reimport GODOT=godot > "$RUNNER_TEMP/mkit-m03-$label-import.log" 2>&1
+              GODOT_BIN=godot tools/godot_sandbox.sh --headless --verbose --log-file "$log" -s addons/gut/gut_cmdln.gd -gdir=res://test/unit/modules -gexit > "$RUNNER_TEMP/mkit-m03-$label-stdout.log" 2>&1
+            ) || {
+              tail -n 80 "$RUNNER_TEMP/mkit-m03-$label-import.log" || true
+              tail -n 120 "$RUNNER_TEMP/mkit-m03-$label-stdout.log" || true
+              exit 1
+            }
+            grep -E 'ObjectDB instances were leaked|resources still in use at exit|Leaked instance:|Resource still in use:|Orphan StringName:|Passing Tests|Failing Tests|All tests passed' "$log" || true
+            if grep -E 'SCRIPT ERROR:|ERROR: Failed to load script' "$log"; then exit 1; fi
+            echo "::endgroup::"
+          done

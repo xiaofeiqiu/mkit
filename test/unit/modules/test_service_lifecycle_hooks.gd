@@ -31,7 +31,14 @@ func after_each() -> void:
 
 
 func test_event_service_shutdown_clears_subscriptions() -> void:
-	events._on_services_shutdown()
+	# A pre-initialization shutdown is safe and irreversible for that instance.
+	var unused := EventService.new()
+	add_child_autofree(unused)
+	unused._on_services_shutdown()
+	unused._on_services_shutdown()
+	assert_eq(unused.get_subscription_count(), 0)
+	unused.subscribe("x", _noop)
+	assert_push_error("EventService: service is closed")
 	events.subscribe("x", _noop)
 	events.subscribe(EventService.ANY_EVENT, _noop)
 	events.emit_event("x")

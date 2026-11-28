@@ -1,0 +1,141 @@
+extends GutTest
+
+
+func test_event_metadata_and_observer_snapshots_are_instance_local() -> void:
+	var a := Simulation.new(42)
+	var b := Simulation.new(42)
+	var payload := {"nested": [{"value": 7}], "other": 2}
+	var seen: Array[DomainEvent] = []
+	var b_seen: Array[DomainEvent] = []
+	a.events.subscribe("hit", func(event: DomainEvent) -> void:
+		event.event_type = "tampered"
+		event.event_id = "tampered"
+		event.timestamp = -1.0
+		event.payload["nested"][0]["value"] = 99
+		event.payload["sim_time_ms"] = -1
+	)
+	a.events.subscribe(EventBus.ANY_EVENT, func(event: DomainEvent) -> void: seen.append(event))
+	b.events.subscribe("hit", func(event: DomainEvent) -> void: b_seen.append(event))
+	a.clock.advance(13)
+	assert_true(a.events.emit_event("hit", "actor_1", "actor_2", payload))
+	assert_eq(seen.size(), 1)
+	assert_eq(seen[0].event_type, "hit")
+	assert_eq(seen[0].event_id, "event_1")
+	assert_eq(seen[0].timestamp, 0.013)
+	assert_eq(seen[0].payload["sim_time_ms"], 13)
+	assert_eq(seen[0].payload["nested"][0]["value"], 7)
+	assert_eq(payload["nested"][0]["value"], 7)
+	assert_false(payload.has("sim_time_ms"))
+	assert_true(b_seen.is_empty())
+	assert_true(b.events.emit_event("hit"))
+	assert_eq(b_seen[0].event_id, "event_1")
+	assert_eq(b_seen[0].payload["sim_time_ms"], 0)
+	var history := a.events.recent_events
+	history[0].payload["nested"][0]["value"] = 55
+	history[0].source_id = "wrong"
+	history.clear()
+	assert_eq(a.events.recent_events[0].payload["nested"][0]["value"], 7)
+	assert_eq(a.events.recent_events[0].source_id, "actor_1")
+	assert_false(a.events.has_method("emit_domain_event"))
+	a.dispose()
+	b.dispose()
+
+
+func test_invalid_payload_does_not_consume_ids_or_touch_cache() -> void:
+	var sim := Simulation.new(9)
+	var bad_object := RefCounted.new()
+	var cyclic_array: Array = []
+	cyclic_array.append(cyclic_array)
+	var cyclic_dict: Dictionary = {}
+	cyclic_dict["self"] = cyclic_dict
+	var invalid: Array[Dictionary] = [
+		{"object": bad_object}, {"callback": func() -> void: pass}, {"bad": Vector2.ONE},
+		{"nan": NAN}, {"inf": INF}, {"nested": {1: "bad"}}, {"cycle": cyclic_array}, cyclic_dict,
+	]
+	for data in invalid:
+		assert_false(sim.events.emit_event("hit", "", "", data))
+		assert_push_error("EventBus: simulation payload must be finite acyclic value data")
+	for data: Dictionary in [{"sim_time_ms": 0}, {&"sim_time_ms": 0}]:
+		assert_false(sim.events.emit_event("hit", "", "", data))
+		assert_push_error("EventBus: sim_time_ms is reserved")
+	assert_false(sim.events.emit_event(""))
+	assert_push_error("EventBus: invalid simulation event type")
+	assert_false(sim.events.emit_event(EventBus.ANY_EVENT))
+	assert_push_error("EventBus: invalid simulation event type")
+	assert_true(sim.ids.to_save_data().is_empty())
+	assert_true(sim.events.recent_events.is_empty())
+	# Release intentionally constructed cycles; the bus never retained either.
+	cyclic_array.clear()
+	cyclic_dict.clear()
+	var shared: Array = [1, &"value", null, true]
+	assert_true(sim.events.emit_event("hit", "", "", {"left": shared, "right": shared}))
+	var cached := sim.events.recent_events[0]
+	assert_eq(cached.event_id, "event_1")
+	cached.payload["left"][0] = 2
+	assert_eq(cached.payload["right"][0], 1)
+	sim.dispose()
+
+
+func test_dispose_from_event_retires_remaining_callbacks_and_all_containers() -> void:
+	var sim := Simulation.new(11)
+	var clock := sim.clock
+	var events := sim.events
+	var random := sim.random
+	var ids := sim.ids
+	var calls: Array[String] = []
+	var scope := clock.root_scope.child()
+	var handle := clock.every(5, func() -> void: calls.append("unexpected"), 0, scope)
+	events.subscribe("end", func(_event: DomainEvent) -> void:
+		calls.append("end")
+		sim.dispose()
+	)
+	events.subscribe("end", func(_event: DomainEvent) -> void: calls.append("later"))
+	assert_true(events.emit_event("end"))
+	assert_eq(calls, ["end"] as Array[String])
+	assert_true(sim.is_disposed)
+	assert_null(sim.clock)
+	assert_null(sim.random)
+	assert_null(sim.events)
+	assert_null(sim.ids)
+	assert_true(clock.is_closed)
+	assert_true(events.is_closed)
+	assert_true(random.is_closed)
+	assert_true(ids.is_closed)
+	assert_true(scope.is_closed)
+	assert_false(handle.is_pending())
+	assert_eq(clock.root_scope.pending_count(), 0)
+	assert_eq(events.get_subscription_count(), 0)
+	assert_true(events.recent_events.is_empty())
+	assert_false(events.emit_event("end"))
+	assert_push_error("EventBus: bus is closed")
+	sim.dispose()
+
+
+func test_dispose_breaks_callback_ownership_cycles_and_leaves_other_simulation_alive() -> void:
+	var sim := Simulation.new(12)
+	var other := Simulation.new(12)
+	var clock := sim.clock
+	var bus := sim.events
+	var retained := RefCounted.new()
+	var retained_ref := weakref(retained) as WeakRef
+	# bind() holds the argument until the clock or bus retires its callback.
+	clock.after(100, _keep_object.bind(retained))
+	bus.subscribe("x", _keep_event_object.bind(retained))
+	retained = null
+	assert_not_null(retained_ref.get_ref())
+	assert_eq(sim.random.randf(), other.random.randf())
+	assert_eq(sim.ids.next_id("actor"), other.ids.next_id("actor"))
+	sim.dispose()
+	assert_null(retained_ref.get_ref())
+	assert_eq(other.ids.next_id("actor"), "actor_2")
+	assert_eq(other.clock.advance(100), 100)
+	assert_true(other.events.emit_event("x"))
+	other.dispose()
+
+
+func _keep_object(_value: RefCounted) -> void:
+	pass
+
+
+func _keep_event_object(_event: DomainEvent, _value: RefCounted) -> void:
+	pass

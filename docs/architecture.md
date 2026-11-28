@@ -171,6 +171,12 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 
 ---
 
+## 应用事件与模拟事件
+
+`EventService` 保留 Node、原生信号及应用事件对象身份，持有唯一的 `EventBus` 分发实现；`Simulation` 则持有绑定本地时钟和 ID 的 EventBus，不使用应用服务。精确类型订阅先于通配；两组在原生通知前固定快照。退订或关闭立即使尚未调用的登记失效。应用发布的同步嵌套栈内，Registry shutdown / clear 通过已有 blocker 原子拒绝，退出后由 owner 显式重试。
+
+模拟事件只接受值 payload，拒绝循环、对象、非有限浮点和调用方指定的 sim_time_ms；分配本地 ID，注入整数逻辑毫秒。每位订阅者和历史查询获得独立值快照，不共享可变事件。DomainEvent / GameCommand 的 create_at 接收显式元数据，不读取 tick；旧应用 factory 保持原行为。
+
 ## 独立随机流与 ID 序列
 
 `RandomStreams` 和 `IdSequence` 是无节点、无 Registry 依赖的独立所有权容器；应用级 `RandomService`、`IdService` 分别继承相同实现，由 core 组合管理。需要确定性局部随机源时显式以 seed 构造 `RandomStreams`，命名流以显式 seed 创建；局部 ID 使用独立 `IdSequence`，不消耗应用持久计数。命名 RNG 的 seed/state 继续以十进制字符串保存。owner 结束时显式 close，关闭不可逆；core 应用服务由 Registry shutdown 关闭。默认 seed 的唯一权威来源是默认 RNG 自身的 seed，容器的 `seed_value` 只读并即时查询。模拟内借用默认或命名 RNG 时禁止系统随机化；已经借出的裸 RNG 不能被撤销，关闭后只允许作为隔离的旧引用，不得转交给新的 owner。

@@ -8,6 +8,8 @@ allowed but must be listed.
 
 ### Breaking
 
+- Application EventService delegates to EventBus. Registration snapshots cover both precise and wildcard groups before notification; retired registrations cannot rejoin the active publication. Registry shutdown and clear refuse active synchronous event publication, including nesting. Shutdown permanently closes the adapter. Simulation events use local clock/IDs, finite acyclic value payloads and isolated observer snapshots; they do not publish on the application bus.
+
 - `TimeService.get_unix_time()` is removed. Use core `WallClock` (`Mkit.wall_clock().now_unix()`) for real Unix seconds; test overrides accept a nonnegative integer, a valid zero-argument Callable, or null. A bad dynamic value returns -1 and reports an error, never silently falls back to system time. `DomainEvent.create_at()` and `GameCommand.create_at()` accept explicit metadata without reading ticks; application factories keep their existing behavior.
 
 - `RandomService` and `IdService` reuse the instance-owned `RandomStreams` and `IdSequence` primitives. Core-owned containers close at application shutdown. Random seed and RNG properties are read-only; use `set_seed()` rather than assigning them. The application default RNG remains randomized; its seed getter reads the actual default generator seed. Closed containers reject draws, allocations and snapshot/restore operations. Borrowed RNG objects are not revoked; do not reuse them across owners or use system randomization inside simulations.

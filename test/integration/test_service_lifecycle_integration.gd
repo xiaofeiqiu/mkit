@@ -140,3 +140,59 @@ func test_shutdown_before_the_native_call_cancels_the_entry() -> void:
 func _try_shutdown_after_native_call(outcome: Dictionary) -> void:
 	outcome["result"] = ServiceRegistry.shutdown_owned_services()
 	outcome["owned"] = ServiceRegistry.get_owned_service_ids()
+
+
+func test_registry_shutdown_and_clear_refuse_full_nested_event_publication() -> void:
+	_boot()
+	var events := ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
+	var nonowned := Node.new()
+	add_child_autofree(nonowned)
+	assert_true(ServiceRegistry.register_service("m0.5.nonowned", nonowned))
+	var delivered: Array[String] = []
+	events.domain_event_emitted.connect(func(event: DomainEvent) -> void:
+		if event.event_type == "m0.5.outer":
+			delivered.append("signal")
+			_assert_shutdown_refused_during_publication(events, false)
+			_assert_shutdown_refused_during_publication(events, true)
+	)
+	events.subscribe("m0.5.outer", func(_event: DomainEvent) -> void:
+		delivered.append("outer_before")
+		events.emit_event("m0.5.inner")
+		delivered.append("outer_after")
+		_assert_shutdown_refused_during_publication(events, false)
+		_assert_shutdown_refused_during_publication(events, true)
+	)
+	events.subscribe("m0.5.inner", func(_event: DomainEvent) -> void:
+		delivered.append("inner")
+		_assert_shutdown_refused_during_publication(events, false)
+		_assert_shutdown_refused_during_publication(events, true)
+	)
+	events.emit_event("m0.5.outer")
+	assert_eq(delivered, ["signal", "outer_before", "inner", "outer_after"] as Array[String])
+	var event_node_id := events.get_instance_id()
+	assert_true(ServiceRegistry.shutdown_owned_services())
+	assert_false(is_instance_id_valid(event_node_id))
+	assert_same(ServiceRegistry.get_port("m0.5.nonowned"), nonowned)
+	assert_true(ServiceRegistry.clear())
+	assert_false(ServiceRegistry.has_service("m0.5.nonowned"))
+
+
+func _assert_shutdown_refused_during_publication(events: EventService, clear_all: bool) -> void:
+	var owned := ServiceRegistry.get_owned_service_ids()
+	var registered := ServiceRegistry.get_registered_service_ids()
+	var objects: Dictionary = {}
+	for id in registered:
+		objects[id] = ServiceRegistry.get_port(id)
+	var subscriptions := events.get_subscription_count()
+	var recent := events.recent_events.duplicate()
+	var parent := events.get_parent()
+	var result: bool = ServiceRegistry.clear() if clear_all else ServiceRegistry.shutdown_owned_services()
+	assert_false(result)
+	assert_push_error("events: event publication is in progress")
+	assert_eq(ServiceRegistry.get_owned_service_ids(), owned)
+	assert_eq(ServiceRegistry.get_registered_service_ids(), registered)
+	for id in registered:
+		assert_same(ServiceRegistry.get_port(id), objects[id])
+	assert_eq(events.get_subscription_count(), subscriptions)
+	assert_eq(events.recent_events, recent)
+	assert_same(events.get_parent(), parent)

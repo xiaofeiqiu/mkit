@@ -6,6 +6,19 @@ allowed but must be listed.
 
 ## Unreleased
 
+### Breaking
+
+- `SceneService.change_scene(scene_path, boot_entry := false)` now uses Godot's native
+  `SceneTree.change_scene_to_node()`: it validates, loads and instantiates synchronously,
+  returns true when the request is accepted, and performs the native change at the next
+  idle time. `scene_changed` is emitted only after the new scene has become
+  `SceneTree.current_scene` (it used to be emitted in the same call); `current_scene_path`
+  updates at that point. A second request while one is pending is rejected with
+  `scene_change_failed(path, "transition_pending")`. An accepted request that does not
+  enter reports `superseded` or `not_entered`. Subclasses overriding `change_scene()` must
+  take the new `boot_entry` parameter.
+- `SceneService.transition_locked` is removed; use `is_transition_pending()`.
+
 ### Changed
 
 - Target engine documented as Godot `4.7.dev5` (`4.7.dev5.official.a8643700c`) instead of

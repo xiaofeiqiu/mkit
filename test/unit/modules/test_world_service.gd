@@ -15,7 +15,7 @@ class StubSceneRouter:
 	var auto_emit: bool = false
 	var return_value: bool = true
 
-	func change_scene(scene_path: String) -> bool:
+	func change_scene(scene_path: String, _boot_entry: bool = false) -> bool:
 		changed_paths.append(scene_path)
 		if not return_value:
 			scene_change_failed.emit(scene_path, "stub_fail")

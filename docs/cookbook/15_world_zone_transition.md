@@ -62,7 +62,7 @@ Mkit.commands().dispatch(command)
 
 ## 关键认知：纯换场景和世界区域跳转不是一回事
 
-`SceneService.change_scene(path)` 只做场景切换，适合标题页、失败界面、重载当前关卡这类没有"世界区域"语义的跳转。
+`SceneService.change_scene(path)` 只做场景切换，适合标题页、失败界面、重载当前关卡这类没有"世界区域"语义的跳转。它复用 Godot 的原生切换：返回 true 表示请求已被接受，新场景确认进入后才发 `scene_changed`；切换进行中再次请求会被拒绝。
 
 `WorldService.go_to_zone(zone_id, spawn_id)` 是 RPG / 冒险地图常用入口：它会按 `ZoneDefinition.scene_path` 切场景，切完后按 `spawn_id` 放置玩家，发区域事件，播放区域 BGM，并把当前区域写入 `world.zone` 存档 scope。
 

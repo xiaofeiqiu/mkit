@@ -52,7 +52,7 @@ class EmbeddedSceneRouter:
 
 	var host: Node = null
 
-	func change_scene(scene_path: String) -> bool:
+	func change_scene(scene_path: String, _boot_entry: bool = false) -> bool:
 		if scene_path == "" or host == null:
 			scene_change_failed.emit(scene_path, "invalid_embedded_scene")
 			return false

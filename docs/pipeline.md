@@ -1152,13 +1152,14 @@ sequenceDiagram
     P->>WS: go_to_zone("zone.forest", "from_village")
     WS->>WS: 记下 _pending_zone_id / _pending_spawn_id
     WS->>SC: change_scene(zone.scene_path)
-    SC->>SC: get_tree().change_scene_to_file → scene_changed
+    SC->>SC: 校验并实例化 → 延迟调用 change_scene_to_node
+    SC->>SC: SceneTree.scene_changed 确认进入 → scene_changed
     Note over WS: 监听 scene_changed → _finalize_zone_entry（call_deferred）
     WS->>WS: place_player_at_spawn(spawn_id)（找 SpawnPoint）
     WS->>WS: zone_changed.emit + WorldEvents.zone_changed + 播 BGM
 ```
 
-> 纯换场景用 `SceneService.change_scene`（带 `transition_locked` 防重入）；带"区域 + 出生点 + BGM"语义用 `WorldService.go_to_zone`，目标场景里要有 `spawn_id` 匹配的 `SpawnPoint`。
+> 纯换场景用 `SceneService.change_scene`：它复用 Godot 的原生切换，返回 true 只表示请求被接受，新场景确认成为 `current_scene` 后才发 `scene_changed`；已有待处理请求时拒绝新请求（`scene_change_failed(path, "transition_pending")`，可用 `is_transition_pending()` 查询），避免引擎静默丢弃前一个请求；已接受的请求没有进入时发 `scene_change_failed`（`superseded` / `not_entered`）。带"区域 + 出生点 + BGM"语义用 `WorldService.go_to_zone`，目标场景里要有 `spawn_id` 匹配的 `SpawnPoint`。
 
 ### 关键代码
 
@@ -1169,7 +1170,9 @@ sequenceDiagram
 # 代码直接换场景：
 var scenes := Mkit.scenes()
 if not scenes.change_scene("res://game/scenes/forest.tscn"):
-    push_error("场景切换失败")
+    push_error("场景切换请求被拒绝")
+else:
+    await scenes.scene_changed  # 新场景已进入
 ```
 
 ### 相关文档

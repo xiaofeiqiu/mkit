@@ -48,7 +48,7 @@ func after_each() -> void:
 func test_tc_int_spawn_room_run_01_spawn_scene_effect_direct_loads_scene_and_sets_transform() -> void:
 	_save_spawn_probe_scene()
 	var world := _make_current_scene_root("SpawnWorld")
-	var bootstrap := IntTestHelpers.make_bootstrap()
+	var bootstrap := IntTestHelpers.make_bootstrap(["world", "death_loot", "pool"])
 	bootstrap.save_path = SAVE_PATH
 	world.add_child(bootstrap)
 
@@ -110,7 +110,7 @@ func test_tc_int_spawn_room_run_02_run_room_entity_reward_and_loot_pipeline() ->
 	_save_entity_scene()
 	_save_room_scene()
 	var world := _make_current_scene_root("RunWorld")
-	var bootstrap := IntTestHelpers.make_bootstrap()
+	var bootstrap := IntTestHelpers.make_bootstrap(["world", "death_loot", "pool"])
 	bootstrap.resource_databases = [_make_content_database()]
 	bootstrap.save_path = SAVE_PATH
 	bootstrap.replacements = [
@@ -232,7 +232,7 @@ func test_tc_int_spawn_room_run_02_run_room_entity_reward_and_loot_pipeline() ->
 
 func test_tc_int_spawn_room_run_03_object_pool_acquire_release_roundtrip() -> void:
 	_save_spawn_probe_scene()
-	var bootstrap := IntTestHelpers.make_bootstrap()
+	var bootstrap := IntTestHelpers.make_bootstrap(["world", "death_loot", "pool"])
 	bootstrap.save_path = SAVE_PATH
 	add_child_autofree(bootstrap)
 	var pool := ServiceRegistry.get_port("pool") as PoolService

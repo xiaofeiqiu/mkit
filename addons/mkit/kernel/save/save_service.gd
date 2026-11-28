@@ -460,10 +460,7 @@ func _is_inactive_service_registry_child(node: Node) -> bool:
 		return false
 	if node.get_parent() != ServiceRegistry:
 		return false
-	for service_id in ServiceRegistry.get_registered_service_ids():
-		if ServiceRegistry.get_port(service_id) == node:
-			return false
-	return true
+	return not ServiceRegistry.is_registered_instance(node)
 
 
 func _format_errors(errors: Array[String]) -> String:

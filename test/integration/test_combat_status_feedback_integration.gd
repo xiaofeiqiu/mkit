@@ -237,7 +237,7 @@ func test_tc_int_cmb_05_debug_overlay_registers_debug_service_and_reads_target()
 
 
 func _boot_with_database(database: ResourceDatabase, fixed_random: bool = false) -> GameBootstrap:
-	var bootstrap := IntTestHelpers.make_bootstrap()
+	var bootstrap := IntTestHelpers.make_bootstrap(["combat", "quest"])  # QuestService turns entity_died into enemy_killed
 	bootstrap.resource_databases = [database]
 	bootstrap.save_path = SAVE_PATH
 	if fixed_random:

@@ -5,6 +5,9 @@ extends Node
 ## 下游：会连接状态机、命令历史和未处理命令 hook，不直接依赖具体游戏内容。
 ## 使用：当项目实体需要被 CommandService 通过 target_id 路由命令时使用它。
 ## 示例：`var instance := CommandReceiver.new()`
+##
+## 可选依赖 commands（等价回退）：组合了 commands 时自动注册到 CommandService，命令可按 `receiver_id` 路由；
+## 没有组合时不注册，`receive_command()` 与 `_process()` 在本地处理命令，结果相同，只是不能经 CommandService 按 id 分发。
 
 ## CommandService 路由命令时使用的接收者 id；同一运行场景内应保持唯一。
 @export var receiver_id: String = ""

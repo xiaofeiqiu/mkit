@@ -127,19 +127,14 @@ func _emit_drop(drop: LootDropResult) -> void:
 		events.emit_domain_event(LootEvents.loot_dropped(drop))
 
 
+# 必需依赖（core 的 events、content 与 loot）由组合保证存在，直接取用。
 func _get_events() -> EventService:
-	if not ServiceRegistry.has_service(EventService.SERVICE_ID):
-		return null
 	return ServiceRegistry.get_port(EventService.SERVICE_ID) as EventService
 
 
 func _get_content() -> ContentService:
-	if not ServiceRegistry.has_service(ContentService.SERVICE_ID):
-		return null
 	return ServiceRegistry.get_port(ContentService.SERVICE_ID) as ContentService
 
 
 func _get_loot() -> LootService:
-	if not ServiceRegistry.has_service(LootService.SERVICE_ID):
-		return null
 	return ServiceRegistry.get_port(LootService.SERVICE_ID) as LootService

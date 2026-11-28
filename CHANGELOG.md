@@ -48,6 +48,13 @@ allowed but must be listed.
   missing-service warning; `Mkit.ui()` stays optional.
 - `UIManager` and `DebugOverlay` register on `_enter_tree()` and unregister themselves on
   `_exit_tree()`.
+- `GameAction` reports an error when it has effects to run but the `effects` module is not
+  composed (it used to skip them silently). `SpawnSceneEffect` uses the pool only when the
+  `pool` module is composed and otherwise instantiates directly. `DeathLootService` reads its
+  required dependencies directly. `HitboxComponent`, `DealDamageEffect` and
+  `LootService.apply_selected()` no longer construct a private CombatService/EffectService when
+  their module's service is missing; the facade reports the missing module and the hit, effect or
+  selection fails.
 
 ### Changed
 
@@ -60,6 +67,9 @@ allowed but must be listed.
 ### Added
 
 - `Mkit.ids()`.
+- `make modules-check` (part of `make check`): `tools/check_module_requires.py` checks every
+  service access in `addons/mkit` against the module requires/optional declarations.
+- `ServiceRegistry.is_registered_instance()`.
 - `EventService.get_subscription_count()`; lifecycle hooks for `EventService`, `QuestService`,
   `DeathLootService`, `WorldService`, `ActionService` and `SceneService`.
 

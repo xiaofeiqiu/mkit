@@ -75,6 +75,11 @@ func get_port(service_id: String) -> Object:
 	return service
 
 
+## `service` 是否是某个已登记 id（拥有或不拥有）的实例。
+func is_registered_instance(service: Object) -> bool:
+	return service != null and _services.values().has(service)
+
+
 ## 返回当前已登记 service id 的排序列表（含拥有与不拥有的登记），供调试、文档示例和测试断言使用。
 func get_registered_service_ids() -> Array[String]:
 	var ids: Array[String] = []

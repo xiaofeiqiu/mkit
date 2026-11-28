@@ -13,8 +13,8 @@ DEMO_LOG ?= /tmp/mkit_demo_auto.log
 # use $(GODOT) directly.
 SANDBOX_GODOT := GODOT_BIN="$(GODOT)" $(CURDIR)/tools/godot_sandbox.sh
 
-# Full local gate: dependency layering, runtime contract validation, docs validation, and every test gate.
-check: layering contract-check docs-check test
+# Full local gate: dependency layering, module dependency declarations, runtime contract validation, docs validation, and every test gate.
+check: layering modules-check contract-check docs-check test
 
 # Run all test gates: unit tests, integration tests, and demo auto-run smoke.
 test: ut int demo-test
@@ -95,6 +95,10 @@ docs-check:
 layering:
 	python3 tools/check_layering.py
 
+# Check that service accesses in addons/mkit match the module requires/optional declarations.
+modules-check:
+	python3 tools/check_module_requires.py
+
 # Check stable runtime ids and entity scene contracts.
 contract-check:
 	python3 tools/check_runtime_contracts.py
@@ -104,7 +108,7 @@ cookbook-fields:
 	sh tools/audit_cookbook_fields.sh
 
 .NOTPARALLEL:
-.PHONY: check test run editor clean clean-cache reimport ut sandbox-guard-check ut-kernel ut-modules int demo-test docs-server docs-xml docs-html docs-api docs-check layering contract-check cookbook-fields
+.PHONY: check test run editor clean clean-cache reimport ut sandbox-guard-check ut-kernel ut-modules int demo-test docs-server docs-xml docs-html docs-api docs-check layering modules-check contract-check cookbook-fields
 .PHONY: forest-sample forest-test
 forest-sample:
 	$(GODOT) --path . --rendering-method gl_compatibility --resolution 1280x720 --scene res://game/whispering_forest/bootstrap.tscn

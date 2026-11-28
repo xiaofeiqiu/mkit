@@ -69,7 +69,7 @@ res://addons/mkit/
 
 ### 运行后建议的收口验证
 
-改动 addon 代码或文档时，运行完整门禁 `make check`（layering、contract-check、docs-check、单元、集成与示例测试）；改了公开 API 或 `##` doc comment 时先运行 `make docs-api`。
+改动 addon 代码或文档时，运行完整门禁 `make check`（layering、modules-check、contract-check、docs-check、单元、集成与示例测试）；改了公开 API 或 `##` doc comment 时先运行 `make docs-api`。
 
 自动化测试目标经 `tools/godot_sandbox.sh` 启动 Godot，用户目录（`user://`）落在临时沙盒中：GUT 由 `res://.gutconfig.json` 的 pre-run 守卫检查实际解析出的 `user://`，不在沙盒内时一个测试也不运行并以退出码 1 结束；示例自动运行等非 GUT 入口经 `res://test/support/sandbox_entry.tscn` 在游戏代码与读档之前做同样的检查。只在 macOS 上实测，Linux 与 Windows 未验证。`run`、`editor` 等手动游玩目标不经沙盒。
 

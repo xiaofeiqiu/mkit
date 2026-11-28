@@ -126,7 +126,7 @@ func apply_selected(option: RewardOption, context: GameplayContext) -> bool:
 	var ctx := GameplayContext.from_context(context)
 	var executor := Mkit.effects()
 	if executor == null:
-		executor = EffectService.new()
+		return false
 	var results := executor.execute_many(option.effects, ctx, true)
 	for result in results:
 		if not result.success:

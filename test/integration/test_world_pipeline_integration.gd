@@ -56,7 +56,7 @@ func test_tc_int_world_01_portal_navigation_places_player_and_advances_quest() -
 	_save_village_scene()
 	_save_field_scene()
 
-	var bootstrap := IntTestHelpers.make_bootstrap()
+	var bootstrap := IntTestHelpers.make_bootstrap(["world", "quest", "progression"])
 	bootstrap.resource_databases = [_make_database()]
 	bootstrap.save_path = SAVE_PATH
 	bootstrap.replacements = [

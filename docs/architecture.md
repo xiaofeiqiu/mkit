@@ -91,6 +91,14 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 | death_loot | death_loot | loot | — |
 | world | world | audio、loot、scenes | — |
 
+**依赖的语义**
+
+- **必需依赖**由组合保证存在、先于本模块初始化，直接取用，不写 `has_service` 回退；万一取不到（只可能是绕过组合的误用），初始化钩子返回 `ERR_UNCONFIGURED`，或由门面在调用处报错。
+- **可选依赖**只在 `boot()` 完成后的运行期按需取用（先 `has_service`），不在初始化或关闭钩子中使用，也不在初始化时缓存。缺失时只有两种处理，写在相应类的 `##` 注释里：**等价回退**（pool → `SpawnSceneEffect` 直接实例化；commands → `CommandReceiver` 在本地处理命令）或**用到时明确报错**（`GameAction` 带效果但没有组合 effects 时报错，效果不执行）。
+- 模块拥有其服务类所在的目录及子目录，目录中的非服务类（组件、效果、动作等）也算该模块的代码；对本模块自己的服务可以直接访问，表示「使用这个类就必须组合本模块」。不归任何模块的目录（inventory、entity、ai、interaction、ui、debug）访问 core 之外的服务时必须先判断。
+
+`make modules-check`（`tools/check_module_requires.py`，`make check` 的一部分）按以上规则静态检查 `Mkit.xxx()` 与 `ServiceRegistry.get_port/has_service()` 的每处访问；它是正则级检查，`MkitModule.define()` 必须写成固定格式。
+
 ### 启动步骤（`GameBootstrap.boot()`，在 `_ready()` 中调用）
 
 | 步骤 | 失败条件 | 失败时 |

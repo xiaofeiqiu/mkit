@@ -4,6 +4,7 @@ extends Node
 ## The owner keeps the Simulation alive. This driver holds only weak references
 ## and obtains exclusive advancement authority from the simulation's clock.
 ## The first frame and mixed pause/resume frames are intentionally discarded.
+## An interrupted advance discards fractional time even at its exact target.
 
 ## Upper exclusive bound for converting a floating-point budget to a signed int64.
 const _INT64_LIMIT: float = 9223372036854775808.0
@@ -146,7 +147,10 @@ func _process_frame(delta: float) -> void:
 			_clear_binding()
 		return
 	var final_revision: int = clock.pause_revision
-	if advanced != budget or final_revision != revision or clock.is_paused() or clock.is_faulted():
+	# The revision can be unchanged when a valid pause request interrupted
+	# the operation but could not allocate its next revision.
+	if clock._interrupted or advanced != budget or final_revision != revision \
+			or clock.is_paused() or clock.is_faulted():
 		_remainder_ms = 0.0
 	else:
 		_remainder_ms = fraction

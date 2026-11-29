@@ -863,3 +863,69 @@ func _install_completion_owner(clock: SimulationClock) -> WeakRef:
 	assert_push_error("SimulationClock: completion callback already connected")
 	assert_eq(clock._advance_completed.get_connections().size(), 1)
 	return weakref(owner) as WeakRef
+
+
+func test_pause_revision_exhaustion_interrupts_manual_operations_without_committing_pause() -> void:
+	const EXHAUSTED: int = 9223372036854775807
+	for mode: String in ["advance", "run_until"]:
+		var clock := SimulationClock.new()
+		# Boundary input only; exercise the real pause/advance implementation.
+		clock._pause_revision = EXHAUSTED
+		var calls: Array[String] = []
+		var completions: Array[int] = []
+		assert_true(clock.connect_advance_completed(func() -> void:
+			assert_true(clock.is_advancing())
+			completions.append(clock.now_ms)
+		))
+		clock.at(10, func() -> void:
+			calls.append("request")
+			clock.pause(&"choice")
+			assert_false(clock.is_paused(), "failed revision must not commit a pause")
+			assert_eq(clock.pause_revision, EXHAUSTED)
+		)
+		clock.at(10, func() -> void: calls.append("same"))
+		clock.at(20, func() -> void: calls.append("future"))
+		if mode == "advance":
+			assert_eq(clock.advance(100), 10)
+		else:
+			assert_eq(clock.run_until(func() -> bool: return false, 100, 100),
+				SimulationClock.StopReason.PAUSED)
+		assert_push_error("SimulationClock: pause revision exhausted")
+		assert_eq(clock.now_ms, 10)
+		assert_eq(calls, ["request"] as Array[String])
+		assert_eq(completions, [10] as Array[int])
+		assert_eq(clock.root_scope.pending_count(), 2)
+		assert_eq(clock.next_due_ms(), 10)
+		assert_false(clock.is_advancing())
+		assert_false(clock.is_paused())
+		assert_false(clock.is_faulted())
+		# No committed pause, no permanent lock and no remaining time debt.
+		assert_eq(clock.advance(20), 20)
+		assert_eq(clock.now_ms, 30)
+		assert_eq(calls, ["request", "same", "future"] as Array[String])
+		assert_eq(completions, [10, 30] as Array[int])
+		assert_eq(clock.pause_revision, EXHAUSTED)
+		clock._close()
+
+
+func test_exhausted_pause_revision_does_not_admit_invalid_reasons_or_change_idle_state() -> void:
+	var clock := SimulationClock.new()
+	clock._pause_revision = 9223372036854775807
+	clock.pause(&"ui")
+	assert_push_error("SimulationClock: pause revision exhausted")
+	assert_false(clock.is_paused())
+	var calls: Array[int] = []
+	clock.at(3, func() -> void:
+		clock.pause(&"")
+		clock.pause(&"fault")
+		calls.append(clock.now_ms)
+	)
+	clock.at(5, func() -> void: calls.append(clock.now_ms))
+	assert_eq(clock.advance(10), 10, "invalid reasons do not interrupt an admitted operation")
+	assert_push_error("SimulationClock: invalid pause reason or closed clock")
+	assert_push_error("SimulationClock: invalid pause reason or closed clock")
+	assert_eq(calls, [3, 5] as Array[int])
+	assert_false(clock.is_paused())
+	assert_false(clock.is_faulted())
+	assert_eq(clock.pause_revision, 9223372036854775807)
+	clock._close()

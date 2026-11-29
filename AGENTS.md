@@ -2,6 +2,15 @@
 
 Codex 和 Claude Code 共用本文件。共享规则更新在 `AGENTS.md`，根目录的 `CLAUDE.md` 始终保留 `@AGENTS.md` 导入。
 
+## PR 沟通身份标识
+
+所有 AI Agent（包括开发、设计、评审、复审、Feedback 处理、定时任务和其他自动化 Agent）在 GitHub PR 中发布或更新任何由自己撰写的消息时，必须明确标识实际发言者及本次所用模型。不能因为共用负责人的 GitHub 账号而省略署名，也不得以负责人本人的身份发言。
+
+- **适用范围**：PR 描述、普通评论、行级 Review Comment、Review Summary（包括 APPROVE、REQUEST_CHANGES、COMMENT 等评审提交）、线程回复、Feedback 处理结果、验证与状态更新、自动化通知等。每条独立消息均须署名，不能只在首次留言或评审汇总中署名。
+- **统一格式**：在消息正文第一行使用 `[Agent: <实际 Agent/平台名称> | Model: <实际模型名称及已知版本> | Effort: <实际推理强度> | Role: <本次职责>]`。例如 `[Agent: Claude Code | Model: Opus 5.5 | Effort: Medium | Role: Reviewer]`、`[Agent: ChatGPT | Model: GPT-6.2 | Effort: Unknown | Role: Developer]`；Codex、dot 和其他 Agent 同样使用自己的真实名称。示例仅说明格式，不是默认配置。
+- **真实性**：使用本次实际执行消息撰写或评审的 Agent 和模型信息；模型、版本或 Effort 未由运行环境提供或无法确认时，对未知字段标记 `Unknown`，不得猜测、照抄示例或将其他 Agent 的模型冒充为自己的模型。使用多个模型协作时，署名标明实际发言者；如其他模型参与实质评审或实现，可另注明其已知身份与职责。代为转述他人意见时明确区分转述者与原作者。
+- **机器可读性**：保留上述字段名和格式，既有 Review Summary 的 Reviewer、Reviewed SHA、Verdict、Review Round 等字段仍按评审规范填写；不得为添加署名而改变审核结论或角色权限。署名用于辨识来源和排查工作流，不是认证凭据，也不替代真实授权、事件来源校验或独立评审。GitHub 自身生成且 Agent 无法编辑的系统事件不要求附加署名。
+
 ## 项目协作与验收约定
 
 - MKit 是可复用的 Godot 游戏运行时框架。项目架构与依赖边界以 [Architecture](docs/architecture.md) 为准；版本、公开行为及兼容性要求以 [Compatibility](docs/compatibility.md) 为准；当前 API 契约以源码 `##` doc comment 及其生成的 API reference 为准。文档入口为 [docs/readme.md](docs/readme.md)。动手前阅读与任务有关的正式文档、已有实现及测试；发现冲突时报告负责人，不自行修改既定契约。

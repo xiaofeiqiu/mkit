@@ -334,3 +334,41 @@ func test_d5_realtime_safe_tail_sees_busy_and_fault_retires_owner_before_frame_r
 	assert_eq(other.clock.now_ms, 2)
 	driver.unbind()
 	other.dispose()
+
+
+func test_pause_revision_exhaustion_discards_interrupted_frame_and_fraction() -> void:
+	# Test both an exact integral horizon (advanced == budget) and a dropped
+	# frame with unused whole milliseconds. Neither may carry the fraction.
+	for frame_delta: float in [0.01025, 0.05025]:
+		var sim := Simulation.new(3)
+		var clock := sim.clock
+		var driver := _driver()
+		var calls: Array[int] = []
+		clock._pause_revision = 9223372036854775807
+		clock.at(10, func() -> void: clock.pause(&"choice"))
+		clock.at(10, func() -> void: calls.append(clock.now_ms))
+		clock.at(20, func() -> void: calls.append(clock.now_ms))
+		assert_true(driver.bind(sim))
+		driver._process(0.0)
+		driver._process(0.00025)
+		assert_almost_eq(driver._remainder_ms, 0.25, 0.000000001)
+		driver._process(frame_delta)
+		assert_push_error("SimulationClock: pause revision exhausted")
+		assert_eq(clock.now_ms, 10)
+		assert_true(calls.is_empty())
+		assert_eq(driver._remainder_ms, 0.0)
+		assert_false(clock.is_paused())
+		assert_false(clock.is_faulted())
+		assert_false(clock.is_advancing())
+		assert_false(driver.is_processing_frame())
+		assert_same(driver.simulation, sim)
+		# A new accepted frame drains same-time work, not the old budget.
+		driver._process(0.0005)
+		assert_eq(clock.now_ms, 10)
+		assert_eq(calls, [10] as Array[int])
+		assert_almost_eq(driver._remainder_ms, 0.5, 0.000000001)
+		driver._process(0.0005)
+		assert_eq(clock.now_ms, 11)
+		assert_eq(driver._remainder_ms, 0.0)
+		driver.unbind()
+		sim.dispose()

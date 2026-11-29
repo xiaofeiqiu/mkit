@@ -80,6 +80,16 @@ allowed but must be listed.
   their module's service is missing; the facade reports the missing module and the hit, effect or
   selection fails.
 
+### Fixed
+
+- An admitted pause request on an unpaused SimulationClock interrupts the current
+  advance/run_until even when pause revision exhaustion rejects the persistent
+  pause transition. The error and unchanged pause state/revision are preserved;
+  no later task or unused logical budget is executed before the existing D5
+  completion handoff. With an unmet condition, run_until reports PAUSED for the
+  interruption. RealtimeDriver discards fractional remainder on interruption
+  even at the exact integral frame target. Invalid pause requests remain rejected.
+
 ### Changed
 
 - Target engine documented as Godot `4.7.dev5` (`4.7.dev5.official.a8643700c`) instead of

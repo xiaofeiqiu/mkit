@@ -197,17 +197,24 @@ func _run_until(stop: Callable, horizon: int, max_tasks: int) -> StopReason:
 	return StopReason.DISPOSED if _closed else StopReason.SAME_TIME_LIMIT
 
 
-## Add a nonempty, nonreserved reason. Effective transition interrupts an active advance.
+## Add a nonempty, nonreserved reason. A valid request to pause an unpaused
+## clock interrupts an active advance even if the pause revision is exhausted.
+## On exhaustion the error is reported and the pause set/revision stay unchanged;
+## the current operation stops after its callback, not at the requested horizon.
+## This interruption is not a sticky fault and does not admit an invalid request.
 func pause(reason: StringName) -> void:
 	if not _valid_pause_reason(reason):
 		return
 	if _pause_reasons.has(reason):
 		return
 	if _pause_reasons.is_empty():
-		if not _bump_pause_revision():
-			return
+		# Interruption belongs to this admitted operation; persistent pause
+		# state still requires a fresh revision. Rejecting that revision
+		# must not allow later tasks or the unused budget to run.
 		if _advancing:
 			_interrupted = true
+		if not _bump_pause_revision():
+			return
 	_pause_reasons[reason] = true
 
 

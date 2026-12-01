@@ -44,6 +44,6 @@ func handle_command(command: GameCommand) -> bool:
 
 
 func _move_speed() -> float:
-	if _stats != null:
-		return _stats.get_stat_value("move_speed", 120.0)
+	if _stats != null and _stats.has_stat("move_speed"):
+		return _stats.get_stat_value("move_speed")
 	return 120.0

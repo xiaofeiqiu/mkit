@@ -420,8 +420,8 @@ func _start_cooldown(instance: AbilityInstance, definition: AbilityDefinition) -
 	if source != null:
 		stats = source.get_component("StatsComponent") as StatsComponent
 	var cdr := 0.0
-	if stats != null:
-		cdr = stats.get_stat_value("cooldown_reduction", 0.0)
+	if stats != null and stats.has_stat("cooldown_reduction"):
+		cdr = stats.get_stat_value("cooldown_reduction")
 	instance.start_cooldown(definition, cdr)
 	cooldown_started.emit(definition.ability_id, instance.cooldown_remaining)
 

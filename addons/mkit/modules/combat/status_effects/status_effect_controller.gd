@@ -46,24 +46,28 @@ func apply_status(
 	var instance := StatusEffectInstance.new()
 	instance.setup(definition, source, owner, stacks, duration_override)
 	instance.source_id = _get_source_id(source)
+	if not _apply_stat_modifiers(instance, definition):
+		return false
 	active_statuses[status_id] = instance
-	_apply_stat_modifiers(instance, definition)
 	_execute_effects(definition.effects_on_apply, instance)
 	status_applied.emit(status_id, instance.stacks)
 	return true
 
 
-## 从当前集合或状态移除传入数据；目标不存在时安全返回。
-func remove_status(status_id: String) -> void:
+## Remove the status source before any removal effects or notifications; a rejected source
+## removal leaves the status active. Missing statuses are a no-op.
+func remove_status(status_id: String) -> bool:
 	if not active_statuses.has(status_id):
-		return
+		return true
 	var instance := active_statuses[status_id] as StatusEffectInstance
+	if not _remove_stat_modifiers(instance):
+		return false
+	active_statuses.erase(status_id)
 	var definition := get_definition(status_id)
 	if definition != null:
 		_execute_effects(definition.effects_on_remove, instance)
-		_remove_stat_modifiers(instance)
-	active_statuses.erase(status_id)
 	status_removed.emit(status_id)
+	return true
 
 
 ## 检查当前集合或对象是否包含 `status`；缺失或空值时返回 false。
@@ -88,12 +92,40 @@ func to_save_data() -> Dictionary:
 	return {"active": active}
 
 
-## 从 SaveService 读出的 payload 恢复运行时字段；缺失字段保留当前默认值。
+## Restore status instances and their stat sources together, without replaying apply effects.
 func from_save_data(data: Dictionary) -> void:
-	_clear_statuses_for_load()
-	for raw in data.get("active", []):
-		if raw is Dictionary:
-			_restore_status_entry(raw)
+	var entries: Variant = data.get("active", [])
+	if not entries is Array:
+		push_warning("StatusEffectController: invalid saved status entries")
+		return
+	var restored: Dictionary = {}
+	var changes: Dictionary = {}
+	for instance: StatusEffectInstance in active_statuses.values():
+		changes[instance.instance_id] = []
+	for raw in entries:
+		if not raw is Dictionary:
+			push_warning("StatusEffectController: invalid saved status")
+			return
+		var status_id := str(raw.get("status_id", ""))
+		var definition := get_definition(status_id)
+		if definition == null or restored.has(status_id):
+			push_warning("StatusEffectController: unknown or duplicate saved status")
+			return
+		var instance := StatusEffectInstance.new()
+		var source_id := str(raw.get("source_id", ""))
+		instance.setup(definition, _resolve_source(source_id), owner, int(raw.get("stacks", 1)), float(raw.get("remaining_duration", definition.duration)))
+		instance.source_id = source_id
+		instance.remaining_duration = float(raw.get("remaining_duration", instance.remaining_duration))
+		var modifiers: Variant = _build_stat_modifiers(instance, definition)
+		if modifiers == null:
+			push_warning("StatusEffectController: invalid saved modifier source")
+			return
+		changes[instance.instance_id] = modifiers
+		restored[status_id] = instance
+	if not _apply_sources(changes):
+		push_warning("StatusEffectController: saved attribute sources rejected")
+		return
+	active_statuses = restored
 
 
 ## 读取当前对象中的 `definition`；未找到时返回 null、空集合或该 API 的默认值。
@@ -143,46 +175,34 @@ func _apply_stack_rule(
 			pass
 
 
-func _apply_stat_modifiers(
-	instance: StatusEffectInstance, definition: StatusEffectDefinition
-) -> void:
+func _build_stat_modifiers(instance: StatusEffectInstance, definition: StatusEffectDefinition) -> Variant:
+	var modifiers: Array[StatModifier] = []
+	for mod_def in definition.stat_modifiers:
+		if mod_def == null:
+			return null
+		var modifier := StatModifier.from_definition(mod_def, instance.instance_id, instance.remaining_duration)
+		modifiers.append(modifier)
+		instance.applied_modifier_ids.append(modifier.modifier_id)
+	return modifiers
+
+
+func _apply_stat_modifiers(instance: StatusEffectInstance, definition: StatusEffectDefinition) -> bool:
+	var modifiers: Variant = _build_stat_modifiers(instance, definition)
+	return modifiers != null and _apply_sources({instance.instance_id: modifiers})
+
+
+func _remove_stat_modifiers(instance: StatusEffectInstance) -> bool:
+	return _apply_sources({instance.instance_id: []})
+
+
+func _apply_sources(changes: Dictionary) -> bool:
 	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
 	if stats == null:
-		return
-	for mod_def in definition.stat_modifiers:
-		var modifier := StatModifier.from_definition(
-			mod_def, instance.instance_id, instance.remaining_duration
-		)
-		stats.add_modifier(modifier)
-		instance.applied_modifier_ids.append(modifier.modifier_id)
-
-
-func _remove_stat_modifiers(instance: StatusEffectInstance) -> void:
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats != null:
-		stats.remove_modifiers_from_source(instance.instance_id)
-
-
-func _clear_statuses_for_load() -> void:
-	for status_id in active_statuses.keys():
-		var instance := active_statuses[status_id] as StatusEffectInstance
-		if instance != null:
-			_remove_stat_modifiers(instance)
-	active_statuses.clear()
-
-
-func _restore_status_entry(data: Dictionary) -> void:
-	var status_id := str(data.get("status_id", ""))
-	var definition := get_definition(status_id)
-	if definition == null:
-		return
-	var instance := StatusEffectInstance.new()
-	var source_id := str(data.get("source_id", ""))
-	instance.setup(definition, _resolve_source(source_id), owner, int(data.get("stacks", 1)), float(data.get("remaining_duration", definition.duration)))
-	instance.source_id = source_id
-	instance.remaining_duration = float(data.get("remaining_duration", instance.remaining_duration))
-	active_statuses[status_id] = instance
-	_apply_stat_modifiers(instance, definition)
+		for modifiers in changes.values():
+			if not modifiers.is_empty():
+				return false
+		return true
+	return stats.apply_batch({}, changes).status != StatBlock.Status.REJECTED
 
 
 func _get_source_id(source: Node) -> String:

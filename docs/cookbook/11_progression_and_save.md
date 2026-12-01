@@ -256,7 +256,7 @@ func _unhandled_input(event: InputEvent) -> void:
 | 两个实体串台 | `EntitySaveAgent.entity_id` 重复 | 每个长期实体的 `entity_id` 在 `entities` 内唯一 |
 | 升级不触发 | `ExperienceComponent.curve` 为空或已满级 | 配好 `curve`；`current_level < max_level` 才吃 XP |
 | 启动没自动载入 | 存档路径不一致，或文件不存在 | 确认 `SaveService.save_path` 与实际写入路径一致 |
-| 读档把基础属性改乱 | `StatsComponent` 存的是相对 baseline 的覆盖 | spawn 后调过 `mark_save_baseline()`；别在存档后又改 base_stats baseline |
+| 读档把基础属性改乱 | `StatsComponent` 存的是相对 baseline 的覆盖 | 在 spawn 装配时调用 `StatsComponent.initialize(overrides)` 一次建立 baseline；运行时使用属性批次 API，不改装配配置 |
 
 ## 延伸阅读
 

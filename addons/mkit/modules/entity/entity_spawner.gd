@@ -139,32 +139,20 @@ func _initialize_command_receiver(entity: EntityRoot) -> bool:
 
 
 func _initialize_stats(entity: EntityRoot, definition: EntityDefinition) -> bool:
-	if definition.base_stats.is_empty():
-		return true
 	var stats := entity.get_component("StatsComponent") as StatsComponent
-	if not is_instance_valid(stats) or stats.is_queued_for_deletion():
+	if stats == null:
+		if definition.base_stats.is_empty():
+			return true
 		push_warning("EntitySpawner: configured base_stats require a valid StatsComponent")
 		return false
-	# Validate the configured values before invoking setters with synchronous observers.
-	for key in definition.base_stats:
-		var value: Variant = definition.base_stats[key]
-		if str(key).is_empty() or typeof(value) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(value)):
-			push_warning("EntitySpawner: invalid base stat: " + str(key))
-			return false
-	for stat_id in definition.base_stats:
-		if entity.is_queued_for_deletion() or stats.is_queued_for_deletion():
-			return false
-		stats.set_base_stat(str(stat_id), float(definition.base_stats[stat_id]))
-	# The configured values must actually have been applied, even with observers.
-	for key in definition.base_stats:
-		var stat_id := str(key)
-		if not stats.base_stats.has(stat_id) or stats.base_stats[stat_id] != float(definition.base_stats[key]):
-			push_warning("EntitySpawner: configured base stat was not applied: " + stat_id)
-			return false
-	if entity.is_queued_for_deletion() or stats.is_queued_for_deletion():
+	if not is_instance_valid(stats) or stats.is_queued_for_deletion():
 		return false
-	stats.mark_save_baseline()
-	return true
+	# Explicit spawn values are part of the assembly declaration, never runtime additions.
+	var result := stats.initialize(definition.base_stats)
+	if result.status == StatBlock.Status.REJECTED:
+		push_warning("EntitySpawner: invalid stats configuration: " + result.reason)
+		return false
+	return not entity.is_queued_for_deletion() and not stats.is_queued_for_deletion()
 
 
 func _initialize_abilities(entity: EntityRoot, definition: EntityDefinition) -> bool:

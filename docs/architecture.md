@@ -4,6 +4,10 @@ Mkit 的当前分层模型、依赖规则、ServiceRegistry 服务边界、实�
 
 ---
 
+## 属性权威（Combat Module）
+
+`StatBlock` 是无 Node 的唯一属性计算和可变来源权威；`StatDefinition` 在初始化时 copy-in 声明必需/可省略属性及合法域，`StatModifier` 提供有稳定身份的来源数据。查询只返回值；有效值缓存随已验证批次一次提交，未知属性拒绝，无全局服务或游戏专属属性规则。Node `StatsComponent` 仅组合/委托同一个 StatBlock，场景配置及保存 baseline 不作为另一份运行时权威。装备、状态、奖励各自选择稳定来源并提交完整来源批次；框架不按 modifier id 跨来源删除或实现状态时钟。当前 Node 生命/伤害消费者保留其既有规则；Simulation Actor 组合、生命原子提交和状态逻辑时间由各后续获批切片交付。
+
 ## 当前层模型
 
 ```mermaid

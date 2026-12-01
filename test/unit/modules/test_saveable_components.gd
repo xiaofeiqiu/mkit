@@ -86,8 +86,8 @@ func test_tc_svc_03_stats_roundtrip_persists_base_overrides_and_permanent_modifi
 	var stats := _add_stats(entity)
 	add_child_autofree(entity)
 	stats.set_base_stat("attack_power", 15.0)
-	stats.add_modifier(_make_modifier("mod.permanent.attack", "attack_power", 5.0, -1.0))
-	stats.add_modifier(_make_modifier("mod.temp.attack", "attack_power", 100.0, 3.0))
+	assert_ne(stats.replace_source("mod.permanent.attack", [_make_modifier("mod.permanent.attack", "attack_power", 5.0, -1.0)]).status, StatBlock.Status.REJECTED)
+	assert_ne(stats.replace_source("mod.temp.attack", [_make_modifier("mod.temp.attack", "attack_power", 100.0, 3.0)]).status, StatBlock.Status.REJECTED)
 	var data := stats.to_save_data()
 	assert_eq(data["base_overrides"]["attack_power"], 15.0)
 	assert_eq((data["persistent_modifiers"] as Array).size(), 1)
@@ -97,7 +97,7 @@ func test_tc_svc_03_stats_roundtrip_persists_base_overrides_and_permanent_modifi
 	add_child_autofree(restored_entity)
 	restored.from_save_data(data)
 	assert_eq(restored.get_stat_value("attack_power"), 20.0)
-	var restored_modifiers: Array = restored.modifiers_by_stat.get("attack_power", [])
+	var restored_modifiers: Array = restored.modifiers_snapshot().filter(func(m: StatModifier) -> bool: return m.stat_id == "attack_power")
 	assert_eq(restored_modifiers.size(), 1)
 
 
@@ -117,15 +117,15 @@ func test_tc_svc_12_stats_load_replaces_persistent_modifiers() -> void:
 	var entity := _make_entity("Player", "player_001")
 	var stats := _add_stats(entity)
 	add_child_autofree(entity)
-	stats.add_modifier(_make_modifier("mod.permanent.attack", "attack_power", 5.0, -1.0))
+	assert_ne(stats.replace_source("mod.permanent.attack", [_make_modifier("mod.permanent.attack", "attack_power", 5.0, -1.0)]).status, StatBlock.Status.REJECTED)
 	var data := stats.to_save_data()
 
-	stats.add_modifier(_make_modifier("mod.stale.attack", "attack_power", 100.0, -1.0))
+	assert_ne(stats.replace_source("mod.stale.attack", [_make_modifier("mod.stale.attack", "attack_power", 100.0, -1.0)]).status, StatBlock.Status.REJECTED)
 	assert_gt(stats.get_stat_value("attack_power"), 100.0)
 	stats.from_save_data(data)
 
 	assert_eq(stats.get_stat_value("attack_power"), 15.0)
-	var restored_modifiers: Array = stats.modifiers_by_stat.get("attack_power", [])
+	var restored_modifiers: Array = stats.modifiers_snapshot().filter(func(m: StatModifier) -> bool: return m.stat_id == "attack_power")
 	assert_eq(restored_modifiers.size(), 1)
 	assert_eq((restored_modifiers[0] as StatModifier).modifier_id, "mod.permanent.attack")
 
@@ -317,64 +317,96 @@ func test_tc_svc_10_status_restore_rebinds_source_for_tick_effects() -> void:
 	assert_eq(probe.last_payload.get("source_id"), "caster_001")
 
 
-func test_tc_svc_13_stats_highest_only_rejects_lower_value() -> void:
+func test_same_modifier_id_in_distinct_sources_is_not_deleted() -> void:
 	var entity := _make_entity("Player", "player_001")
 	var stats := _add_stats(entity)
 	add_child_autofree(entity)
 	var high := _make_modifier("mod.boost", "attack_power", 20.0, -1.0)
-	high.stacking_rule = StatModifierDefinition.StackingRule.HIGHEST_ONLY
+	high.source_id = "high"
 	var low := _make_modifier("mod.boost", "attack_power", 5.0, -1.0)
-	low.stacking_rule = StatModifierDefinition.StackingRule.HIGHEST_ONLY
-	stats.add_modifier(high)
-	stats.add_modifier(low)
-	var list: Array = stats.modifiers_by_stat.get("attack_power", [])
-	assert_eq(list.size(), 1)
-	assert_eq((list[0] as StatModifier).value, 20.0)
+	low.source_id = "low"
+	assert_eq(stats.replace_source("high", [high]).status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.replace_source("low", [low]).status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.get_stat_value("attack_power"), 35.0)
+	assert_eq(stats.modifiers_snapshot().size(), 2)
+	assert_eq(stats.remove_source("high").status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.get_stat_value("attack_power"), 15.0)
+	assert_eq(stats.source_snapshot("low").size(), 1)
 
 
-func test_tc_svc_14_stats_highest_only_replaces_lower_with_higher_value() -> void:
+func test_replacing_a_source_replaces_its_entire_batch_without_affecting_others() -> void:
 	var entity := _make_entity("Player", "player_001")
 	var stats := _add_stats(entity)
 	add_child_autofree(entity)
-	var low := _make_modifier("mod.boost", "attack_power", 5.0, -1.0)
-	low.stacking_rule = StatModifierDefinition.StackingRule.HIGHEST_ONLY
-	var high := _make_modifier("mod.boost", "attack_power", 20.0, -1.0)
-	high.stacking_rule = StatModifierDefinition.StackingRule.HIGHEST_ONLY
-	stats.add_modifier(low)
-	stats.add_modifier(high)
-	var list: Array = stats.modifiers_by_stat.get("attack_power", [])
-	assert_eq(list.size(), 1)
-	assert_eq((list[0] as StatModifier).value, 20.0)
+	var a := _make_modifier("mod.boost", "attack_power", 5.0, -1.0)
+	var b := _make_modifier("mod.defense", "defense", 2.0, -1.0)
+	a.source_id = "shared"
+	b.source_id = "shared"
+	var other := _make_modifier("mod.boost", "attack_power", 1.0, -1.0)
+	other.source_id = "other"
+	assert_eq(stats.replace_source("shared", [a, b]).status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.replace_source("other", [other]).status, StatBlock.Status.SUCCESS)
+	a.value = 10.0
+	assert_eq(stats.replace_source("shared", [a]).status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.get_stat_value("attack_power"), 21.0)
+	assert_eq(stats.get_stat_value("defense"), 0.0)
+	assert_eq(stats.source_snapshot("other").size(), 1)
 
 
-func test_tc_svc_15_stats_lowest_only_rejects_higher_value() -> void:
+func test_rejected_attribute_batch_keeps_health_and_signals_unchanged() -> void:
+	var entity := _make_entity("Player", "player_001")
+	var stats := _add_stats(entity, {"max_hp": 100.0, "attack_speed": 1.0})
+	var hp_def := StatDefinition.new()
+	hp_def.stat_id = "max_hp"
+	hp_def.min_value = 0.0
+	hp_def.min_inclusive = false
+	var speed_def := StatDefinition.new()
+	speed_def.stat_id = "attack_speed"
+	speed_def.min_value = 0.0
+	speed_def.min_inclusive = false
+	stats.stat_definitions = [hp_def, speed_def]
+	var health := _add_health(entity, 70.0)
+	add_child_autofree(entity)
+	assert_eq(stats.get_stat_value("max_hp"), 100.0)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	watch_signals(stats)
+	watch_signals(health)
+	var slow := _make_modifier("slow", "attack_speed", -1.0, -1.0)
+	var rejected := stats.apply_batch({"max_hp": 60.0}, {"slow": [slow]})
+	assert_eq(rejected.status, StatBlock.Status.REJECTED)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_eq(stats.get_stat_value("max_hp"), 100.0)
+	assert_eq(health.current_hp, 70.0)
+	assert_false(health.dead)
+	assert_true(stats.source_snapshot("slow").is_empty())
+	assert_signal_not_emitted(stats, "stat_changed")
+	assert_signal_not_emitted(health, "health_changed")
+	assert_eq(stats.set_base_batch({"max_hp": 60.0, "attack_speed": 2.0}).status, StatBlock.Status.SUCCESS)
+	assert_eq(health.current_hp, 60.0)
+	assert_eq(stats.get_stat_value("attack_speed"), 2.0)
+
+
+func test_equipment_rejects_invalid_replacement_without_losing_previous_source() -> void:
+	var valid := _make_item("item.valid", "weapon", false, 1)
+	valid.stat_modifiers = [_make_modifier_definition("good", "attack_power", 5.0)]
+	content._defs["item.valid"] = valid
+	var invalid := _make_item("item.invalid", "weapon", false, 1)
+	invalid.stat_modifiers = [_make_modifier_definition("bad", "unknown", 100.0)]
+	content._defs["item.invalid"] = invalid
 	var entity := _make_entity("Player", "player_001")
 	var stats := _add_stats(entity)
+	var equipment := _add_equipment(entity)
 	add_child_autofree(entity)
-	var low := _make_modifier("mod.debuff", "defense", -10.0, -1.0)
-	low.stacking_rule = StatModifierDefinition.StackingRule.LOWEST_ONLY
-	var high := _make_modifier("mod.debuff", "defense", -2.0, -1.0)
-	high.stacking_rule = StatModifierDefinition.StackingRule.LOWEST_ONLY
-	stats.add_modifier(low)
-	stats.add_modifier(high)
-	var list: Array = stats.modifiers_by_stat.get("defense", [])
-	assert_eq(list.size(), 1)
-	assert_eq((list[0] as StatModifier).value, -10.0)
-
-
-func test_tc_svc_16_stats_lowest_only_replaces_higher_with_lower_value() -> void:
-	var entity := _make_entity("Player", "player_001")
-	var stats := _add_stats(entity)
-	add_child_autofree(entity)
-	var high := _make_modifier("mod.debuff", "defense", -2.0, -1.0)
-	high.stacking_rule = StatModifierDefinition.StackingRule.LOWEST_ONLY
-	var low := _make_modifier("mod.debuff", "defense", -10.0, -1.0)
-	low.stacking_rule = StatModifierDefinition.StackingRule.LOWEST_ONLY
-	stats.add_modifier(high)
-	stats.add_modifier(low)
-	var list: Array = stats.modifiers_by_stat.get("defense", [])
-	assert_eq(list.size(), 1)
-	assert_eq((list[0] as StatModifier).value, -10.0)
+	var a := ItemInstance.create("item.valid", 1)
+	a.instance_id = "a"
+	var b := ItemInstance.create("item.invalid", 1)
+	b.instance_id = "b"
+	assert_true(equipment.equip(a, "weapon"))
+	assert_false(equipment.equip(b, "weapon"))
+	assert_eq(equipment.get_equipped("weapon"), a)
+	assert_eq(stats.get_stat_value("attack_power"), 15.0)
+	assert_eq(stats.source_snapshot("a").size(), 1)
+	assert_true(stats.source_snapshot("b").is_empty())
 
 
 func _make_entity(entity_name: String, entity_id: String) -> EntityRoot:
@@ -406,8 +438,13 @@ func _assign_owner(node: Node, owner_node: Node) -> void:
 func _add_stats(entity: Node, base_stats: Dictionary = {}) -> StatsComponent:
 	var stats := StatsComponent.new()
 	stats.name = "StatsComponent"
-	if not base_stats.is_empty():
-		stats.base_stats = base_stats.duplicate(true)
+	if base_stats.is_empty():
+		base_stats = {"max_hp": 100.0, "attack_power": 10.0, "defense": 0.0,
+			"move_speed": 160.0, "max_mana": 0.0, "max_stamina": 100.0,
+			"attack_speed": 1.0, "crit_chance": 0.05, "crit_damage": 1.5,
+			"cooldown_reduction": 0.0, "luck": 0.0, "damage_multiplier": 1.0,
+			"healing_multiplier": 1.0}
+	stats.base_stats = base_stats.duplicate(true)
 	entity.get_node("Components").add_child(stats)
 	stats.owner = entity
 	return stats
@@ -470,10 +507,9 @@ func _make_modifier(
 	var modifier := StatModifier.new()
 	modifier.modifier_id = modifier_id
 	modifier.stat_id = stat_id
-	modifier.source_id = "test_source"
+	modifier.source_id = modifier_id
 	modifier.operation = StatModifierDefinition.Operation.FLAT_ADD
 	modifier.value = value
-	modifier.stacking_rule = StatModifierDefinition.StackingRule.STACK
 	modifier.remaining_duration = duration
 	return modifier
 
@@ -486,18 +522,11 @@ func _make_modifier_definition(
 	modifier.stat_id = stat_id
 	modifier.operation = StatModifierDefinition.Operation.FLAT_ADD
 	modifier.value = value
-	modifier.stacking_rule = StatModifierDefinition.StackingRule.STACK
 	return modifier
 
 
 func _modifier_source_count(stats: StatsComponent, source_id: String) -> int:
-	var count := 0
-	for raw_list in stats.modifiers_by_stat.values():
-		var list: Array = raw_list
-		for modifier in list:
-			if modifier is StatModifier and modifier.source_id == source_id:
-				count += 1
-	return count
+	return stats.source_snapshot(source_id).size()
 
 
 func _make_status(status_id: String, stat_id: String, value: float) -> StatusEffectDefinition:

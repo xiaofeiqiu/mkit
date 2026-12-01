@@ -35,6 +35,7 @@ receiver_id = "enemy.demo.field_beast"
 [node name="StatsComponent" type="Node" parent="Components"]
 script = ExtResource("2_stats")
 base_stats = {
+"attack_power": 0.0,
 "defense": 0.0,
 "max_hp": 35.0,
 "move_speed": 120.0

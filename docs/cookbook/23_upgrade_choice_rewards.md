@@ -99,6 +99,8 @@ res://data/effects/upgrade_vitality_effect.tres
 res://data/effects/upgrade_speed_effect.tres
 ```
 
+每个属性 effect 还需配置稳定非空 `effect_id`；重复叠加用 `stack_each_application=true`，固定来源替换用 false。
+
 这些 effect 是普通 `Resource`，不需要加入 `ResourceDatabase.resources`；只有 `RewardDefinition` 需要入库。
 
 ### 步骤 2：创建 3 个 RewardDefinition

@@ -252,7 +252,6 @@ func _make_database(tick_effect: GameEffect) -> ResourceDatabase:
 	modifier.stat_id = "defense"
 	modifier.operation = StatModifierDefinition.Operation.FLAT_ADD
 	modifier.value = -2.0
-	modifier.stacking_rule = StatModifierDefinition.StackingRule.REPLACE_SAME_SOURCE
 
 	var modifiers: Array[StatModifierDefinition] = [modifier]
 	var tick_effects: Array[GameEffect] = []

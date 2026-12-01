@@ -46,6 +46,6 @@ func handle_command(command: GameCommand) -> bool:
 
 func _move_speed() -> float:
 	var stats := (owner as Node).get_node_or_null("Components/StatsComponent") as StatsComponent
-	if stats != null:
-		return stats.get_stat_value("move_speed", 160.0)
+	if stats != null and stats.has_stat("move_speed"):
+		return stats.get_stat_value("move_speed")
 	return 160.0

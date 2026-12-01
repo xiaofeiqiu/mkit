@@ -110,8 +110,7 @@ func _scramble_saved_state(host) -> void:
 		modifier_definition.modifier_id = "mod.demo.save_scramble_attack"
 		modifier_definition.stat_id = "attack_power"
 		modifier_definition.value = -999.0
-		modifier_definition.stacking_rule = StatModifierDefinition.StackingRule.REPLACE_SAME_SOURCE
-		stats.add_modifier(StatModifier.from_definition(modifier_definition, "demo_save_scramble"))
+		stats.replace_source("demo_save_scramble", [StatModifier.from_definition(modifier_definition, "demo_save_scramble")])
 	var health := host._player_health() as HealthComponent
 	if health != null:
 		health.current_hp = 1.0
@@ -142,7 +141,7 @@ func _roundtrip_restored(host) -> bool:
 		host._log("[SAVE] round-trip missing mana")
 		return false
 	var stats := host._player_stats() as StatsComponent
-	if stats == null or stats.get_stat_value("attack_power", 0.0) < 30.0:
+	if stats == null or not stats.has_stat("attack_power") or stats.get_stat_value("attack_power") < 30.0:
 		host._log("[SAVE] round-trip attack_power below gate")
 		return false
 	return true

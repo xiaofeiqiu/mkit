@@ -4,10 +4,9 @@ extends GutTest
 func test_configured_damage_uses_selected_resistance_and_actual_hp_loss():
 	var req := DamageRequest.new()
 	req.pipeline = DamagePipeline.new()
-	req.source_stats = StatBlock.new()
-	req.source_stats.base_stats = {"accuracy":1, "magic_power":30, "lifesteal":0.5}
-	req.target_stats = StatBlock.new()
-	req.target_stats.base_stats = {"hp":200,"max_hp":200,"armor":10,"resist":20}
+	req.source_stats = _configured_block({"accuracy":1, "magic_power":30, "lifesteal":0.5})
+	req.target_stats = _configured_block({"hp":200,"max_hp":200,"armor":10,"resist":20,
+		"evade_chance":0.0, "block_chance":0.0, "block_reduction":0.0})
 	req.attack_ratio = 0
 	req.magic_ratio = 1
 	req.hp_ratio = 0.05
@@ -19,11 +18,11 @@ func test_configured_damage_uses_selected_resistance_and_actual_hp_loss():
 	var capped := service.resolve(req)
 	assert_eq(capped.final_amount,10.0)
 	assert_eq(capped.lifesteal_amount,5.0)
-	req.target_stats.base_stats.evade_chance = 1.0
+	assert_eq(req.target_stats.set_base_batch({"evade_chance": 1.0}).status, StatBlock.Status.SUCCESS)
 	assert_true(service.resolve(req).was_missed)
 	req.can_evade = false
 	req.min_target_hp = 0
-	req.target_stats.base_stats.merge({"block_chance":1.0,"block_reduction":0.5})
+	assert_eq(req.target_stats.set_base_batch({"block_chance":1.0,"block_reduction":0.5}).status, StatBlock.Status.SUCCESS)
 	req.pipeline.modifiers.append(func(_request): return 1.5)
 	assert_eq(service.resolve(req).final_amount,15.0)
 
@@ -61,3 +60,14 @@ func test_warehouse_uses_one_stack_limit_for_placement_and_loading():
 	bad.items[1].quantity = 5
 	assert_false(bag.from_save_data(bad,func(_id): return def))
 	assert_eq(bag.slots[1].item.quantity,1)
+
+
+func _configured_block(values: Dictionary) -> StatBlock:
+	var definitions: Array[StatDefinition] = []
+	for id in values:
+		var definition := StatDefinition.new()
+		definition.stat_id = id
+		definitions.append(definition)
+	var block := StatBlock.new()
+	assert_eq(block.configure(definitions, values).status, StatBlock.Status.SUCCESS)
+	return block

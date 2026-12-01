@@ -1217,8 +1217,11 @@ func _disable_beast_ai(beast: Node) -> void:
 
 
 func _modifier_count(stats: StatsComponent, stat_id: String) -> int:
-	var modifiers: Array = stats.modifiers_by_stat.get(stat_id, [])
-	return modifiers.size()
+	var count := 0
+	for modifier in stats.modifiers_snapshot():
+		if modifier.stat_id == stat_id:
+			count += 1
+	return count
 
 
 func _settle_scene8_world() -> void:

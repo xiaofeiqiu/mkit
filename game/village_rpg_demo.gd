@@ -639,11 +639,11 @@ func _choose_elder_blessing() -> void:
 		_log("[DIALOGUE] elder blessing choice is unavailable")
 		return
 	var stats := _player_stats()
-	var before := stats.get_stat_value("attack_power", 0.0) if stats != null else 0.0
+	var before := stats.get_stat_value("attack_power") if stats != null and stats.has_stat("attack_power") else 0.0
 	_dialogue.choose(1)
 	if _dialogue.is_active():
 		_dialogue.advance()
-	var after := stats.get_stat_value("attack_power", 0.0) if stats != null else before
+	var after := stats.get_stat_value("attack_power") if stats != null and stats.has_stat("attack_power") else before
 	if after > before:
 		_elder_blessing_received = true
 		_log("[STAT] elder blessing attack_power %.0f -> %.0f" % [before, after])
@@ -1537,11 +1537,11 @@ func _toggle_field_blade() -> void:
 		_log("[EQUIP] equipment/inventory controller missing")
 		return
 	var stats := _player_stats()
-	var before := stats.get_stat_value("attack_power", 0.0) if stats != null else 0.0
+	var before := stats.get_stat_value("attack_power") if stats != null and stats.has_stat("attack_power") else 0.0
 	if equipment.get_equipped(WEAPON_SLOT) != null:
 		equipment.unequip(WEAPON_SLOT)
 		_field_blade_equipped = false
-		var restored := stats.get_stat_value("attack_power", 0.0) if stats != null else before
+		var restored := stats.get_stat_value("attack_power") if stats != null and stats.has_stat("attack_power") else before
 		_log("[EQUIP] stowed Field Blade attack %.0f -> %.0f" % [before, restored])
 		return
 	var blade := inventory.find_item_by_definition(ITEM_FIELD_BLADE)
@@ -1551,7 +1551,7 @@ func _toggle_field_blade() -> void:
 	if not equipment.equip(blade, WEAPON_SLOT):
 		_log("[EQUIP] Field Blade equip failed")
 		return
-	var after := stats.get_stat_value("attack_power", 0.0) if stats != null else before
+	var after := stats.get_stat_value("attack_power") if stats != null and stats.has_stat("attack_power") else before
 	if after > before:
 		_field_blade_equipped = true
 	_log("[EQUIP] equipped Field Blade attack %.0f -> %.0f" % [before, after])
@@ -2180,7 +2180,7 @@ func _demo_missing_requirements() -> Array[String]:
 	if equipment == null or equipment.get_equipped(WEAPON_SLOT) == null:
 		missing.append("equipment")
 	var stats := _player_stats()
-	if stats == null or stats.get_stat_value("attack_power", 0.0) < 30.0:
+	if stats == null or not stats.has_stat("attack_power") or stats.get_stat_value("attack_power") < 30.0:
 		missing.append("attack_power")
 	if not _shop_purchase_completed or not _shop_sale_completed:
 		missing.append("shop")

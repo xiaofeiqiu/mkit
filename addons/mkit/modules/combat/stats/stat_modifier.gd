@@ -6,21 +6,19 @@ extends RefCounted
 ## 使用：当项目需要在属性系统中复用这段契约或状态时使用它。
 ## 示例：`var instance := StatModifier.new()`
 
-## 引用的 StatModifier id；为空字符串表示未绑定，使用前应由调用方处理缺失情况。
+## Stable non-empty modifier id within its source and stat.
 var modifier_id: String = ""
 ## 引用的 StatDefinition id；为空字符串表示未绑定，使用前应由调用方处理缺失情况。
 var stat_id: String = ""
-## 事件、命令或修饰器来源 id；通常对应 EntityIdentity、系统或内容定义。
+## Stable source identity; StatBlock replaces or removes the entire source atomically.
 var source_id: String = ""
 ## 属性修饰运算类型；决定 value 是加法、倍率还是覆盖等规则。
-var operation: StatModifierDefinition.Operation
+var operation: int = StatModifierDefinition.Operation.FLAT_ADD
 ## 属性或修饰器数值；具体含义由 operation 或所在定义决定。
 var value: float = 0.0
 ## 属性修饰应用优先级；数值越小越早参与计算。
 var priority: int = 0
-## 同源或同类修饰叠加规则；决定重复应用时覆盖、刷新还是累加。
-var stacking_rule: StatModifierDefinition.StackingRule
-## 剩余持续时间，单位为秒；负数通常表示永久效果。
+## Scene-consumer duration metadata only; StatBlock never advances time.
 var remaining_duration: float = -1.0
 ## 标签集合，用于条件筛选、事件追踪和 UI 分组；建议使用短小稳定的 String 标识。
 var tags: Array[String] = []
@@ -37,9 +35,22 @@ static func from_definition(
 	m.operation = definition.operation
 	m.value = definition.value
 	m.priority = definition.priority
-	m.stacking_rule = definition.stacking_rule
 	m.remaining_duration = duration
 	m.tags = definition.tags.duplicate()
+	return m
+
+
+## Copy all input fields, including independent tags, for transfer to a StatBlock.
+func copy() -> StatModifier:
+	var m := StatModifier.new()
+	m.modifier_id = modifier_id
+	m.stat_id = stat_id
+	m.source_id = source_id
+	m.operation = operation
+	m.value = value
+	m.priority = priority
+	m.remaining_duration = remaining_duration
+	m.tags = tags.duplicate()
 	return m
 
 
@@ -52,24 +63,34 @@ func to_save_data() -> Dictionary:
 		"operation": int(operation),
 		"value": value,
 		"priority": priority,
-		"stacking_rule": int(stacking_rule),
 		"remaining_duration": remaining_duration,
 		"tags": tags.duplicate()
 	}
 
 
-## 从 SaveService 读出的 payload 恢复运行时字段；缺失字段保留当前默认值。
+## Decode a saved modifier value record; malformed field types return null.
+## Source identity may be empty in an unattached item affix, but StatBlock admission rejects it.
 static func from_save_data(data: Dictionary) -> StatModifier:
+	for key in ["modifier_id", "stat_id", "source_id"]:
+		if typeof(data.get(key, "")) != TYPE_STRING:
+			return null
+	var operation_value: Variant = SaveData.read_int(data.get("operation", StatModifierDefinition.Operation.FLAT_ADD), 0, StatModifierDefinition.Operation.CLAMP_MAX)
+	var priority_value: Variant = SaveData.read_int(data.get("priority", 0))
+	var raw: Variant = data.get("value", 0.0)
+	var duration: Variant = data.get("remaining_duration", -1.0)
+	var raw_tags: Variant = data.get("tags", [])
+	if operation_value == null or priority_value == null or typeof(raw) not in [TYPE_INT, TYPE_FLOAT] or typeof(duration) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(raw)) or not is_finite(float(duration)) or not raw_tags is Array:
+		return null
 	var m := StatModifier.new()
-	m.modifier_id = str(data.get("modifier_id", ""))
-	m.stat_id = str(data.get("stat_id", ""))
-	m.source_id = str(data.get("source_id", ""))
-	m.operation = data.get("operation", StatModifierDefinition.Operation.FLAT_ADD)
-	m.value = float(data.get("value", 0.0))
-	m.priority = int(data.get("priority", 0))
-	m.stacking_rule = data.get("stacking_rule", StatModifierDefinition.StackingRule.STACK)
-	m.remaining_duration = float(data.get("remaining_duration", -1.0))
-	m.tags = []
-	for tag in data.get("tags", []):
-		m.tags.append(str(tag))
+	m.modifier_id = data.get("modifier_id", "")
+	m.stat_id = data.get("stat_id", "")
+	m.source_id = data.get("source_id", "")
+	m.operation = operation_value
+	m.value = float(raw)
+	m.priority = priority_value
+	m.remaining_duration = float(duration)
+	for tag in raw_tags:
+		if typeof(tag) != TYPE_STRING:
+			return null
+		m.tags.append(tag)
 	return m

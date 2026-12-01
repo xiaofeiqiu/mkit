@@ -103,7 +103,7 @@ optional          = false
 > 想"只统计某种敌人"，把 `match_key` 改成 `"definition_id"`、`match_value` 改成 `"enemy.field_beast"`；想按标签，用 `match_key="tags"`（payload 里 `tags` 是数组，会用 `has()` 匹配）。
 
 `quest_reward_atk.tres` 用 `ApplyStatModifierEffect`：
-- `stat_id` = `"attack_power"`, `operation` = `FLAT_ADD`, `value` = `3.0`
+- `effect_id` = `"quest.reward.attack"`, `stat_id` = `"attack_power"`, `operation` = `FLAT_ADD`, `value` = `3.0`
 - `duration` = `-1.0`（永久）, `apply_to_source` = `true`（作用于接任务的玩家）
 
 把 `cull_beasts.tres` 加入 `ResourceDatabase.resources`。

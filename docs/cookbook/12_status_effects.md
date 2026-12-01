@@ -91,9 +91,9 @@ _send_command(BuiltinCommands.CAST_ABILITY, {"ability_id": "fireball"})
 | `tick_interval` | `0.0`（不 tick，纯属性 buff）|
 | `max_stacks` | `1` |
 | `stack_rule` | `REFRESH_DURATION` |
-| `stat_modifiers` | `[StatModifierDefinition(stat_id="attack_power", operation=FLAT_ADD, value=10)]` |
+| `stat_modifiers` | `[StatModifierDefinition(modifier_id="rage.attack", stat_id="attack_power", operation=FLAT_ADD, value=10)]` |
 
-`stat_modifiers` 在 `apply_status()` 时被挂到目标 `StatsComponent`，到期移除时自动卸下（`remaining_duration` 作为 modifier 的存活时间）。同样入库。
+`stat_modifiers` 在 `apply_status()` 时被挂到目标 `StatsComponent`，到期移除时自动卸下（`remaining_duration` 仅为场景保存元数据，控制器负责到期）。同样入库。
 
 ### 步骤 3：给实体挂 StatusEffectController
 
@@ -160,7 +160,7 @@ on_hit_statuses = [{"status_id": "status.poison", "chance": 0.5, "stacks": 1, "d
 |------|---------|---------|-------------|
 | `effects_on_apply` | 首次 `apply_status()`，挂上 stat_modifiers 之后 | 整个状态生命周期 1 次（叠层不重触发）| `source`=施加者，`target`=持有者，payload 带 `status_id` / `stacks` / `source_id` |
 | `effects_on_tick` | 每 `tick_interval` 秒 | duration / tick_interval 次 | 同上（`stacks` 是当下层数，DOT 想按层数加伤就在自定义 effect 里读它）|
-| `effects_on_remove` | 到期或手动移除，卸下 stat_modifiers 之前 | 1 次 | 同上 |
+| `effects_on_remove` | 到期或手动移除，已成功卸下 stat_modifiers 之后 | 1 次 | 同上 |
 
 ### ApplyStatusEffect（往 effect 链里塞"上状态"）
 

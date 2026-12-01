@@ -95,7 +95,7 @@ func _get_stats(entity: Node) -> StatsComponent:
 func _stat(stats: StatsComponent, stat_id: String, default_value: float) -> float:
 	if stats == null:
 		return default_value
-	return stats.get_stat_value(stat_id, default_value)
+	return stats.get_stat_value(stat_id) if stats.has_stat(stat_id) else default_value
 
 
 func _roll_chance(chance: float, stream: RandomNumberGenerator = null) -> bool:

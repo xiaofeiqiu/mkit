@@ -34,8 +34,8 @@ func _ready() -> void:
 
 ## 读取当前对象中的 `max_hp`；未找到时返回 null、空集合或该 API 的默认值。
 func get_max_hp() -> float:
-	if stats != null:
-		return stats.get_stat_value("max_hp", 100.0)
+	if stats != null and stats.has_stat("max_hp"):
+		return stats.get_stat_value("max_hp")
 	return 100.0
 
 

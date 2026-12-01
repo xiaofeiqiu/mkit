@@ -120,6 +120,7 @@ default_value = 10.0
 script = ExtResource("23_stat")
 stat_id = "defense"
 display_name = "Defense"
+default_value = 0.0
 
 [sub_resource type="Resource" id="Resource_loot_claw_entry"]
 script = ExtResource("4_loot_entry")
@@ -203,7 +204,7 @@ effects = Array[ExtResource("4_aj5jo")]([SubResource("Resource_accept_quest")])
 script = ExtResource("25_apply_stat")
 stat_id = "attack_power"
 value = 5.0
-stacking_rule = 4
+stack_each_application = false
 effect_id = "effect.demo.elder_blessing_attack"
 
 [sub_resource type="Resource" id="Resource_dialogue_choice_blessing"]
@@ -464,7 +465,6 @@ script = ExtResource("24_stat_mod")
 modifier_id = "mod.demo.burn_defense_down"
 stat_id = "defense"
 value = -2.0
-stacking_rule = 1
 
 [sub_resource type="Resource" id="Resource_status_burn"]
 script = ExtResource("18_status")

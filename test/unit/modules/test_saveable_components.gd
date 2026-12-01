@@ -20,6 +20,21 @@ class SourceProbeEffect:
 		return EffectResult.ok(effect_id)
 
 
+class RemovalStatProbeEffect:
+	extends GameEffect
+	var calls: int = 0
+	var observed_value: float = NAN
+	var observed_source_count: int = -1
+	var source_id: String = ""
+
+	func _apply_impl(context: GameplayContext) -> EffectResult:
+		calls += 1
+		var stats := EntityContract.get_component(context.target, "StatsComponent") as StatsComponent
+		observed_value = stats.get_stat_value("attack_speed")
+		observed_source_count = stats.source_snapshot(source_id).size()
+		return EffectResult.ok(effect_id)
+
+
 var content: StubContent
 
 
@@ -407,6 +422,291 @@ func test_equipment_rejects_invalid_replacement_without_losing_previous_source()
 	assert_eq(stats.get_stat_value("attack_power"), 15.0)
 	assert_eq(stats.source_snapshot("a").size(), 1)
 	assert_true(stats.source_snapshot("b").is_empty())
+
+
+func test_status_apply_rejection_keeps_state_effects_and_signals_unchanged() -> void:
+	var probe := SourceProbeEffect.new()
+	probe.effect_id = "fx.apply"
+	var unknown := _make_status("status.unknown_stat", "unknown", 2.0)
+	unknown.effects_on_apply = [probe]
+	content._defs[unknown.status_id] = unknown
+	var out_of_domain := _make_status("status.invalid_speed", "attack_speed", -1.0)
+	out_of_domain.effects_on_apply = [probe]
+	content._defs[out_of_domain.status_id] = out_of_domain
+	var entity := _make_entity("Target", "target_001")
+	var stats := _add_positive_speed_stats(entity)
+	var status := _add_status(entity)
+	add_child_autofree(entity)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	watch_signals(stats)
+	watch_signals(status)
+
+	assert_false(status.apply_status(unknown.status_id, entity))
+	assert_false(status.apply_status(out_of_domain.status_id, entity))
+	assert_true(status.active_statuses.is_empty())
+	assert_true(stats.modifiers_snapshot().is_empty())
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_true(probe.last_payload.is_empty())
+	assert_null(probe.last_source)
+	assert_signal_not_emitted(stats, "stat_changed")
+	assert_signal_not_emitted(status, "status_applied")
+
+	var no_stats := _make_entity("WithoutStats", "target_002")
+	var no_stats_status := _add_status(no_stats)
+	add_child_autofree(no_stats)
+	watch_signals(no_stats_status)
+	assert_false(no_stats_status.apply_status(out_of_domain.status_id, no_stats))
+	assert_true(no_stats_status.active_statuses.is_empty())
+	assert_null(probe.last_source)
+	assert_true(probe.last_payload.is_empty())
+	assert_signal_not_emitted(no_stats_status, "status_applied")
+
+
+func test_status_remove_rejection_preserves_source_and_success_removes_before_effect() -> void:
+	var probe := RemovalStatProbeEffect.new()
+	probe.effect_id = "fx.remove"
+	var definition := _make_status("status.speed", "attack_speed", 1.0)
+	definition.effects_on_remove = [probe]
+	content._defs[definition.status_id] = definition
+	var entity := _make_entity("Target", "target_001")
+	var stats := _add_positive_speed_stats(entity)
+	var status := _add_status(entity)
+	add_child_autofree(entity)
+	assert_true(status.apply_status(definition.status_id, entity))
+	var instance := status.active_statuses.get(definition.status_id) as StatusEffectInstance
+	assert_not_null(instance)
+	if instance == null:
+		return
+	probe.source_id = instance.instance_id
+	var offset := _make_modifier("offset", "attack_speed", -1.0, -1.0)
+	assert_eq(stats.replace_source("offset", [offset]).status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	var before := status.to_save_data()
+	var sources_before := _source_records(stats)
+	watch_signals(stats)
+	watch_signals(status)
+
+	# Without the status, the remaining source would make the open lower endpoint zero.
+	assert_false(status.remove_status(definition.status_id))
+	assert_eq(status.active_statuses.get(definition.status_id), instance)
+	assert_eq(status.to_save_data(), before)
+	assert_eq(_source_records(stats), sources_before)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_eq(probe.calls, 0)
+	assert_signal_not_emitted(stats, "stat_changed")
+	assert_signal_not_emitted(status, "status_removed")
+
+	# Make the removal valid, and observe the live source from inside its removal effect.
+	assert_eq(stats.remove_source("offset").status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.get_stat_value("attack_speed"), 2.0)
+	assert_true(status.remove_status(definition.status_id))
+	assert_false(status.has_status(definition.status_id))
+	assert_true(stats.source_snapshot(instance.instance_id).is_empty())
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_eq(probe.calls, 1)
+	assert_eq(probe.observed_source_count, 0)
+	assert_eq(probe.observed_value, 1.0)
+	assert_signal_emitted_with_parameters(status, "status_removed", [definition.status_id])
+	assert_signal_emit_count(status, "status_removed", 1)
+
+
+func test_status_restore_rejects_mixed_invalid_entries_without_partial_commit() -> void:
+	var apply_probe := SourceProbeEffect.new()
+	apply_probe.effect_id = "fx.restore_apply"
+	var remove_probe := SourceProbeEffect.new()
+	remove_probe.effect_id = "fx.restore_remove"
+	var original := _make_status("status.original", "attack_power", 2.0)
+	original.effects_on_remove = [remove_probe]
+	var valid := _make_status("status.valid", "attack_power", 7.0)
+	valid.effects_on_apply = [apply_probe]
+	var invalid := _make_status("status.bad_stat", "unknown", 9.0)
+	for definition in [original, valid, invalid]:
+		content._defs[definition.status_id] = definition
+	var entity := _make_entity("Target", "target_001")
+	var stats := _add_stats(entity)
+	var status := _add_status(entity)
+	add_child_autofree(entity)
+	assert_true(status.apply_status(original.status_id, entity, 2, 4.5))
+	var instance := status.active_statuses.get(original.status_id) as StatusEffectInstance
+	var before := status.to_save_data()
+	var sources_before := _source_records(stats)
+	assert_eq(stats.get_stat_value("attack_power"), 12.0)
+	watch_signals(stats)
+	watch_signals(status)
+	# A valid new entry precedes each invalid one, exercising whole-load rejection.
+	var valid_entry := {"status_id": valid.status_id, "stacks": 1, "remaining_duration": 3.0}
+	for bad_entry in [
+		{"status_id": "status.missing"},
+		valid_entry.duplicate(true),
+		{"status_id": invalid.status_id}
+	]:
+		status.from_save_data({"active": [valid_entry, bad_entry]})
+		assert_eq(status.active_statuses.size(), 1)
+		assert_eq(status.active_statuses.get(original.status_id), instance)
+		assert_eq(status.to_save_data(), before)
+		assert_eq(_source_records(stats), sources_before)
+		assert_eq(stats.get_stat_value("attack_power"), 12.0)
+		assert_true(apply_probe.last_payload.is_empty())
+		assert_true(remove_probe.last_payload.is_empty())
+		assert_signal_not_emitted(stats, "stat_changed")
+		assert_signal_not_emitted(status, "status_applied")
+		assert_signal_not_emitted(status, "status_removed")
+
+
+func test_equipment_restore_rejects_mixed_invalid_slots_items_and_sources_atomically() -> void:
+	var original := _make_item("item.original", "weapon", false, 1)
+	original.stat_modifiers = [_make_modifier_definition("original", "attack_power", 2.0)]
+	var valid := _make_item("item.valid", "weapon", false, 1)
+	valid.stat_modifiers = [_make_modifier_definition("valid", "attack_power", 7.0)]
+	var invalid := _make_item("item.invalid", "helmet", false, 1)
+	invalid.stat_modifiers = [_make_modifier_definition("bad", "unknown", 9.0)]
+	for definition in [original, valid, invalid]:
+		content._defs[definition.item_id] = definition
+	var entity := _make_entity("Player", "player_001")
+	var stats := _add_stats(entity)
+	var equipment := _add_equipment(entity)
+	add_child_autofree(entity)
+	var old_item := ItemInstance.create(original.item_id)
+	old_item.instance_id = "old_item"
+	assert_true(equipment.equip(old_item, "weapon"))
+	var new_item := ItemInstance.create(valid.item_id)
+	new_item.instance_id = "new_item"
+	var bad_item := ItemInstance.create(invalid.item_id)
+	bad_item.instance_id = "bad_item"
+	var before := equipment.to_save_data()
+	var sources_before := _source_records(stats)
+	assert_eq(stats.get_stat_value("attack_power"), 12.0)
+	watch_signals(stats)
+	watch_signals(equipment)
+	var missing_item := ItemInstance.create("item.missing")
+	missing_item.instance_id = "missing_item"
+	for slots in [
+		{"weapon": new_item.to_save_data(), "invalid_slot": bad_item.to_save_data()},
+		{"weapon": new_item.to_save_data(), "helmet": missing_item.to_save_data()},
+		{"weapon": new_item.to_save_data(), "helmet": bad_item.to_save_data()}
+	]:
+		equipment.from_save_data({"slots": slots})
+		assert_eq(equipment.equipped.size(), 1)
+		assert_eq(equipment.get_equipped("weapon"), old_item)
+		assert_eq(equipment.to_save_data(), before)
+		assert_eq(_source_records(stats), sources_before)
+		assert_eq(stats.get_stat_value("attack_power"), 12.0)
+		assert_signal_not_emitted(stats, "stat_changed")
+		assert_signal_not_emitted(equipment, "equipment_changed")
+
+
+func test_stats_restore_rejects_malformed_records_and_invalid_batch_atomically() -> void:
+	var entity := _make_entity("Player", "player_001")
+	var stats := _add_stats(entity)
+	add_child_autofree(entity)
+	assert_eq(stats.set_base_stat("attack_power", 15.0).status, StatBlock.Status.SUCCESS)
+	var permanent := _make_modifier("permanent", "attack_power", 2.0, -1.0)
+	var temporary := _make_modifier("temporary", "attack_power", 3.0, 5.0)
+	assert_eq(stats.replace_source("permanent", [permanent]).status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.replace_source("temporary", [temporary]).status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.get_stat_value("attack_power"), 20.0)
+	var before := stats.to_save_data()
+	var base_before := stats.base_stats
+	var sources_before := _source_records(stats)
+	var valid := _make_modifier("new", "attack_power", 7.0, -1.0).to_save_data()
+	var malformed := valid.duplicate(true)
+	malformed["value"] = "not a number"
+	var unknown := _make_modifier("unknown_source", "unknown", 1.0, -1.0).to_save_data()
+	watch_signals(stats)
+	for invalid in [malformed, unknown, valid.duplicate(true)]:
+		stats.from_save_data({
+			"base_overrides": {"attack_power": 30.0},
+			"persistent_modifiers": [valid, invalid]
+		})
+		assert_eq(stats.base_stats, base_before)
+		assert_eq(stats.to_save_data(), before)
+		assert_eq(_source_records(stats), sources_before)
+		assert_eq(stats.get_stat_value("attack_power"), 20.0)
+		assert_signal_not_emitted(stats, "stat_changed")
+
+
+func test_stat_effect_fixed_source_replaces_instead_of_stacking() -> void:
+	var entity := _make_entity("Player", "player_001")
+	var stats := _add_stats(entity)
+	add_child_autofree(entity)
+	var effect := ApplyStatModifierEffect.new()
+	effect.effect_id = "blessing"
+	effect.stat_id = "attack_power"
+	effect.value = 5.0
+	effect.stack_each_application = false
+	var context := GameplayContext.from_nodes(entity, entity)
+	watch_signals(stats)
+	assert_true(effect.apply(context).success)
+	assert_true(effect.apply(context).success)
+	assert_eq(stats.get_stat_value("attack_power"), 15.0)
+	assert_eq(stats.modifiers_snapshot().size(), 1)
+	assert_eq(stats.source_snapshot("effect_fixed:blessing").size(), 1)
+	assert_signal_emit_count(stats, "stat_changed", 1)
+	effect.value = 8.0
+	assert_true(effect.apply(context).success)
+	assert_eq(stats.get_stat_value("attack_power"), 18.0)
+	assert_eq(stats.source_snapshot("effect_fixed:blessing").size(), 1)
+	assert_eq(stats.modifiers_snapshot().size(), 1)
+	assert_signal_emit_count(stats, "stat_changed", 2)
+
+	# A failed replacement must also preserve the prior successful fixed source.
+	var before := _source_records(stats)
+	effect.stat_id = "unknown"
+	assert_false(effect.apply(context).success)
+	assert_eq(stats.get_stat_value("attack_power"), 18.0)
+	assert_eq(_source_records(stats), before)
+	assert_signal_emit_count(stats, "stat_changed", 2)
+
+
+func test_stat_effect_stack_sources_are_distinct_and_failure_consumes_no_slot() -> void:
+	var entity := _make_entity("Player", "player_001")
+	var stats := _add_positive_speed_stats(entity)
+	add_child_autofree(entity)
+	var effect := ApplyStatModifierEffect.new()
+	effect.effect_id = "training"
+	effect.stat_id = "attack_speed"
+	effect.value = -1.0
+	effect.stack_each_application = true
+	var context := GameplayContext.from_nodes(entity, entity)
+	watch_signals(stats)
+	assert_false(effect.apply(context).success)
+	assert_true(stats.modifiers_snapshot().is_empty())
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_signal_not_emitted(stats, "stat_changed")
+
+	effect.value = 1.0
+	assert_true(effect.apply(context).success)
+	assert_true(effect.apply(context).success)
+	assert_eq(stats.get_stat_value("attack_speed"), 3.0)
+	assert_eq(stats.source_snapshot("effect_stack:training:1").size(), 1)
+	assert_eq(stats.source_snapshot("effect_stack:training:2").size(), 1)
+	assert_eq(stats.modifiers_snapshot().size(), 2)
+	assert_signal_emit_count(stats, "stat_changed", 2)
+
+	var before := _source_records(stats)
+	effect.value = -3.0
+	assert_false(effect.apply(context).success)
+	assert_eq(stats.get_stat_value("attack_speed"), 3.0)
+	assert_eq(_source_records(stats), before)
+	assert_true(stats.source_snapshot("effect_stack:training:3").is_empty())
+	assert_signal_emit_count(stats, "stat_changed", 2)
+
+
+func _add_positive_speed_stats(entity: Node) -> StatsComponent:
+	var stats := _add_stats(entity, {"attack_speed": 1.0})
+	var definition := StatDefinition.new()
+	definition.stat_id = "attack_speed"
+	definition.min_value = 0.0
+	definition.min_inclusive = false
+	stats.stat_definitions = [definition]
+	return stats
+
+
+func _source_records(stats: StatsComponent) -> Array[Dictionary]:
+	var records: Array[Dictionary] = []
+	for modifier in stats.modifiers_snapshot():
+		records.append(modifier.to_save_data())
+	return records
 
 
 func _make_entity(entity_name: String, entity_id: String) -> EntityRoot:

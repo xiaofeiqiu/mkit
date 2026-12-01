@@ -20,6 +20,10 @@ Codex 和 Claude Code 共用本文件。共享规则更新在 `AGENTS.md`，根�
 - 框架改动使用 [Makefile](Makefile) 中的 `make check GODOT=<Godot 可执行文件>` 完成全部适用检查，遵循 [CI](.github/workflows/ci.yml) 的精确引擎版本与示例回归要求（完整 CI 另运行 `make forest-test`）。自动化测试使用仓库的隔离测试入口；不以真实用户存档运行测试。核对当前 Head 的 CI 与实际执行结果；仅文档改动按 CI 的 docs-only 规则及实际影响做相应静态验证，不把跳过的测试报告为通过。
 - 合并前确认最新目标分支、相关硬依赖、完整适用测试与独立评审；必要时同步基线后重新验证。重大架构、公共契约或任务范围变更先取得负责人同意。未经项目负责人明确授权，不得自行合并 PR。
 
+## Technical Design 与 Implementation 分离
+
+涉及新的或实质修改的公共 API、架构/模块边界、所有权与生命周期、时间/随机/确定性、失败/事务/持久化语义或其他未获批的重大技术决定时，按 [Technical Design Workflow](docs/technical/README.md) 在 MKit 上游先独立提交技术设计，经过独立 Design Review、负责人明确批准及授权合入正式基线后，才开始相应生产实现；不将设计与实现混在同一 PR。已由正式契约完整覆盖的简单实现不重复设计。当前 API 权威仍是源码 `##` 与生成 reference；候选或已批准但未实现的设计不能被当作当前能力。下游只引用获批 MKit 契约并维护自身游戏规则和集成边界。
+
 ## Milestone 规划与验收门禁
 
 本规则适用于新建或修订 Milestone、Story 和 Task，以及执行、评审、验收和记录其完成状态。人工验收是指项目负责人亲自验证并明确确认结果，不等同于 AI 执行测试、Self Review、独立 Review 或负责人授予 Merge 权限。

@@ -142,6 +142,7 @@ res://game/           # 你的游戏内容（场景、配置 .tres、脚本）
 |---------|-------|
 | 第一次接触，跑起来 | [getting_started.md](getting_started.md) |
 | 理解三层架构和依赖规则 | [architecture.md](architecture.md) |
+| 设计或改变框架公共契约 | [Technical Design Workflow](technical/README.md) |
 | 理解整条管线的"为什么" | [concepts.md](concepts.md) |
 | 查某个类的字段/方法 | [Generated API Reference](generated/html/index.html) |
 | 按步骤做一个完整 RPG | [cookbook/index.md](cookbook/index.md) |

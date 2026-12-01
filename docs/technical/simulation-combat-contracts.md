@@ -28,7 +28,7 @@ A 直接在 headless 树组装组件：短期复用但仍依赖 Node/全局状�
 
 ## 4. 伤害公共契约（MK-D03，S03）
 
-候选节点无关请求包含局部 source/target ID、已解析类型、权威快照的有限 base/攻击读数/系数/防御读数、显式策略参数、crit eligibility/probability/multiplier；实际需要才支持 HP 项，HP 读数由生命 owner 提供，不在 StatBlock 重复当前 HP。DamagePipeline 单一执行器提供明确策略：基础+系数项，复用有理减伤 scale/(scale+defense)；线性减法若旧真实调用仍需要则作为显式策略而非 fallback。不引入 DSL/共享可变 Callable。产品选择映射、公式、最小伤害、舍入与零值政策；未知类型/缺输入/非有限值/负量/无效 scale/概率不在 [0,1] 拒绝；计算所有可达分支的有限性（含舍入）在抽样前验证。无需传统随机命中或格挡的实例请求不抽该随机；旧场景策略若必要必须显式选择且不进入实例路径。输出 computed_amount、critical、值 trace/错误；无 HP 提交、无事实；不将计算结果作为可任意重放的提交请求，实际扣血由 §5–6。
+候选节点无关请求包含局部 source/target ID、已解析类型、权威快照的有限 base/攻击读数/系数/防御读数、显式策略参数、crit eligibility/probability/multiplier；实际需要才支持 HP 项，HP 读数由生命 owner 提供，不在 StatBlock 重复当前 HP。DamagePipeline 单一执行器提供明确策略：基础+系数项，复用有理减伤 scale/(scale+defense)；线性减法若旧真实调用仍需要则作为显式策略而非 fallback。不引入 DSL/共享可变 Callable。产品选择映射、公式、最小伤害、舍入与零值政策；候选显式舍入策略包含 NONE（保留有限 float）及真实消费所需的舍入模式；无隐式最小 1 或舍入。若配置零伤不具暴击资格，在抽样前根据合法的 pre-crit 量确定资格；未知类型/缺输入/非有限值/负量/无效 scale/概率不在 [0,1] 拒绝；计算所有可达分支的有限性（含舍入）在抽样前验证。无需传统随机命中或格挡的实例请求不抽该随机；旧场景策略若必要必须显式选择且不进入实例路径。输出 computed_amount、critical、值 trace/错误；无 HP 提交、无事实；不将计算结果作为可任意重放的提交请求，实际扣血由 §5–6。
 
 实例绑定本 Simulation 命名流，缺流即拒绝（即使本请求不抽样）；不得回退全局或暴露裸 RNG 给观察者。候选：不具资格、p=0/1 不抽样（1 必暴），0<p<1 恰一次 randf()<p；零伤的资格由消费规则明示。拒绝不改变 RNG/ID；接受后故障另行报告。测试使用同版本/平台 seed/state，不承诺跨引擎版本位级相同。
 
@@ -60,12 +60,12 @@ Manual Acceptance Required: No（纯技术客观证据；需人工验收 AC：�
 | ID / Story | 操作 | 独立预期 |
 | --- | --- | --- |
 | MK-AC01 / S02 | base100, A+20, B add .25, C factor1.2；替换 A+40，移除 B、A；另一主体；同优先级 override70/80 后 cap75 | 180→210→168→120；另一主体100；override75；逆插入同序；NaN/未知/重复 key/空 clamp/溢出整批拒绝，输入外部修改不影响结果 |
-| MK-AC02 / S03 | fixture base10 attack40 coeff.5 defense20 scale20, nearest, crit×2；另 attack80 def60 | raw30→15，禁用/p0=15,p1=30（均0抽样）；另12.5→13；缺流/未知/非法/溢出无抽样，计算不写 HP/事件 |
+| MK-AC02 / S03 | fixture base10 attack40 coeff.5 defense20 scale20, nearest, crit×2；另 attack80 def60，分别 nearest 和 NONE | raw30→15，禁用/p0=15,p1=30（均0抽样）；另12.5→13（nearest），12.5（NONE）；缺流/未知/非法/溢出无抽样，计算不写 HP/事件 |
 | MK-AC03 / S03 | seed12345，命名流 seed777；p=.5，N 次；独立同引擎 RNG seed777 每次取 u | u<.5 则30否则15，N 次结果与末 state 一致；补种子确保两分支，禁用/0/1/非法 state 不变，其他流与应用 RNG 不变 |
 | MK-AC04 / S04 | max100/current70，伤20、疗30、疗999、max60 clamp、max120、伤999、死后疗/新伤 | 50,80,100,60,60,0；实际伤20/60，疗30/20；death once；非法 max/属性原子拒绝 |
-| MK-AC05 / S05 | HP100 H1伤15两次，H2/H3同刻各15，H4伤80，致死首事实观察并重入 damage/heal/replace/close；有效 H1 再重试 | HP85,85,70,55,0；H4 actual55；前三组 hit,damage，最后 hit,damage,death，总9条；重复无 RNG/ID/事实增加；首 H4 fact 已0/dead；重入/过期/跨实例/新死目标拒绝，零伤仅 hit |
+| MK-AC05 / S05 | HP100，base5 attack10 coeff1 defense0 scale20，p0；H1 同凭据提交两次，H2/H3 同刻独立；H4 改 base70，致死首事实观察并重入 damage/heal/replace/close；有效 H1 再重试 | HP85,85,70,55,0；H4 actual55；前三组 hit,damage，最后 hit,damage,death，总9条；p0 全程零抽样；另以 fresh HP1000、p=.5、seed777、H1/H2/H3 三个独立凭据、同样重试及同刻操作，独立 RNG 三次抽样，每次伤15或30，HP=1000−三次实际伤害之和，末 state 与独立 RNG 相同；重复无 RNG/ID/事实增加；首 H4 fact 已0/dead；重入/过期/跨实例/新死目标拒绝，零伤仅 hit |
 | MK-AC06 / S05–06 | 注入 event ID 耗尽、首事实后意外关闭，两实例相同局部 ID，取消其中一组 | 已知非法纯拒绝；commit 后故障为 accepted-failed、无虚假成功/重抽；真实已提交事实保留；取消组 pending0、订阅释放、旧凭据拒绝；另一组独立对照不变 |
-| MK-AC07 / S06 | 相同 fixture 在0/10/20ms，推进30 vs10+10+10 vs7+23；暂停叠加、恢复、无观察/有观察 | 各检查点符合独立数值/有序事实，暂停不耗时/RNG/任务；相同版本/平台等价 |
+| MK-AC07 / S06 | HP100，base5 attack10 coeff1 defense0 scale20 p0，0ms H1 伤15、10ms 疗10、20ms H2（base90）伤100；推进30 vs10+10+10 vs7+23；暂停叠加、恢复、无观察/有观察 | 各操作后 HP85→95→0/dead，最后实际损失95，事实 hit,damage,heal,hit,damage,death 共6条且时间0/10/20ms；暂停不耗逻辑时间/RNG/任务；相同版本/平台等价 |
 
 后续真实 module 单测及集成测试、kernel 回归、旧场景回归，执行 [Makefile](../../Makefile) make check GODOT=锁定引擎、make forest-test、public 变更 make docs-api；记录 fixture、状态/随机/事实、Head、实际输出与失败注入。下游联合验收不反向阻塞上游独立 AC。
 

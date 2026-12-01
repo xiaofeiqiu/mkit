@@ -39,4 +39,4 @@
 
 ## 当前独立设计
 
-暂无已登记的设计。实际设计启动时在对应独立 PR 添加链接；不为未获授权的工作建立占位设计。
+- [Simulation Combat Contracts](simulation-combat-contracts.md) — 属性、伤害、生命、操作消费及实例事实/生命周期；Petbound WS1-M01-S01 真实消费需求，负责人确认候选架构方向；当前修订版待独立评审、完整契约批准与合入；未实现。

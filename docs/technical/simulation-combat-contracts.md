@@ -24,51 +24,75 @@ A 直接在 headless 树组装组件：短期复用但仍依赖 Node/全局状�
 
 ## 3. 属性公共契约（MK-D02，S02）
 
-输入：只读属性定义（稳定非空 id、有限默认值、显式合法域，可声明无界但实际值 finite）、主体初值；必需项缺失拒绝，可省略才用定义默认，未知 id 不默认为零。权威 StatBlock 持有 copy-in 的数据；查询返回值，无可写容器/修饰引用。候选操作 query(id)、replace_source(source_id, modifiers)、remove_source(source_id)、set_base_batch；结果为 success/no-change/rejected+原因。修饰 key=(source,modifier,stat)，不同来源不互删；同源整批替换/移除，失败保持原状态与缓存。校验完整批次（空 id/未知属性、重复 key、枚举、非有限值、越界、溢出、空 clamp 交集）。保留阶段：(base+sum flat)×(1+sum percent_add)×product factors → override → clamp（定义域与各来源夹值交集）。乘数为 1.2 而非 .2；排序 (priority,source_id,modifier_id) 固定字典序，最大 key override 胜；备选为同优先级冲突拒绝，待评审，不依赖插入/Hash 顺序。有限 float；稳定排序累积；成功批次才 invalidate cache；读不修改列表。低层不计时。旧 UNIQUE/HIGHEST/LOWEST 选择语义仅真实调用方需要时显式映射；不能静默删其他来源或形成平行算术。未来状态叠层/计时的授权移除由实际消费者设计。
+输入：只读属性定义（稳定非空 id、必需/可省略、可省略时显式有限默认值、有效值域与边界策略）、主体初值；必需项缺失拒绝，可省略才用声明默认，未知 id 不默认为零。权威 StatBlock 持有 copy-in 的数据；查询返回值，无可写容器/修饰引用。候选操作 query(id)、replace_source(source_id, modifiers)、remove_source(source_id)、set_base_batch；结果为 success/no-change/rejected+原因。修饰 key=(source,modifier,stat)，不同来源不互删；同源整批替换/移除，失败保持原状态与缓存。不存在的来源删除为 no-change。
+
+### 域与原子校验（候选最小契约）
+
+- 每个定义可独立声明下/上界（可无界），有界端为有限值、inclusive/exclusive 与越界策略 REJECT 或 CLAMP。CLAMP 只可用于闭端；开放端必须 REJECT，不发明 epsilon/最小正值。定义区间须非空；相等端点只有两端闭合才合法。基础值及默认值必须 finite 且已在声明域内，越界即拒绝，不默默修复内容。定义域不等于修饰值域。
+- 修饰 raw 值必须有限；flat、percent_add 可正可负；percent_multiply 为非负因子（1.2 而非 .2）；override 与 clamp 值有限，override 按最终有效值策略处理，不要求 raw 属于基础值域。来源 clamp 端为闭端。未知 id/空 key、重复 key、无效枚举/因子或非有限输入整批拒绝。不存在的属性不可由修饰偷偷创建。
+- 先按确定顺序聚合：(base+sum flat)×(1+sum percent_add)×product factors → override；任何中间非有限/溢出立即拒绝，即使后续 override 可遮蔽。排序 (priority,source_id,modifier_id) 固定字典序，最大 key override 胜（候选，待批准），不依赖插入/Hash。然后核对来源 clamp 闭区间与定义域交集非空（包含开放端）；先对来源 clamp 夹取，再按定义域逐端应用 REJECT/CLAMP。若最终值不同时满足来源 clamp 与定义域则拒绝（例如来源把有效值压到开放端）；不将 REJECT 当 clamp。有限 float，读不修改列表。
+- 所有受影响属性的候选有效值、缓存失效及必要的生命上限重整（§5）先验证再一次提交；失败时基础/来源、既有缓存/dirty 状态、HP/dead 及事实不变。计算候选不得污染已预热缓存；成功后才 invalidate/更新受影响项。所有公开 mutation 经过同一 owner；低层不计时。
+
+旧 UNIQUE/HIGHEST/LOWEST 选择语义仅真实调用方需要时显式映射；不能静默删其他来源或形成平行算术。未来状态叠层/计时的授权移除由实际消费者设计。下游选择各属性的边界政策；框架不硬编码属性名称或域。
 
 ## 4. 伤害公共契约（MK-D03，S03）
 
-候选节点无关请求包含局部 source/target ID、已解析类型、权威快照的有限 base/攻击读数/系数/防御读数、显式策略参数、crit eligibility/probability/multiplier；实际需要才支持 HP 项，HP 读数由生命 owner 提供，不在 StatBlock 重复当前 HP。DamagePipeline 单一执行器提供明确策略：基础+系数项，复用有理减伤 scale/(scale+defense)；线性减法若旧真实调用仍需要则作为显式策略而非 fallback。不引入 DSL/共享可变 Callable。产品选择映射、公式、最小伤害、舍入与零值政策；候选显式舍入策略包含 NONE（保留有限 float）及真实消费所需的舍入模式；无隐式最小 1 或舍入。若配置零伤不具暴击资格，在抽样前根据合法的 pre-crit 量确定资格；未知类型/缺输入/非有限值/负量/无效 scale/概率不在 [0,1] 拒绝；计算所有可达分支的有限性（含舍入）在抽样前验证。无需传统随机命中或格挡的实例请求不抽该随机；旧场景策略若必要必须显式选择且不进入实例路径。输出 computed_amount、critical、值 trace/错误；无 HP 提交、无事实；不将计算结果作为可任意重放的提交请求，实际扣血由 §5–6。
+**候选改变：不在 MKit 定义游戏伤害公式，也不为下游未来平衡预设内置公式集合。** 既有 DamagePipeline 演进为统一计算执行器；各游戏在组合时显式提供唯一受信任、只读配置的计算 policy，MKit 不依赖游戏实现。旧公式如仍有真实场景消费者，迁移为明确选用的 policy（不得作为缺失策略的 fallback）；复用同一计算/校验入口，不引入 DSL、规则图或多套结算器。
 
-实例绑定本 Simulation 命名流，缺流即拒绝（即使本请求不抽样）；不得回退全局或暴露裸 RNG 给观察者。候选：不具资格、p=0/1 不抽样（1 必暴），0<p<1 恰一次 randf()<p；零伤的资格由消费规则明示。拒绝不改变 RNG/ID；接受后故障另行报告。测试使用同版本/平台 seed/state，不承诺跨引擎版本位级相同。
+候选接口语义：evaluate(合法请求值快照, policy, explicit stream) → success(computed_amount, critical, 可选 finite acyclic value trace) 或 rejected/error。请求仅含局部 source/target ID、已声明类型、各自有效属性/生命读数的只读值副本、该次命中已校验的只读参数；具体属性目录、映射、攻击/防御计算、暴击资格/倍率/随机规则、舍入、最低伤害与零伤规则由 policy 决定。当前 HP 由生命 owner 读出，不复制到 StatBlock。通用入口拒绝缺 policy/不合法 owner、未知未配置类型、无效或非有限值、缺所需流；policy 明确检查自身必需读数/参数、输入域、中间算术与输出，成功 computed_amount 必须非负 finite、critical 明确 bool，trace 不含 Node、Callable 或运行时对象。不允许调用方传入已经计算的任意结果跳过该入口；MKit 不隐式追加减伤、取整、最小伤害或随机命中/闪避。
+
+确定性与无副作用候选：policy 为受信任的同步游戏代码（不是任意不可信脚本沙盒），只读值输入、无外部写入/时钟/全局 RNG/订阅/跨实例引用；不得在共享 Resource 挂可变 Callable 列表。使用本 Simulation 命名流，缺流拒绝（即使 policy 不抽样）。为支持公式替换且不因无效 policy 输出消耗权威 RNG，执行器从显式命名流当前 seed/state 初始化一次操作私有的临时 RNG，给 policy 仅限本次调用的受控取样方法（例如 randf，关闭后不可调用；不交出裸生成器/重设 seed 能力）；这是同一流的候选游标，不是新的持续流。先校验身份、配置、payload、scope 等，再在 operation guard 内调用 policy；任何计算失败、非法输出或候选 HP 失败丢弃暂存状态；原权威流/HP/ID 不变。成功后仅由 owner 一次提交最终候选 RNG state 与 §5–6 的权威结果；独立计算验收可显式接受计算并提交该流进度，但不会提交 HP 或事实，不可把输出当重放请求。计算 guard 也防止 policy 间接重入；失败和回调异常按可检测的错误返回处理，Godot 脚本无法捕获的运行错误属技术故障，不能声称已经原子处理任意异常。
+
+没有游戏策略默认抽样规则；仅 fixture/下游选择 p=0/1 或不具暴击资格时零抽样、0<p<1 恰一次 randf()<p。框架只验证概率方法合法并保证同 seed/state 与同样调用顺序一致；无隐式 RNG 回落。校验策略替换、拒绝后权威 RNG state 不变及过期采样能力失效；验收不承诺不同平台/引擎位级相同。临时 RNG seed/state 复制、同步 scoped callable 及释放的 GDScript 可行性尚需验证；若不能保证该边界，先回到设计审批，不落地另一套公式或静默消费随机。
 
 ## 5. 权威生命（MK-D04，S04）
 
-唯一 owner 显式初始化 current HP，max 只查询权威属性；可私有复用 ResourceSet（必须消除隐式初始化满值和不合法 provider），dead 派生或同一步提交；0<=HP<=max、max>0、值 finite。damage actual=min(computed,current)，heal actual=min(requested,max-current)，结果 before/after/max/actual/lethal（仅 alive→dead）。死后普通新伤害/治疗拒绝，无隐式复活；初始死者资格由配置明确。max 属性变更先计算候选 max，再按显式合法策略重整 HP（clamp current 或保比例，按真实消费需求支持），属性与 HP 一步提交，非法不部分写；死者不复活。低层不自行发布或调用状态/奖励。0值、恢复与死亡后业务语义由消费方选择。
+唯一 owner 显式初始化 current HP，max 只查询权威属性；可私有复用 ResourceSet（消除隐式初始化满值及不合法 provider）；0<=HP<=max、max>0、值 finite；dead 与 HP=0 一致并与生命一步提交。死后普通新伤害/治疗拒绝，无隐式复活；初始死者资格由配置明确。
+
+候选数值表示为有限 binary64；先计算并校验可表示的 after，再以实际提交的 before/after 求变化量，不把理论限额当作已扣血量。伤害：computed>=before 时 after=0，否则 after=before-computed；恢复：requested>=max-before 时 after=max，否则 after=min(max,before+requested)；输入须非负 finite，候选运算非有限、越界或方向错误拒绝，不产生部分写入。伤害 actual=before-after，治疗 actual=after-before，均按已提交值的有限差值记录；返回 before/after/max/requested 或 computed/actual/lethal（仅 alive→dead）。当浮点舍入导致 after=before，actual=0，不发布虚假伤害/恢复变化；合法零变化命中按 §6 处理。反向舍入可能使 actual 略大于请求量；本候选明确只保证表示状态与差值一致，不保证连续实数下的严格请求守恒、不补最小 1、不累计隐藏余数、不使用 epsilon 触发死亡。若产品要求每次小伤必生效或不超请求的精确守恒，应先批准有界/量化数值模型（或其他可证明的表示），不能把本候选默认为满足这些产品约束。
+
+max 属性变更使用同一批次候选计算，先验证新 max，再按显式策略重整 HP：本阶段真实消费候选仅 clamp-current（after=min(before,new_max)；dead 保持0，max 上升不治疗），属性与 HP 原子提交；保比例等不同产品策略待真实需求和独立批准，不在本次实现/验收中暗设。合法下限为正且有限，非有限/无合法 HP 候选拒绝；上限变化的事实携带 before/after HP 及 old/new max 和实际变化原因（不是伤害或治疗）。低层不自行发布或调用状态/奖励。数值表示、舍入差值取舍及 max 策略均待负责人明确批准。
 
 ## 6. 单次消费、状态提交及实例事实（MK-D05，S05）
 
-同一 context 局部 actor identity 唯一；owner 发行/注册，校验精确上下文与身份，不仅比较 ID 字符串。空间、技能判断命中合法性，结算只接受受权的 occurrence。候选三种去重：按 target/time 错杀同刻合法命中；全历史全局 ID map 无界；推荐真实发生的生产者每次只签发一次 context/activation 绑定凭据（局部 IdSequence 分配 hit id，immutable source/target/参数，PENDING→COMMITTED/FAILED/RETIRED）。提交验证精确凭据、所属 owner 与 activation（不是可伪造字符串），copy-in；拒绝发行不分配 ID，重复提交不重分配、不重抽。已消费凭据携带已有结果副本，活跃 activation 仅保留尚待提交凭据；关闭/取消使旧引用无效、回收 pending slots，不维护无界全历史。有效重复返回已有结果（先于目标死亡判定）；失效凭据拒绝。真实 occurrence 不可重新签发属于生产者责任，M02/M03 需验证，独立攻击同刻分别签发。GDScript 封装、生命周期及保存恢复仍须后续验证，不保证任意复制/栈内保存。
+同一 context 局部 actor identity 唯一；owner 发行/注册，校验精确上下文与身份，不仅比较 ID 字符串。空间、技能判断命中合法性，结算只接受受权的 occurrence。候选三种去重：按 target/time 错杀同刻合法命中；全历史全局 ID map 无界；推荐真实发生的生产者每次只签发一次 context/activation 绑定凭据（局部 IdSequence 分配 hit id，immutable source/target/参数，PENDING→COMMITTED/FAILED/RETIRED）。提交验证精确凭据、所属 owner 与 activation（不是可伪造字符串），copy-in；拒绝发行不分配 ID，重复提交不重分配、不重抽。已消费凭据携带已有结果副本（含最终状态及事实身份；新接受事实前缀为空），活跃 activation 仅保留尚待提交凭据；关闭/取消使旧引用无效、回收 pending slots，不维护无界全历史。有效重复返回已有结果（先于目标死亡判定）；失效凭据拒绝。真实 occurrence 不可重新签发属于生产者责任，M02/M03 需验证，独立攻击同刻分别签发。GDScript 封装、生命周期及保存恢复仍须后续验证，不保证任意复制/栈内保存。
 
 - 准入：live context/scope/clock/owner/flow，busy 或 EventBus.is_publishing 拒绝外部重入；合法 owner 定时任务可在 clock 推进内执行（不能一概拒绝 is_advancing）。新请求检查 actor 所属、存活资格、授权凭据、数值、流、可达算术、值 payload；拒绝无 HP/属性/RNG/ID/任务/连接/成功事实副作用。延迟攻击的 source 死亡/快照政策由调用者显式声明，M03 批准后接入。
-- 进入实例级 operation guard 后唯一消费、读取当时权威数值、计算、提交 HP+death+凭据结果；影响 max 的属性变更也同一 guard。每个写入口（伤害/恢复/属性/发行/关闭）均检查 guard 和发布栈。观察者只获独立值快照；不能写另一 Actor 或直接推进；M03 合法触发走其获批逻辑调度。
-- 候选通用 CombatEvents 值事实：每次合法命中 `hit_resolved`（hit id、computed/actual、type、critical、before/after/max、lethal）；actual>0 接 `damage_applied`；alive→dead 接 `entity_died`；实际治疗>0 `health_restored`；max 变化 `health_changed`。关联操作 ID、稳定 source/target；EventBus 注入 sim_time_ms/event ID，不传 Node/可变结果。零伤是否发布 hit、满血治疗 no-change、名称及顺序待批准。首事实前已完整 HP/dead，门面唯一发布；返回和已提交状态一致。
-- 检查每个 emit 返回及实例活性。总线现有逐事件分发可能因 ID 耗尽/意外关闭中断；不声称批事务或阻止拥有裸 Simulation 引用的任意代码。已知非法条件前置拒绝；commit 后必需发布失败锁存故障，保留真实已提交状态/已发布事实、凭据不可重用，返回 ACCEPTED_FAILED+诊断（非成功/纯拒绝）；通知唯一运行 owner 在安全边界退休，不回滚已观察事实、不重抽/补发不确定事实、不伪造玩法结局。正常路径保证全序，故障路径只保证已发布事实真实。
+- 进入实例级 operation guard，读取当时权威数值，按 §4 暂存 RNG 与 policy 结果、按 §5 计算候选 HP；已知非法的计算/HP 候选在消费提交前拒绝并丢弃暂存，不改变权威 RNG/HP/ID/凭据；全部准入后唯一消费并提交 RNG state+HP+death+凭据状态，最终结果在发布结束后携带事实交付记录；影响 max 的属性变更也同一 guard。每个写入口（伤害/恢复/属性/发行/关闭）均检查 guard 和发布栈。观察者只获独立值快照；不能写另一 Actor 或直接推进；M03 合法触发走其获批逻辑调度。
+- 候选通用 CombatEvents 值事实：每次合法命中 `hit_resolved`（hit id、computed/actual、type、critical、before/after/max、lethal）；actual>0 接 `damage_applied`；alive→dead 接 `entity_died`；实际治疗>0 `health_restored`；max 变化 `health_changed`。关联操作 ID、稳定 source/target；EventBus 注入 sim_time_ms/event ID，不传 Node/可变结果；damage_applied/health_restored 只基于 §5 的实际可表示差值，不以 computed/requested 为变化量。零伤是否发布 hit、满血治疗 no-change、名称及顺序待批准。首事实前已完整 HP/dead，门面唯一发布；返回和已提交状态一致。
+- **直接交付已接受事实（候选）**：现有 EventBus.emit_event() 仅返回 bool，且 close() 清空 recent cache；不能从监听者、缓存、预测 event ID 或事后重发推导接受记录。建议 kernel 的同一个 simulation 发布路径增加最小的 receipt 返回入口（候选 emit_event_with_receipt），既有 bool emit_event 委托同一路径判断 accepted。现有校验/复制/本地 ID 分配/元数据注入保持一处；成功分配并形成事实时在分发前捕获独立有限值 receipt（event_id、event_type、source_id、target_id、sim_time_ms、完整已接受 payload），同一个事实只 dispatch 一次；失败返回 rejected/no receipt，不分配额外 ID。同步分发期间意外 close 仍返回已经接受的 receipt，即使后续 listener 未获通知。保持应用 EventService/既有 bool 语义，不另造 EventBus；改动归 MKit S05，kernel 不依赖 combat。
+- 结算入口持有本次操作内按发布顺序的 receipt 前缀；每次取得 receipt 立即追加，不依赖 observer。返回值包含 status（COMMITTED/ACCEPTED_FAILED/REJECTED/已消费重试）、操作身份、真实 HP/死亡/诊断，以及本次新接受的有序 receipt 前缀；历史重复返回原结果快照但新前缀为空，明确禁止再次追加日志或发布。owner 在结算返回（含故障）立即取走该前缀，作为同一权威日志的一次直接交付；按 receipt 身份/顺序记录，无观察者、有观察者、缓存容量0均一致；在退休/释放前先交付，不等下一帧。无需维护第二份长期框架日志。若一次结算的第 k 个必需事实不被接受、或已接受后实例意外关闭/故障，停止后续发布、锁存故障并返回 ACCEPTED_FAILED，前缀仅含真实接受的事实（含导致关闭的事实），保留已提交 HP/dead/RNG、凭据不可重用；不回滚已观察事实、不重抽/重发、不伪造玩法结局；owner 在安全退出边界退休。正常路径保证全序；故障路径保证已接受前缀真实，不保证所有 listener 获通知。
 
 ## 7. Context 生命周期（MK-D06，S06）
 
-唯一 Simulation owner 在安全边界组装，要求 live sim、合法 child Scope、命名流、定义及身份；失败不部分注册。门面不新建 Simulation、绑定 driver、advance、读帧或全局服务；顺序沿既有 due_ms/order/enqueue_seq。暂停冻结定时任务；显式暂停期合法命令由 owner 准入（不推进时间）；不允许 observer 直接操作。关闭先拒绝新写、取消专属 Scope/activation、显式释放订阅与流/状态引用；不关其他 scope/整个 Simulation，后者由其 owner dispose。close 幂等，取消/故障/过期拒绝后续写；一组不影响另一组；裸 RNG 不可撤销，禁止向观察者/旧 activation 暴露。不得靠 GC 清订阅或靠 EventBus recent cache 推导权威。
+唯一 Simulation owner 在安全边界组装，要求 live sim、合法 child Scope、命名流、定义及身份；失败不部分注册。门面不新建 Simulation、绑定 driver、advance、读帧或全局服务；顺序沿既有 due_ms/order/enqueue_seq。暂停冻结定时任务；显式暂停期合法命令由 owner 准入（不推进时间）；不允许 observer 直接操作。
+
+候选采用**统一显式退休**，不扩 TaskScope 取消事件：TaskScope.cancel() / clock._cancel_scope() 只取消任务，不会解绑 EventBus。Owner 管理父 scope 及其中各 context、activation、受控观察订阅的所属关系；context 自有 child scope/订阅登记与激活凭据不暴露裸可取消/可写引用给调用者。子 context 停止必须经 owner 的 retire_context（语义名），父 scope 停止必须经 owner 的 retire_scope：先在合法 D5 边界标记受影响 context 不再接收新写/订阅，交付最后 receipt，失效 activation/凭据，逐一解除其订阅并释放状态/流引用，再取消对应 child 或 parent Scope；同一 parent 下其他 context 若也属该取消子树则退休，子树外的 scope/context/订阅不受影响；整个 Simulation 仅由其 owner dispose。不得只调用裸 parent.cancel() 绕过 context 生命周期，且不要求 kernel 立即清理它不知道的订阅。显式退休幂等；可在暂停且永不再推进时同步完成。合法授权的 advance_completed 交接可退休，不在事件/普通回调栈内销毁。
+
+防御性处理：未经约定的 raw child/parent cancel 或意外 sim/bus/clock 关闭/故障后，scope.is_closed 等使所有写入口、尚存受控观察回调立即 fail closed（只读/不转发过期 context）；owner 在当前外层命令/推进返回的安全交接或 advance_completed 退休（包括暂停时明确 owner 关闭），不依赖下一次战斗写入；若持有裸引用的越权代码在 owner 控制之外取消且没有任何 owner 交接，当前 kernel 不提供自动通知，不声称瞬时解除订阅。该用法明确不受支持，发现即技术故障；owner 必须显式执行退休，禁止新建有效 context 使用旧引用。正常生命周期不需要新增 kernel 取消监听机制；若真实消费者无法遵守统一退休，先返回设计审批。
+
+验收需分别测试 owner 退休单一 child 与 parent 子树（Simulation 保持活跃），包含暂停不再推进、订阅计数恢复到剩余合法登记者、pending=0、旧凭据/回调失效、其他 scope 正常、重复关闭无副作用；另注入 raw cancel，断言立即拒绝写/旧观察回调不执行，当前/明确 owner 安全交接清理，不把 raw cancel 当合法同步清理入口。裸 RNG 不可撤销，禁止向观察者/旧 activation 暴露；不依赖 GC 或 EventBus recent cache。
 
 ## 8. 实施依赖及 0.x 迁移（候选）
 
-S02→S03/S04（S03 独立合法 HP 读数 fixture，不依赖 S04 实现）；S03+S04→S05→S06。上游设计批准合入后才开生产 PR；各切片独立测试、Review、批准合入；下游同步锁版本后真实消费。检查 Node Stats/Health、CombatService、GameEffect、TimedAttack/Ability/Status、CombatEvents、Whispering Forest、cookbook 03/04/12 和旧测试。0.x 可破坏性演进，按真实调用迁移/退役，不为假想兼容增两套引擎；旧场景规则如必要使用同一显式核心，不能静默 fallback。实际 effect/状态迁移边界需后续调用链验证；重大扩范围重新审批。每次实现同步源码 ##、CHANGELOG、适用 Architecture/Compatibility/事件/cookbook，make docs-api；全部实现后按 Workflow 移除活动候选保留 PR 历史。下游只引用上游已批准契约，不阻塞无关切片。
+S02→S03/S04（S03 独立合法 HP 读数 fixture，不依赖 S04 实现）；S03+S04→S05（含共享 EventBus receipt 入口及 kernel 回归，不将 combat 引入 kernel）→S06。上游设计批准合入后才开生产 PR；各切片独立测试、Review、批准合入；下游同步锁版本后真实消费。检查 Node Stats/Health、CombatService、GameEffect、TimedAttack/Ability/Status、CombatEvents、Whispering Forest、cookbook 03/04/12 和旧测试。0.x 可破坏性演进，按真实调用迁移/退役，不为假想兼容增两套引擎；旧场景规则如必要迁移为显式 policy，使用同一执行器；现有应用层消费者的随机、状态及命中行为按真实调用链核实迁移，不为实例引入默认规则；不能静默 fallback。实际 effect/状态迁移边界需后续调用链验证；重大扩范围重新审批。每次实现同步源码 ##、CHANGELOG、适用 Architecture/Compatibility/事件/cookbook，make docs-api；全部实现后按 Workflow 移除活动候选保留 PR 历史。下游只引用上游已批准契约，不阻塞无关切片。
 
 ## 9. 验收向量（全部候选、尚未执行）
 
-Manual Acceptance Required: No（纯技术客观证据；需人工验收 AC：无）。下面是通用 fixture，不是任何具体游戏规则；失败测试独立断言 state、RNG、ID、事实次数及任务/订阅。
+Manual Acceptance Required: No（纯技术客观证据；需人工验收 AC：无）。以下独立测试 policy 仅 fixture：F1 输入 x,y，正常量 x+y，若 fixture 声明概率 p 且合格则以一次 randf()<p 选两倍结果；不合格或 p=0/1 不抽（p=1 必暴）；F2 使用同一输入但正常量 max(0,x-y)，同样由 fixture 自身声明随机规则。fixture 不随生产模块提供或定义游戏公式。失败测试独立断言 state、RNG、ID、事实次数及任务/订阅。
 
 | ID / Story | 操作 | 独立预期 |
 | --- | --- | --- |
-| MK-AC01 / S02 | base100, A+20, B add .25, C factor1.2；替换 A+40，移除 B、A；另一主体；同优先级 override70/80 后 cap75 | 180→210→168→120；另一主体100；override75；逆插入同序；NaN/未知/重复 key/空 clamp/溢出整批拒绝，输入外部修改不影响结果 |
-| MK-AC02 / S03 | fixture base10 attack40 coeff.5 defense20 scale20, nearest, crit×2；另 attack80 def60，分别 nearest 和 NONE | raw30→15，禁用/p0=15,p1=30（均0抽样）；另12.5→13（nearest），12.5（NONE）；缺流/未知/非法/溢出无抽样，计算不写 HP/事件 |
-| MK-AC03 / S03 | seed12345，命名流 seed777；p=.5，N 次；独立同引擎 RNG seed777 每次取 u | u<.5 则30否则15，N 次结果与末 state 一致；补种子确保两分支，禁用/0/1/非法 state 不变，其他流与应用 RNG 不变 |
-| MK-AC04 / S04 | max100/current70，伤20、疗30、疗999、max60 clamp、max120、伤999、死后疗/新伤 | 50,80,100,60,60,0；实际伤20/60，疗30/20；death once；非法 max/属性原子拒绝 |
-| MK-AC05 / S05 | HP100，base5 attack10 coeff1 defense0 scale20，p0；H1 同凭据提交两次，H2/H3 同刻独立；H4 改 base70，致死首事实观察并重入 damage/heal/replace/close；有效 H1 再重试 | HP85,85,70,55,0；H4 actual55；前三组 hit,damage，最后 hit,damage,death，总9条；p0 全程零抽样；另以 fresh HP1000、p=.5、seed777、H1/H2/H3 三个独立凭据、同样重试及同刻操作，独立 RNG 三次抽样，每次伤15或30，HP=1000−三次实际伤害之和，末 state 与独立 RNG 相同；重复无 RNG/ID/事实增加；首 H4 fact 已0/dead；重入/过期/跨实例/新死目标拒绝，零伤仅 hit |
-| MK-AC06 / S05–06 | 注入 event ID 耗尽、首事实后意外关闭，两实例相同局部 ID，取消其中一组 | 已知非法纯拒绝；commit 后故障为 accepted-failed、无虚假成功/重抽；真实已提交事实保留；取消组 pending0、订阅释放、旧凭据拒绝；另一组独立对照不变 |
-| MK-AC07 / S06 | HP100，base5 attack10 coeff1 defense0 scale20 p0，0ms H1 伤15、10ms 疗10、20ms H2（base90）伤100；推进30 vs10+10+10 vs7+23；暂停叠加、恢复、无观察/有观察 | 各操作后 HP85→95→0/dead，最后实际损失95，事实 hit,damage,heal,hit,damage,death 共6条且时间0/10/20ms；暂停不耗逻辑时间/RNG/任务；相同版本/平台等价 |
+| MK-AC01 / S02 | base100, A+20, B add .25, C factor1.2；替换 A+40，移除 B、A；另一主体；同优先级 override70/80 后 cap75；闭域 [0,1] base.9+flat .3 配 CLAMP；开域 (0,+∞) base1+flat(-1) 配 REJECT；同批另改 max100→60 | 180→210→168→120；另一主体100；override75；逆插入同序；闭域结果1；开域变更拒绝，预热 cache/dirty、来源、max100/current70/HP/dead 均不变；base1.2 在闭域即使 CLAMP 也拒绝；来源 clamp 到开放端或交集空拒绝；NaN/未知/重复 key/非法因子/中间溢出整批拒绝，输入外部修改不影响结果 |
+| MK-AC02 / S03 | 同 x=10,y=5，分别绑定 F1/F2；禁用/p0/p1；另测试 x=.25,y=0，无舍入；无 policy、缺流、未知类型、NaN、非法输出与 policy 在暂存抽样后返回失败 | F1 15/30，F2 5/10，边界0抽；.25 原样返回，无最小1；策略替换不改框架；失败权威 RNG state/ID/HP/事实均不变，过期取样句柄拒绝；计算不写 HP/事件 |
+| MK-AC03 / S03 | seed12345，命名流 seed777；F1 x10,y5,p=.5，固定 N=16 次；独立同引擎 RNG seed777 每次取 u | u<.5 则30否则15，N 次结果与末 state 一致；若该固定 seed 未覆盖两分支，另用预先记录固定 seed 夹具保证覆盖；禁用/0/1/非法 state 不变，其他流与应用 RNG 不变；测试拒绝后下一合法请求与未发生失败的对照相同 |
+| MK-AC04 / S04 | max100/current70，伤20、疗30、疗999、max60 clamp、max120、伤999、死后疗/新伤；max=2e16,current=1e16，分别伤/疗1与伤/疗3（各 fresh），再 ordinary 小量 current=.25 伤.125；非法 max0/NaN 与原子批次 | 50,80,100,60,60,0；实际伤20/60，疗30/20；death once；大数±1 after=1e16 actual0，伤3 after=9999999999999996 actual4、疗3 after=10000000000000004 actual4（binary64 nearest-even），.25→.125 actual.125；事件只报实际差值，actual0 无 damage/heal 变化事实；非法 max/属性原子拒绝，死者 max 增仍0 |
+| MK-AC05 / S05 | HP100，F1 x10,y5,p0；H1 同凭据提交两次，H2/H3 同刻独立；H4 x75,y5；致死首事实观察并重入 damage/heal/replace/close；H1 再重试 | HP85,85,70,55,0；H4 actual55；前三组 hit,damage，最后 hit,damage,death，总9条；p0 全程零抽样；另以 fresh HP1000、p=.5、seed777、H1/H2/H3 三个独立凭据、同样重试及同刻操作，独立 RNG 三次抽样，每次伤15或30，HP=1000−三次实际伤害之和，末 state 与独立 RNG 相同；重复无 RNG/ID/新 receipt/事实增加；首 H4 fact 已0/dead；重入/过期/跨实例/新死目标拒绝，零伤仅 hit |
+| MK-AC06 / S05–06 | F1 x75,y5,p0 对 current70，分别无监听/有监听/缓存0；注入第2个事实 ID 分配失败、首事实已接受后 listener raw close；两个同 sim context A/B 不同 scope，再独立 sim C；A child 退休、parent 子树含A/B退休（分别 fresh），暂停；注入 raw child/parent cancel | 正常3 receipt 与直接日志相等（身份、source/target、sim_time_ms、payload、顺序），HP0/dead；首事实后关闭或第2事实失败时仅1条 hit receipt，已接受 ID/值保留（cache 空亦可），ACCEPTED_FAILED、无重发/虚假结局；已知非法纯拒绝；合法子/父退休在 sim 仍活跃时同步 pending0、所属订阅释放、旧凭据/回调拒绝、外部 scope 正常；raw cancel 立即 fail closed、owner 安全交接清理；独立 C 与单独对照不变 |
+| MK-AC07 / S06 | HP100，F1 x10,y5,p0，0ms H1 伤15、10ms 疗10、20ms H2（x95,y5）伤100；推进30 vs10+10+10 vs7+23；暂停叠加、恢复、无观察/有观察 | 各操作后 HP85→95→0/dead，最后实际损失95，事实 hit,damage,health_restored,hit,damage,death 共6条且时间0/10/20ms；直接 receipt/日志及 ID 同序；暂停不耗逻辑时间/RNG/任务；相同版本/平台等价 |
 
-后续真实 module 单测及集成测试、kernel 回归、旧场景回归，执行 [Makefile](../../Makefile) make check GODOT=锁定引擎、make forest-test、public 变更 make docs-api；记录 fixture、状态/随机/事实、Head、实际输出与失败注入。下游联合验收不反向阻塞上游独立 AC。
+后续真实 module 单测及集成测试、kernel EventBus receipt/既有 bool 回归（接受后 close、ID 耗尽、cache0、值快照与订阅一致）、scope/clock 回归、旧场景回归，执行 [Makefile](../../Makefile) make check GODOT=锁定引擎、make forest-test、public 变更 make docs-api；记录 fixture、状态/随机/事实、Head、实际输出与失败注入。下游联合验收不反向阻塞上游独立 AC。
 
 ## 10. 决策与限制
 
-MK-D01–06 均待负责人批准；特别是通用策略范围、来源排序/原子属性、显式 RNG、生命 owner、单次凭据及发布故障、context 授权生命周期。此稿静态核对 G-01–04、S02–06、单一 HP/时钟、非法与重复、同刻、提交后事实/重入、部分发布、隔离、0.x 迁移及测试入口。封装/取消/失败注入与实际调用迁移未实测，必要时按 Workflow 独立非生产验证；不声称已交付 API。纯文档，无新增运行时测试；未执行 Godot、make check、forest-test、docs-api；独立评审与批准未完成。
+MK-D01–06 均待负责人批准；特别是游戏注入计算 policy/暂存 RNG、来源排序/边界策略与原子属性、binary64 实际差值取舍、单次凭据及 receipt/fault 交付、context 统一退休生命周期。不得视为已经获得负责人批准；不要求下游在 M01 冻结最终游戏公式。此稿静态核对 G-01–04、S02–06、单一 HP/时钟、非法与重复、同刻、提交后事实/重入、部分发布、隔离、0.x 迁移及测试入口。policy 暂存 RNG/封装、receipt 及取消/失败注入与实际调用迁移未实测，必要时按 Workflow 独立非生产验证；不声称已交付 API。纯文档，无新增运行时测试；未执行 Godot、make check、forest-test、docs-api；独立评审与批准未完成。

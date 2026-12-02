@@ -20,6 +20,9 @@ var value: float = 0.0
 var priority: int = 0
 ## Scene-consumer duration metadata only; StatBlock never advances time.
 var remaining_duration: float = -1.0
+## True if the owning scene controller reconstructs this source from its own save record.
+## StatsComponent must not persist it independently, even when its duration is nonpositive.
+var restored_by_owner: bool = false
 ## 标签集合，用于条件筛选、事件追踪和 UI 分组；建议使用短小稳定的 String 标识。
 var tags: Array[String] = []
 
@@ -50,13 +53,14 @@ func copy() -> StatModifier:
 	m.value = value
 	m.priority = priority
 	m.remaining_duration = remaining_duration
+	m.restored_by_owner = restored_by_owner
 	m.tags = tags.duplicate()
 	return m
 
 
 ## 导出当前运行时状态给 SaveService；只包含恢复该对象所需字段。
 func to_save_data() -> Dictionary:
-	return {
+	var data := {
 		"modifier_id": modifier_id,
 		"stat_id": stat_id,
 		"source_id": source_id,
@@ -66,6 +70,9 @@ func to_save_data() -> Dictionary:
 		"remaining_duration": remaining_duration,
 		"tags": tags.duplicate()
 	}
+	if restored_by_owner:
+		data["restored_by_owner"] = true
+	return data
 
 
 ## Decode a saved modifier value record; malformed field types return null.
@@ -79,6 +86,9 @@ static func from_save_data(data: Dictionary) -> StatModifier:
 	var raw: Variant = data.get("value", 0.0)
 	var duration: Variant = data.get("remaining_duration", -1.0)
 	var raw_tags: Variant = data.get("tags", [])
+	var owner_restore: Variant = data.get("restored_by_owner", false)
+	if typeof(owner_restore) != TYPE_BOOL:
+		return null
 	if operation_value == null or priority_value == null or typeof(raw) not in [TYPE_INT, TYPE_FLOAT] or typeof(duration) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(raw)) or not is_finite(float(duration)) or not raw_tags is Array:
 		return null
 	var m := StatModifier.new()
@@ -89,6 +99,7 @@ static func from_save_data(data: Dictionary) -> StatModifier:
 	m.value = float(raw)
 	m.priority = priority_value
 	m.remaining_duration = float(duration)
+	m.restored_by_owner = owner_restore
 	for tag in raw_tags:
 		if typeof(tag) != TYPE_STRING:
 			return null

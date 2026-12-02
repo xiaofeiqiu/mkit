@@ -126,8 +126,8 @@ func modifiers_snapshot() -> Array[StatModifier]:
 	return _block.modifiers_snapshot()
 
 
-## Export base overrides and persistent modifier value records; temporary status sources are
-## restored by their owning scene controller.
+## Export base overrides and persistent modifier value records. Sources explicitly marked
+## restored_by_owner are restored by their owning scene controller, regardless of duration.
 func to_save_data() -> Dictionary:
 	var initialized := initialize()
 	if initialized.status == StatBlock.Status.REJECTED:
@@ -140,7 +140,7 @@ func to_save_data() -> Dictionary:
 			overrides[key] = value
 	var persistent: Array[Dictionary] = []
 	for modifier in _block.modifiers_snapshot():
-		if modifier.remaining_duration <= 0.0:
+		if not modifier.restored_by_owner and modifier.remaining_duration <= 0.0:
 			persistent.append(modifier.to_save_data())
 	return {"base_overrides": overrides, "persistent_modifiers": persistent}
 
@@ -167,7 +167,7 @@ func from_save_data(data: Dictionary) -> void:
 			push_warning("StatsComponent load rejected: invalid modifier")
 			return
 		var modifier := StatModifier.from_save_data(raw)
-		if modifier == null or modifier.remaining_duration > 0.0:
+		if modifier == null or modifier.restored_by_owner or modifier.remaining_duration > 0.0:
 			push_warning("StatsComponent load rejected: invalid persistent modifier")
 			return
 		var list: Array = sources.get(modifier.source_id, [])

@@ -93,7 +93,9 @@ _send_command(BuiltinCommands.CAST_ABILITY, {"ability_id": "fireball"})
 | `stack_rule` | `REFRESH_DURATION` |
 | `stat_modifiers` | `[StatModifierDefinition(modifier_id="rage.attack", stat_id="attack_power", operation=FLAT_ADD, value=10)]` |
 
-`stat_modifiers` 在 `apply_status()` 时被挂到目标 `StatsComponent`，到期移除时自动卸下（`remaining_duration` 仅为场景保存元数据，控制器负责到期）。同样入库。
+`stat_modifiers` 在 `apply_status()` 时被挂到目标 `StatsComponent`，到期移除时自动卸下（控制器负责计时；状态来源随控制器恢复，`StatsComponent` 不重复保存）。同样入库。
+
+如果到期移除会使有效属性违反声明域，控制器保留原属性来源和到期实例（`remaining_duration = 0`），报告一次警告；待清理期间不再 tick、不刷新该实例、不执行移除效果，也不发送 `status_removed`。`has_status()` 仍表示控制器持有实例。后续帧重试合法移除；成功后才执行一次移除效果及通知。正常路径保留有效期内每帧至多一次 tick（恰在到期时刻的 tick 仍先于移除）。
 
 ### 步骤 3：给实体挂 StatusEffectController
 

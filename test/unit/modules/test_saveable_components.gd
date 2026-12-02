@@ -11,10 +11,12 @@ class StubContent:
 
 class SourceProbeEffect:
 	extends GameEffect
+	var calls: int = 0
 	var last_source: Node = null
 	var last_payload: Dictionary = {}
 
 	func _apply_impl(context: GameplayContext) -> EffectResult:
+		calls += 1
 		last_source = context.source
 		last_payload = context.payload.duplicate(true)
 		return EffectResult.ok(effect_id)
@@ -507,6 +509,187 @@ func test_status_remove_rejection_preserves_source_and_success_removes_before_ef
 	assert_eq(probe.observed_source_count, 0)
 	assert_eq(probe.observed_value, 1.0)
 	assert_signal_emitted_with_parameters(status, "status_removed", [definition.status_id])
+	assert_signal_emit_count(status, "status_removed", 1)
+
+
+func test_status_expiry_rejection_stops_ticks_and_retries_cleanup() -> void:
+	var tick_probe := SourceProbeEffect.new()
+	tick_probe.effect_id = "fx.expiry_tick"
+	var remove_probe := RemovalStatProbeEffect.new()
+	remove_probe.effect_id = "fx.expiry_remove"
+	var definition := _make_status("status.expiry", "attack_speed", 1.0)
+	definition.duration = 1.0
+	definition.tick_interval = 0.5
+	definition.effects_on_tick = [tick_probe]
+	definition.effects_on_remove = [remove_probe]
+	content._defs[definition.status_id] = definition
+	var entity := _make_entity("Target", "target_001")
+	var stats := _add_positive_speed_stats(entity)
+	var status := _add_status(entity)
+	add_child_autofree(entity)
+	status.set_process(false)
+	assert_true(status.apply_status(definition.status_id, entity))
+	var instance := status.active_statuses.get(definition.status_id) as StatusEffectInstance
+	assert_not_null(instance)
+	if instance == null:
+		return
+	remove_probe.source_id = instance.instance_id
+	var offset := _make_modifier("offset", "attack_speed", -1.0, -1.0)
+	assert_eq(stats.replace_source("offset", [offset]).status, StatBlock.Status.SUCCESS)
+	var sources_before := _source_records(stats)
+	watch_signals(stats)
+	watch_signals(status)
+
+	status._process(0.5)
+	assert_eq(tick_probe.calls, 1)
+	assert_eq(instance.remaining_duration, 0.5)
+	status._process(0.5)
+	# The final due tick is legal, but the source cannot yet be removed.
+	assert_eq(tick_probe.calls, 2)
+	assert_eq(instance.remaining_duration, 0.0)
+	assert_true(instance.expiration_blocked)
+	assert_eq(status.active_statuses.get(definition.status_id), instance)
+	assert_eq(_source_records(stats), sources_before)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_eq(remove_probe.calls, 0)
+	assert_signal_not_emitted(stats, "stat_changed")
+	assert_signal_not_emitted(status, "status_removed")
+
+	status._process(5.0)
+	status._process(5.0)
+	assert_false(status.apply_status(definition.status_id, entity))
+	assert_eq(tick_probe.calls, 2)
+	assert_signal_emit_count(status, "status_ticked", 2)
+	assert_eq(instance.remaining_duration, 0.0)
+	assert_eq(_source_records(stats), sources_before)
+	assert_eq(remove_probe.calls, 0)
+	assert_signal_not_emitted(status, "status_applied")
+	assert_signal_not_emitted(status, "status_removed")
+	assert_signal_not_emitted(stats, "stat_changed")
+
+	# Correct the conflicting source without bypassing the StatBlock domain.
+	assert_eq(stats.remove_source("offset").status, StatBlock.Status.SUCCESS)
+	status._process(5.0)
+	assert_false(status.has_status(definition.status_id))
+	assert_true(stats.source_snapshot(instance.instance_id).is_empty())
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_eq(tick_probe.calls, 2)
+	assert_eq(remove_probe.calls, 1)
+	assert_eq(remove_probe.observed_source_count, 0)
+	assert_eq(remove_probe.observed_value, 1.0)
+	assert_signal_emit_count(status, "status_removed", 1)
+	status._process(5.0)
+	assert_eq(remove_probe.calls, 1)
+	assert_signal_emit_count(status, "status_removed", 1)
+
+
+func test_status_normal_expiry_only_ticks_within_lifetime() -> void:
+	var tick_probe := SourceProbeEffect.new()
+	tick_probe.effect_id = "fx.normal_expiry_tick"
+	var remove_probe := RemovalStatProbeEffect.new()
+	remove_probe.effect_id = "fx.normal_expiry_remove"
+	var definition := _make_status("status.normal_expiry", "attack_speed", 1.0)
+	definition.tick_interval = 1.0
+	definition.effects_on_tick = [tick_probe]
+	definition.effects_on_remove = [remove_probe]
+	content._defs[definition.status_id] = definition
+	var entity := _make_entity("Target", "target_001")
+	var stats := _add_positive_speed_stats(entity)
+	var status := _add_status(entity)
+	add_child_autofree(entity)
+	status.set_process(false)
+	watch_signals(status)
+
+	# No tick is due before this short status expires, even on a long frame.
+	assert_true(status.apply_status(definition.status_id, entity, 1, 0.5))
+	var instance := status.active_statuses.get(definition.status_id) as StatusEffectInstance
+	assert_not_null(instance)
+	if instance == null:
+		return
+	remove_probe.source_id = instance.instance_id
+	status._process(2.0)
+	assert_false(status.has_status(definition.status_id))
+	assert_false(instance.expiration_blocked)
+	assert_eq(tick_probe.calls, 0)
+	assert_eq(remove_probe.calls, 1)
+	assert_eq(remove_probe.observed_source_count, 0)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+
+	# A tick exactly at expiry retains the existing tick-before-remove ordering.
+	assert_true(status.apply_status(definition.status_id, entity, 1, 1.0))
+	instance = status.active_statuses.get(definition.status_id) as StatusEffectInstance
+	assert_not_null(instance)
+	if instance == null:
+		return
+	remove_probe.source_id = instance.instance_id
+	status._process(1.0)
+	assert_false(status.has_status(definition.status_id))
+	assert_eq(tick_probe.calls, 1)
+	assert_eq(remove_probe.calls, 2)
+	assert_eq(remove_probe.observed_source_count, 0)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_signal_emit_count(status, "status_ticked", 1)
+	assert_signal_emit_count(status, "status_removed", 2)
+
+
+func test_restored_expired_status_only_retries_cleanup_and_is_not_saved_twice() -> void:
+	var tick_probe := SourceProbeEffect.new()
+	tick_probe.effect_id = "fx.restored_expiry_tick"
+	var definition := _make_status("status.restored_expiry", "attack_speed", 1.0)
+	definition.duration = 0.5
+	definition.tick_interval = 1.0
+	definition.effects_on_tick = [tick_probe]
+	content._defs[definition.status_id] = definition
+	var entity := _make_entity("Target", "target_001")
+	var stats := _add_positive_speed_stats(entity)
+	var status := _add_status(entity)
+	add_child_autofree(entity)
+	status.set_process(false)
+	assert_true(status.apply_status(definition.status_id, entity))
+	var offset := _make_modifier("offset", "attack_speed", -1.0, -1.0)
+	assert_eq(stats.replace_source("offset", [offset]).status, StatBlock.Status.SUCCESS)
+	status._process(0.5)
+	assert_eq(tick_probe.calls, 0)
+	var saved_status := status.to_save_data()
+	var saved_stats := stats.to_save_data()
+	assert_eq(saved_status.active[0].remaining_duration, 0.0)
+	assert_eq(saved_stats.persistent_modifiers.size(), 1)
+	assert_eq(saved_stats.persistent_modifiers[0].source_id, "offset")
+
+	# Restore the controller's record on its live stat authority. This specifically
+	# checks source ownership and expiry, not a cross-component SaveService transaction.
+	watch_signals(status)
+	watch_signals(stats)
+	status.from_save_data(saved_status)
+	var restored := status.active_statuses.get(definition.status_id) as StatusEffectInstance
+	assert_not_null(restored)
+	if restored == null:
+		return
+	assert_eq(restored.remaining_duration, 0.0)
+	assert_eq(stats.modifiers_snapshot().size(), 2)
+	var restored_source := stats.source_snapshot(restored.instance_id)
+	assert_eq(restored_source.size(), 1)
+	if restored_source.size() != 1:
+		return
+	assert_true(restored_source[0].restored_by_owner)
+	assert_eq(restored_source[0].remaining_duration, 0.0)
+	assert_eq(stats.to_save_data(), saved_stats)
+	assert_false(status.apply_status(definition.status_id, entity))
+	status._process(5.0)
+	assert_true(restored.expiration_blocked)
+	assert_eq(tick_probe.calls, 0)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_eq(stats.to_save_data(), saved_stats)
+	assert_signal_not_emitted(status, "status_ticked")
+	assert_signal_not_emitted(status, "status_applied")
+	assert_signal_not_emitted(status, "status_removed")
+	assert_signal_not_emitted(stats, "stat_changed")
+	assert_eq(stats.remove_source("offset").status, StatBlock.Status.SUCCESS)
+	status._process(5.0)
+	assert_false(status.has_status(definition.status_id))
+	assert_true(stats.modifiers_snapshot().is_empty())
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_eq(tick_probe.calls, 0)
 	assert_signal_emit_count(status, "status_removed", 1)
 
 

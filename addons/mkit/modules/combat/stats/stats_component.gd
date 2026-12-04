@@ -164,16 +164,25 @@ func from_save_data(data: Dictionary) -> void:
 
 ## Stable identifier of the entity-local attribute restore group.
 const _ATTRIBUTE_GROUP := "mkit.attributes"
-## Default component keys recognized by installed attribute participants when reading untagged legacy records.
-const _LEGACY_ATTRIBUTE_KEYS := ["StatsComponent", "EquipmentController", "StatusEffectController"]
+## Stable attribute owner roles, keyed by historical default component names.
+## Only untagged legacy records infer roles from these names.
+const _LEGACY_ATTRIBUTE_ROLES := {
+	"StatsComponent": "stats",
+	"EquipmentController": "equipment",
+	"StatusEffectController": "status",
+}
 
 
 func _entity_restore_group() -> String:
 	return _ATTRIBUTE_GROUP
 
 
-func _entity_restore_legacy_keys() -> Array:
-	return _LEGACY_ATTRIBUTE_KEYS.duplicate()
+func _entity_restore_role() -> String:
+	return _LEGACY_ATTRIBUTE_ROLES["StatsComponent"]
+
+
+func _entity_restore_legacy_roles() -> Dictionary:
+	return _LEGACY_ATTRIBUTE_ROLES.duplicate()
 
 
 func _entity_restore_busy() -> bool:

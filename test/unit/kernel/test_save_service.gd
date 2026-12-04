@@ -395,6 +395,7 @@ func test_unknown_ordinary_component_remains_nonfatal_and_saveable() -> void:
 	component.value = 17
 	assert_true(save.save_game(scene))
 	var envelope := _read_json(_save_path)
+	assert_eq(envelope.entities.player.restore_groups, {})
 	envelope.entities.player.components.RemovedAbility = {"value": 99}
 	_write_json(_save_path, envelope)
 	component.value = 5
@@ -410,3 +411,15 @@ func test_unknown_ordinary_component_remains_nonfatal_and_saveable() -> void:
 	assert_signal_not_emitted(save, "load_failed")
 	assert_true(save.save_game(scene), "ordinary unknown keys must not block future saves")
 	assert_false(_read_json(_save_path).entities.player.components.has("RemovedAbility"))
+	# Truly legacy ordinary records remain nonfatal too.
+	envelope.entities.player.erase("restore_groups")
+	_write_json(_save_path, envelope)
+	component.value = 0
+	assert_true(save.load_game(scene))
+	assert_eq(component.value, 17)
+	assert_eq(save.last_load_status, "primary")
+	assert_true(agent.has_save_errors())
+	assert_string_contains(agent.get_save_errors()[0], "RemovedAbility")
+	assert_signal_emit_count(save, "load_completed", 2)
+	assert_signal_not_emitted(save, "load_failed")
+	assert_true(save.save_game(scene))

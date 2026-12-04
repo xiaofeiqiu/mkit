@@ -9,6 +9,17 @@ class StubContent:
 		return _defs.get(id, null)
 
 
+class OrdinarySaveProbe:
+	extends SaveableComponent
+	var value: int = 0
+
+	func to_save_data() -> Dictionary:
+		return {"value": value}
+
+	func from_save_data(data: Dictionary) -> void:
+		value = int(data.get("value", value))
+
+
 class SourceProbeEffect:
 	extends GameEffect
 	var calls: int = 0
@@ -1083,7 +1094,10 @@ func test_entity_save_agent_missing_group_member_is_not_an_unknown_ordinary_key(
 	item.instance_id = "missing_group_item"
 	assert_true(equipment.equip(item, "weapon"))
 	var record := agent.to_entity_save_record()
-	assert_eq(record.restore_groups, {"StatsComponent": "mkit.attributes", "CustomEquipment": "mkit.attributes"})
+	assert_eq(record.restore_groups, {
+		"StatsComponent": {"group": "mkit.attributes", "role": "stats"},
+		"CustomEquipment": {"group": "mkit.attributes", "role": "equipment"},
+	})
 	assert_eq(stats.get_stat_value("attack_speed"), 2.0)
 
 	var fresh := _make_entity("MissingGroupFresh", "missing_group_fresh")
@@ -1131,6 +1145,133 @@ func test_entity_save_agent_missing_group_member_is_not_an_unknown_ordinary_key(
 	assert_signal_not_emitted(save, "load_completed")
 	assert_eq(fresh_stats.get_stat_value("attack_speed"), 1.0)
 	assert_false(save.save_game(fresh))
+	DirAccess.remove_absolute(save.save_path)
+
+
+func test_entity_restore_rejects_same_group_wrong_role_before_commit() -> void:
+	var original := _make_entity("RoleOriginal", "role_original")
+	var stats := _add_positive_speed_stats(original)
+	var equipment := _add_equipment(original)
+	equipment.name = "CustomEquipment"
+	var agent := _attach_attribute_save_agent(original, "role")
+	var item_def := _make_item("item.role", "weapon", false, 1)
+	item_def.stat_modifiers = [_make_modifier_definition("mod.role", "attack_speed", 1.0)]
+	content._defs[item_def.item_id] = item_def
+	add_child_autofree(original)
+	var item := ItemInstance.create(item_def.item_id, 1)
+	item.instance_id = "role_item"
+	assert_true(equipment.equip(item, "weapon"))
+	assert_eq(stats.get_stat_value("attack_speed"), 2.0)
+	var record := agent.to_entity_save_record()
+	assert_eq(record.restore_groups.CustomEquipment, {"group": "mkit.attributes", "role": "equipment"})
+
+	var fresh := _make_entity("RoleFresh", "role_fresh")
+	var fresh_stats := _add_positive_speed_stats(fresh)
+	var status := _add_status(fresh)
+	status.name = "CustomEquipment"
+	var fresh_agent := _attach_attribute_save_agent(fresh, "role")
+	var definition := _make_status("status.role", "attack_speed", 3.0)
+	content._defs[definition.status_id] = definition
+	add_child_autofree(fresh)
+	status.set_process(false)
+	assert_true(status.apply_status(definition.status_id, null))
+	assert_eq(fresh_stats.get_stat_value("attack_speed"), 4.0)
+	var before := fresh_agent.to_entity_save_record()
+	var before_sources := _source_records(fresh_stats)
+	var before_status: StatusEffectInstance = status.active_statuses[definition.status_id]
+	assert_eq(before.restore_groups.CustomEquipment, {"group": "mkit.attributes", "role": "status"})
+	watch_signals(fresh_stats)
+	watch_signals(status)
+	var reason := fresh_agent.validate_entity_record(record)
+	assert_string_contains(reason, "CustomEquipment")
+	assert_ne(fresh_agent.apply_entity_save_record(record), "")
+	assert_true(fresh_agent.has_save_errors())
+	assert_eq(fresh_agent.to_entity_save_record(), before)
+	assert_eq(_source_records(fresh_stats), before_sources)
+	assert_same(status.active_statuses[definition.status_id], before_status)
+	assert_eq(fresh_stats.get_stat_value("attack_speed"), 4.0)
+
+	# A real persisted equipment record must also be rejected at load preflight.
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = "user://mkit_test_attribute_role_mismatch.json"
+	assert_true(save.save_game(original))
+	watch_signals(save)
+	assert_false(save.load_game(fresh))
+	assert_eq(save.last_load_status, "blocked")
+	assert_signal_emit_count(save, "load_failed", 1)
+	assert_signal_not_emitted(save, "load_completed")
+	assert_eq(fresh_agent.to_entity_save_record(), before)
+	assert_eq(_source_records(fresh_stats), before_sources)
+	assert_same(status.active_statuses[definition.status_id], before_status)
+	assert_eq(fresh_stats.get_stat_value("attack_speed"), 4.0)
+	assert_signal_not_emitted(fresh_stats, "stat_changed")
+	assert_signal_not_emitted(status, "status_applied")
+	assert_signal_not_emitted(status, "status_removed")
+
+	# Untagged records with the historical default key also need the right role.
+	status.name = "EquipmentController"
+	var legacy := record.duplicate(true)
+	legacy.erase("restore_groups")
+	legacy.components.EquipmentController = legacy.components.CustomEquipment
+	legacy.components.erase("CustomEquipment")
+	assert_ne(fresh_agent.validate_entity_record(legacy), "")
+	DirAccess.remove_absolute(save.save_path)
+
+
+func test_tagged_ordinary_component_can_use_historical_attribute_key() -> void:
+	var entity := _make_entity("OrdinaryRoleOriginal", "ordinary_role_original")
+	var stats := _add_positive_speed_stats(entity)
+	var ordinary := OrdinarySaveProbe.new()
+	ordinary.name = "EquipmentController"
+	entity.get_node("Components").add_child(ordinary)
+	ordinary.owner = entity
+	ordinary.value = 42
+	var agent := _attach_attribute_save_agent(entity, "ordinary_role")
+	add_child_autofree(entity)
+	assert_eq(stats.set_base_stat("attack_speed", 2.0).status, StatBlock.Status.SUCCESS)
+	var record := agent.to_entity_save_record()
+	assert_eq(record.restore_groups, {"StatsComponent": {"group": "mkit.attributes", "role": "stats"}})
+	assert_eq(record.components.EquipmentController, {"value": 42})
+	assert_eq(agent.validate_entity_record(record), "")
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = "user://mkit_test_tagged_ordinary_role.json"
+	assert_true(save.save_game(entity), "a new record must not reinterpret an ordinary historical name")
+
+	var fresh := _make_entity("OrdinaryRoleFresh", "ordinary_role_fresh")
+	var fresh_stats := _add_positive_speed_stats(fresh)
+	var fresh_ordinary := OrdinarySaveProbe.new()
+	fresh_ordinary.name = "EquipmentController"
+	fresh.get_node("Components").add_child(fresh_ordinary)
+	fresh_ordinary.owner = fresh
+	var fresh_agent := _attach_attribute_save_agent(fresh, "ordinary_role")
+	add_child_autofree(fresh)
+	watch_signals(save)
+	assert_true(save.load_game(fresh))
+	assert_eq(save.last_load_status, "primary")
+	assert_signal_emit_count(save, "load_completed", 1)
+	assert_signal_not_emitted(save, "load_failed")
+	assert_eq(fresh_ordinary.value, 42)
+	assert_eq(fresh_stats.get_stat_value("attack_speed"), 2.0)
+	assert_eq(fresh_agent.to_entity_save_record(), record)
+	assert_true(save.save_game(fresh))
+
+	# For new records, a present grouped payload must have its own identity.
+	var invalid := record.duplicate(true)
+	invalid.restore_groups.erase("StatsComponent")
+	assert_ne(fresh_agent.validate_entity_record(invalid), "")
+	invalid = record.duplicate(true)
+	invalid.restore_groups.StatsComponent = {"group": "mkit.attributes", "role": "equipment"}
+	assert_ne(fresh_agent.validate_entity_record(invalid), "")
+	invalid = record.duplicate(true)
+	invalid.restore_groups.StatsComponent = "mkit.attributes"
+	assert_ne(fresh_agent.validate_entity_record(invalid), "")
+
+	# A truly untagged legacy record still has the historical ambiguity.
+	var legacy := record.duplicate(true)
+	legacy.erase("restore_groups")
+	assert_ne(fresh_agent.validate_entity_record(legacy), "")
 	DirAccess.remove_absolute(save.save_path)
 
 

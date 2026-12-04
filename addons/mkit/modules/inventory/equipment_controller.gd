@@ -100,8 +100,12 @@ func _entity_restore_group() -> String:
 	return StatsComponent._ATTRIBUTE_GROUP
 
 
-func _entity_restore_legacy_keys() -> Array:
-	return StatsComponent._LEGACY_ATTRIBUTE_KEYS.duplicate()
+func _entity_restore_role() -> String:
+	return StatsComponent._LEGACY_ATTRIBUTE_ROLES["EquipmentController"]
+
+
+func _entity_restore_legacy_roles() -> Dictionary:
+	return StatsComponent._LEGACY_ATTRIBUTE_ROLES.duplicate()
 
 
 func _entity_restore_busy() -> bool:

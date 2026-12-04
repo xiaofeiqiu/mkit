@@ -77,6 +77,8 @@ Mkit.ui().open_screen("save_menu", {"root": get_tree().root}, true)
 - `EntitySaveAgent`（`extends Node`）：挂在实体下，按稳定 `entity_id` 写入 `entities[entity_id]`，并收集该实体下的组件。
 - `SaveableComponent`（`extends Node`）：`HealthComponent`、`AbilityController`、`InventoryController`、`StatsComponent` 等都是它。它**有相同的 `to_save_data()` 接口，但不会被 `SaveService` 当作全局 root 收集**。要持久化它们，实体下必须有一个 `EntitySaveAgent`。
 
+同一实体的 `StatsComponent`、`EquipmentController`、`StatusEffectController` 必须通过同一个 agent 恢复。不要逐个调用 `from_save_data()` 来拼接一个完整的实体：属性来源可能相互约束。agent 将基础覆盖、独立持久来源、装备和状态来源合成候选，并经唯一 StatBlock 校验后提交；失败保留该实体原属性和所有者状态，记录 save errors。装备、状态各自保存来源所需数据，StatsComponent 不再重复保存这些来源。非属性组件仍使用既有恢复路径；不保证跨实体或全局回滚。
+
 用所有权来选入口：全局系统状态进 `roots`，实体局部状态进 `entities`，没有稳定场景根但需要跨场景恢复的系统切片才注册 `scopes`。不要为了保存玩家再写一个外部 `Saveable` 去手动收集 `Components/` 和 `Controllers/`；玩家位置、姿态、朝向这类特殊状态也应做成实体下的小型 `SaveableComponent` 或 duck participant。
 
 > 这是最常踩的坑：单独挂一个 `InventoryController` 不会进存档。下面步骤 4 给出标准实体收集模式。

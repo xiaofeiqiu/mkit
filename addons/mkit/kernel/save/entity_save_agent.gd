@@ -58,32 +58,52 @@ func to_entity_save_record() -> Dictionary:
 	return _make_record(components)
 
 
-## 将传入 payload 或 effect 应用到目标对象；返回值、signal 或 event 表示实际结果。
+## Restore grouped participants before independent consumers. A group validates its
+## complete candidate before committing; rejected groups are reported in save_errors.
 func apply_entity_save_record(record: Dictionary) -> void:
 	_last_errors.clear()
-	var root := _resolve_root()
-	if root == null:
-		_last_errors.append("missing entity root: %s" % get_entity_id())
+	var error := validate_entity_record(record)
+	if not error.is_empty():
+		_last_errors.append(error)
 		return
-	var raw_components = record.get("components", {})
-	var components: Dictionary = {}
-	if raw_components is Dictionary:
-		components = raw_components
-	var restored: Dictionary = {}
-	for node in _collect_participants(root):
+	var participants := _collect_participants(_resolve_root())
+	var components: Dictionary = record.components
+	error = _restore_groups(participants, components, false)
+	if not error.is_empty():
+		_last_errors.append(error)
+		return
+	for node in participants:
 		var key := str(node.call("get_save_key")).strip_edges()
-		if key == "" or not components.has(key):
+		if components.has(key) and not node.has_method("_entity_restore_group"):
+			node.call("from_save_data", components[key])
+
+
+# Internal entity-local seam. The kernel does not interpret module payloads or
+# own a transaction: a participating module validates and commits its own group.
+func _restore_groups(participants: Array[Node], components: Dictionary, validate_only: bool) -> String:
+	var groups: Dictionary = {}
+	for node in participants:
+		if not node.has_method("_entity_restore_group"):
 			continue
-		var raw_data = components[key]
-		if raw_data is Dictionary:
-			node.call("from_save_data", raw_data)
-			restored[key] = true
-	for raw_key in components.keys():
-		var key := str(raw_key)
-		if not restored.has(key):
-			_last_errors.append(
-				"missing component for save key: %s on entity: %s" % [key, get_entity_id()]
-			)
+		var group: String = node.call("_entity_restore_group")
+		if group.is_empty() or not node.has_method("_restore_entity_group"):
+			return "Invalid entity restore group: %s" % get_entity_id()
+		var members: Array = groups.get(group, [])
+		members.append(node)
+		groups[group] = members
+	for group in groups:
+		var members: Array = groups[group]
+		var payloads: Dictionary = {}
+		for node: Node in members:
+			var key := str(node.call("get_save_key")).strip_edges()
+			if components.has(key):
+				payloads[node] = components[key]
+		if payloads.is_empty():
+			continue
+		var error: String = members[0].call("_restore_entity_group", members, payloads, validate_only)
+		if not error.is_empty():
+			return "%s/%s: %s" % [get_entity_id(), group, error]
+	return ""
 
 
 ## 检查当前集合或对象是否包含 `save_errors`；缺失或空值时返回 false。
@@ -158,4 +178,7 @@ func validate_entity_record(record: Dictionary) -> String:
 			var errors: Array = node.call("validate_save_data", components[key])
 			if not errors.is_empty():
 				return "%s/%s: %s" % [get_entity_id(), key, ", ".join(errors)]
-	return ""
+	for key in components:
+		if not seen.has(key):
+			return "missing component for save key: %s on entity: %s" % [key, get_entity_id()]
+	return _restore_groups(_collect_participants(root), components, true)

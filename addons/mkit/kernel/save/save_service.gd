@@ -32,9 +32,9 @@ const CURRENT_SCHEMA_VERSION: int = 2
 @export var profile_id: String = "profile_001"
 ## Number of preceding validated snapshots to retain, up to two.
 @export_range(0, 2) var backup_count := 0
-## Origin of the latest restore, or blocked if all existing files failed preflight.
+## Origin of the latest restore, or blocked if no valid copy could be restored.
 var last_load_status := "new"
-## Diagnostics for candidates that failed preflight.
+## Diagnostics for rejected candidates or failed restoration.
 var load_errors: Array[String] = []
 var _blocked_paths: Dictionary = {}
 var _registered_scopes: Dictionary = {}
@@ -126,8 +126,12 @@ func load_game(root: Node) -> bool:
 			load_errors.append(result.error)
 			continue
 		var data: Dictionary = result.data
-		_restore_saveables(root, data.roots, data.scopes)
-		_restore_entities(root, data.entities)
+		var restore_error := _restore_saveables(root, data.roots, data.scopes)
+		if restore_error.is_empty():
+			restore_error = _restore_entities(root, data.entities)
+		if not restore_error.is_empty():
+			load_errors.append(restore_error)
+			break
 		_blocked_paths.erase(save_path)
 		last_load_status = "primary" if index == 0 else "backup_%d" % index
 		load_completed.emit(save_path)
@@ -334,8 +338,7 @@ func _restore_entities(root: Node, entities: Dictionary) -> String:
 		if has_record:
 			agent.apply_entity_save_record(record)
 			if agent.has_save_errors():
-				for error in agent.get_save_errors():
-					push_warning("SaveService.load_game: %s" % error)
+				return _format_errors(agent.get_save_errors())
 	return ""
 
 

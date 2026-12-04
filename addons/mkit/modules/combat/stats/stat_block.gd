@@ -110,6 +110,15 @@ func remove_source(source_id: String) -> Dictionary:
 ## Each source_changes value is an Array of StatModifier; an empty array removes that source.
 ## Results include changed effective values (old/new) only after successful commit.
 func apply_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictionary:
+	return _evaluate_batch(base_changes, source_changes, true)
+
+
+## Validate the identical complete candidate without mutating base, sources or cached values.
+func validate_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictionary:
+	return _evaluate_batch(base_changes, source_changes, false)
+
+
+func _evaluate_batch(base_changes: Dictionary, source_changes: Dictionary, commit: bool) -> Dictionary:
 	if not _initialized:
 		return _rejected("not_configured")
 	var next_base := _base.duplicate()
@@ -187,9 +196,10 @@ func apply_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictio
 		if _values[id] != evaluated.value:
 			changes[id] = {"old": _values[id], "new": evaluated.value}
 	# No caller code executes between validation and publication of the new authority.
-	_base = next_base
-	_sources = next_sources
-	_values = next_values
+	if commit:
+		_base = next_base
+		_sources = next_sources
+		_values = next_values
 	return {"status": Status.SUCCESS, "reason": "", "changes": changes}
 
 

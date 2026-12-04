@@ -145,37 +145,163 @@ func to_save_data() -> Dictionary:
 	return {"base_overrides": overrides, "persistent_modifiers": persistent}
 
 
-## Restore the baseline plus saved overrides and persistent sources in a single validated batch.
-## Invalid payloads leave the existing stat authority intact.
+## Restore the independently persisted sources and base. Owner-managed sources
+## are retained on a standalone restore; EntitySaveAgent restores all present
+## attribute participants together instead of replaying standalone restores.
 func from_save_data(data: Dictionary) -> void:
 	var initialized := initialize()
 	if initialized.status == StatBlock.Status.REJECTED:
 		push_warning("StatsComponent load rejected: " + initialized.reason)
 		return
+	var error := _restore_attribute_group([self], {self: data}, false)
+	if not error.is_empty():
+		push_warning("StatsComponent load rejected: " + error)
+
+
+func _entity_restore_group() -> String:
+	return "mkit.attributes"
+
+
+func _restore_entity_group(members: Array, payloads: Dictionary, validate_only: bool) -> String:
+	return StatsComponent._restore_attribute_group(members, payloads, validate_only)
+
+
+func _attribute_restore_plan(data: Dictionary) -> Dictionary:
 	var overrides: Variant = data.get("base_overrides", {})
 	var records: Variant = data.get("persistent_modifiers", [])
 	if not overrides is Dictionary or not records is Array:
-		push_warning("StatsComponent load rejected: invalid payload")
-		return
+		return {"error": "invalid attribute payload"}
 	var next_base := _initial_base_stats.duplicate()
 	next_base.merge(overrides, true)
-	var sources: Dictionary = {}
+	var removed: Dictionary = {}
 	for modifier in _block.modifiers_snapshot():
-		sources[modifier.source_id] = []
+		if not modifier.restored_by_owner:
+			removed[modifier.source_id] = true
+	var sources: Dictionary = {}
 	for raw in records:
 		if not raw is Dictionary:
-			push_warning("StatsComponent load rejected: invalid modifier")
-			return
+			return {"error": "invalid modifier"}
 		var modifier := StatModifier.from_save_data(raw)
 		if modifier == null or modifier.restored_by_owner or modifier.remaining_duration > 0.0:
-			push_warning("StatsComponent load rejected: invalid persistent modifier")
-			return
+			return {"error": "invalid persistent modifier"}
 		var list: Array = sources.get(modifier.source_id, [])
 		list.append(modifier)
 		sources[modifier.source_id] = list
-	var result := apply_batch(next_base, sources)
-	if result.status == StatBlock.Status.REJECTED:
-		push_warning("StatsComponent load rejected: " + result.reason)
+	return {"base": next_base, "remove": removed, "sources": sources}
+
+
+# Prepare only detached value records and controller instances. The StatBlock
+# remains the sole evaluator and writer. No signal or gameplay hook runs until
+# the complete attribute candidate and all owner states have committed.
+static func _restore_attribute_group(members: Array, payloads: Dictionary, validate_only: bool) -> String:
+	var stats: StatsComponent = null
+	var entity: Node = members[0].owner
+	for node: Node in members:
+		if node.owner != entity:
+			return "attribute participants do not belong to one entity"
+		if node is StatsComponent:
+			if stats != null:
+				return "multiple attribute authorities"
+			stats = node
+		elif bool(node.get("_attribute_restore_busy")):
+			return "attribute restore in progress"
+	if stats != null and (stats._publishing or not stats._block.is_configured()):
+		return "attribute authority busy or not configured"
+	var plans: Dictionary = {}
+	var base: Dictionary = {}
+	var changes: Dictionary = {}
+	var existing: Dictionary = {}
+	if stats != null:
+		for modifier in stats._block.modifiers_snapshot():
+			if existing.has(modifier.source_id) and existing[modifier.source_id] != modifier.restored_by_owner:
+				return "mixed attribute source ownership: %s" % modifier.source_id
+			existing[modifier.source_id] = modifier.restored_by_owner
+	for node: Node in payloads:
+		var plan: Dictionary = node.call("_attribute_restore_plan", payloads[node])
+		if plan.has("error"):
+			return plan.error
+		plans[node] = plan
+		if node == stats:
+			base = plan.base
+		for id in plan.remove:
+			if node != stats and existing.has(id) and not existing[id]:
+				return "owner cannot remove an independent attribute source: %s" % id
+			changes[id] = []
+	# Previous versions also mirrored permanent equipment modifiers into the
+	# stats record. Accept only an exact derived mirror, never two authorities.
+	if stats != null and plans.has(stats):
+		var independent: Dictionary = plans[stats].sources
+		for node: Node in plans:
+			if node == stats:
+				continue
+			var mirrors: Dictionary = plans[node].get("legacy_mirrors", {})
+			for id in mirrors:
+				if not independent.has(id):
+					continue
+				if not _matches_legacy_mirror(independent[id], mirrors[id]):
+					return "conflicting legacy equipment source: %s" % id
+				independent.erase(id)
+	# All removals are known before any source is claimed. Two saved owners
+	# cannot overwrite one another, nor an unrelated retained source.
+	var claimed: Dictionary = {}
+	for node: Node in plans:
+		for id in plans[node].sources:
+			if claimed.has(id) or (existing.has(id) and not changes.has(id)):
+				return "conflicting saved attribute source: %s" % id
+			claimed[id] = true
+			changes[id] = plans[node].sources[id]
+	if stats == null:
+		for modifiers in changes.values():
+			if not modifiers.is_empty():
+				return "missing attribute authority"
+	if validate_only:
+		if stats != null:
+			var checked := stats._block.validate_batch(base, changes)
+			if checked.status == StatBlock.Status.REJECTED:
+				return checked.reason
+		return ""
+	var result: Dictionary = {"changes": {}}
+	if stats != null:
+		result = stats._block.apply_batch(base, changes)
+		if result.status == StatBlock.Status.REJECTED:
+			return result.reason
+		stats._publishing = true
+	for node: Node in members:
+		if node != stats:
+			node.set("_attribute_restore_busy", true)
+	for node: Node in plans:
+		if node != stats:
+			node.call("_commit_attribute_restore", plans[node])
+	if stats != null:
+		for id in result.changes:
+			var change: Dictionary = result.changes[id]
+			stats.stat_changed.emit(id, change.old, change.new)
+	for node: Node in plans:
+		if node != stats:
+			node.call("_notify_attribute_restore", plans[node])
+	for node: Node in members:
+		if node != stats:
+			node.set("_attribute_restore_busy", false)
+	if stats != null:
+		stats._publishing = false
+	return ""
+
+
+static func _matches_legacy_mirror(saved: Array, owned: Array) -> bool:
+	var expected: Array[Dictionary] = []
+	for modifier: StatModifier in owned:
+		if modifier.remaining_duration <= 0.0:
+			var record := modifier.to_save_data()
+			record.erase("restored_by_owner")
+			expected.append(record)
+	if saved.size() != expected.size():
+		return false
+	for modifier: StatModifier in saved:
+		var index := expected.find(modifier.to_save_data())
+		if index < 0:
+			return false
+		expected.remove_at(index)
+	return expected.is_empty()
 
 
 func _reject(reason: String) -> Dictionary:

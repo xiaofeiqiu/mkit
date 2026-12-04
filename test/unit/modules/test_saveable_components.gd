@@ -286,26 +286,41 @@ func test_tc_svc_18_equipment_restore_does_not_duplicate_modifiers_after_stats_r
 	var entity := _make_entity("Player", "player_001")
 	var stats := _add_stats(entity)
 	var equipment := _add_equipment(entity)
+	var agent := _attach_attribute_save_agent(entity, "equipment_roundtrip")
 	add_child_autofree(entity)
 	var item := ItemInstance.create("item.blade", 1)
 	item.instance_id = "blade_001"
 	item.rolled_affixes.append(_make_modifier("mod.rolled.crit", "crit_chance", 0.1, -1.0))
 	assert_true(equipment.equip(item, "weapon"))
-	var stats_data := stats.to_save_data()
-	var equipment_data := equipment.to_save_data()
+	var record := agent.to_entity_save_record()
+	assert_true(record.components.StatsComponent.persistent_modifiers.is_empty(), "equipment owns its persisted source")
 
 	var restored_entity := _make_entity("Restored", "player_002")
 	var restored_stats := _add_stats(restored_entity)
 	var restored_equipment := _add_equipment(restored_entity)
+	var restored_agent := _attach_attribute_save_agent(restored_entity, "equipment_roundtrip")
 	add_child_autofree(restored_entity)
-	restored_stats.from_save_data(stats_data)
-	assert_eq(restored_stats.get_stat_value("attack_power"), 13.0)
-	assert_almost_eq(restored_stats.get_stat_value("crit_chance"), 0.15, 0.001)
-
-	restored_equipment.from_save_data(equipment_data)
-	assert_eq(restored_stats.get_stat_value("attack_power"), 13.0)
-	assert_almost_eq(restored_stats.get_stat_value("crit_chance"), 0.15, 0.001)
-	assert_eq(_modifier_source_count(restored_stats, "blade_001"), 2)
+	for attempt in range(2):
+		restored_agent.apply_entity_save_record(record)
+		assert_false(restored_agent.has_save_errors())
+		assert_eq(restored_stats.get_stat_value("attack_power"), 13.0)
+		assert_almost_eq(restored_stats.get_stat_value("crit_chance"), 0.15, 0.001)
+		assert_eq(_modifier_source_count(restored_stats, "blade_001"), 2)
+		assert_eq(restored_equipment.to_save_data(), equipment.to_save_data())
+		assert_eq(restored_agent.to_entity_save_record(), record)
+	# Prior save format mirrored equipment modifiers in StatsComponent. Accept
+	# precisely matching derived data, but never an inconsistent second source.
+	var legacy := record.duplicate(true)
+	for modifier in stats.source_snapshot("blade_001"):
+		modifier.restored_by_owner = false
+		legacy.components.StatsComponent.persistent_modifiers.append(modifier.to_save_data())
+	restored_agent.apply_entity_save_record(legacy)
+	assert_false(restored_agent.has_save_errors())
+	assert_eq(restored_agent.to_entity_save_record(), record)
+	legacy.components.StatsComponent.persistent_modifiers[0].value += 1.0
+	restored_agent.apply_entity_save_record(legacy)
+	assert_true(restored_agent.has_save_errors())
+	assert_eq(restored_agent.to_entity_save_record(), record)
 
 
 func test_tc_svc_10_status_restore_rebinds_source_for_tick_effects() -> void:
@@ -922,6 +937,136 @@ func test_entity_save_agent_cold_restore_preserves_mutually_constrained_sources(
 	assert_false(fresh_status.has_status(definition.status_id))
 	assert_true(fresh_stats.modifiers_snapshot().is_empty())
 	assert_eq(fresh_stats.get_stat_value("attack_speed"), 1.0)
+
+
+func test_entity_attribute_restore_all_sources_and_rejection_are_atomic() -> void:
+	var definition := _make_status("status.joint", "attack_speed", 2.0)
+	content._defs[definition.status_id] = definition
+	var item_def := _make_item("item.joint", "weapon", false, 1)
+	item_def.stat_modifiers = [_make_modifier_definition("mod.joint", "attack_speed", -2.0)]
+	content._defs[item_def.item_id] = item_def
+	var original := _make_entity("JointOriginal", "joint_original")
+	var stats := _add_positive_speed_stats(original)
+	var equipment := _add_equipment(original)
+	var status := _add_status(original)
+	var agent := _attach_attribute_save_agent(original, "joint")
+	add_child_autofree(original)
+	status.set_process(false)
+	assert_eq(stats.set_base_stat("attack_speed", 2.0).status, StatBlock.Status.SUCCESS)
+	assert_true(status.apply_status(definition.status_id, null))
+	var item := ItemInstance.create(item_def.item_id, 1)
+	item.instance_id = "joint_item"
+	assert_true(equipment.equip(item, "weapon"))
+	assert_eq(stats.replace_source("joint_offset", [_make_modifier("joint_offset", "attack_speed", -1.0, -1.0)]).status, StatBlock.Status.SUCCESS)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	var record := agent.to_entity_save_record()
+
+	var fresh := _make_entity("JointFresh", "joint_fresh")
+	fresh.move_child(fresh.get_node("Controllers"), 0)
+	var fresh_stats := _add_positive_speed_stats(fresh)
+	fresh_stats.base_stats = {"attack_speed": 0.5}
+	var fresh_equipment := _add_equipment(fresh)
+	var fresh_status := _add_status(fresh)
+	var fresh_agent := _attach_attribute_save_agent(fresh, "joint")
+	add_child_autofree(fresh)
+	fresh_status.set_process(false)
+	var observed: Array = []
+	var stat_observed: Array = []
+	fresh_stats.stat_changed.connect(func(_id: String, _old: float, _new: float) -> void:
+		stat_observed.append([fresh_stats.get_stat_value("attack_speed"), fresh_status.has_status(definition.status_id), fresh_equipment.get_equipped("weapon") != null])
+		stat_observed.append(fresh_stats.set_base_stat("attack_speed", 9.0).status)
+		stat_observed.append(fresh_status.apply_status(definition.status_id, null))
+		stat_observed.append(fresh_equipment.unequip("weapon") == null))
+	fresh_equipment.equipment_changed.connect(func(_slot: String, _item: ItemInstance) -> void:
+		observed.append([fresh_stats.get_stat_value("attack_speed"), fresh_status.has_status(definition.status_id)]))
+	watch_signals(fresh_stats)
+	watch_signals(fresh_equipment)
+	watch_signals(fresh_status)
+	for attempt in range(2):
+		fresh_agent.apply_entity_save_record(record)
+		assert_false(fresh_agent.has_save_errors())
+		assert_eq(fresh_agent.to_entity_save_record(), record)
+		assert_eq(fresh_stats.get_stat_value("attack_speed"), 1.0)
+		assert_eq(fresh_stats.base_stats, {"attack_speed": 2.0})
+		assert_eq(_source_records(fresh_stats), _source_records(stats))
+	assert_eq(observed, [[1.0, true]])
+	assert_eq(stat_observed, [[1.0, true, true], StatBlock.Status.REJECTED, false, true])
+	assert_signal_emit_count(fresh_stats, "stat_changed", 1)
+	assert_signal_emit_count(fresh_equipment, "equipment_changed", 1)
+	assert_signal_emit_count(fresh_status, "status_applied", 0)
+	var before := fresh_agent.to_entity_save_record()
+	var before_sources := _source_records(fresh_stats)
+	var before_item := fresh_equipment.get_equipped("weapon")
+	var before_status: StatusEffectInstance = fresh_status.active_statuses[definition.status_id]
+	var invalids: Array[Dictionary] = []
+	var invalid_domain := record.duplicate(true)
+	invalid_domain.components.StatsComponent.base_overrides.attack_speed = 1.0
+	invalids.append(invalid_domain)
+	var invalid_affix := record.duplicate(true)
+	invalid_affix.components.StatsComponent.base_overrides.attack_speed = 3.0
+	invalid_affix.components.EquipmentController.slots.weapon.rolled_affixes = ["invalid"]
+	invalids.append(invalid_affix)
+	var invalid_status := record.duplicate(true)
+	invalid_status.components.StatsComponent.base_overrides.attack_speed = 3.0
+	invalid_status.components.EquipmentController.slots.weapon.durability = 0.5
+	invalid_status.components.StatusEffectController.active[0].status_id = "missing"
+	invalids.append(invalid_status)
+	var invalid_collision := record.duplicate(true)
+	invalid_collision.components.StatsComponent.base_overrides.attack_speed = 3.0
+	invalid_collision.components.StatusEffectController.active[0].instance_id = "joint_item"
+	invalids.append(invalid_collision)
+	for invalid in invalids:
+		assert_ne(fresh_agent.validate_entity_record(invalid), "")
+		fresh_agent.apply_entity_save_record(invalid)
+		assert_true(fresh_agent.has_save_errors())
+		assert_eq(fresh_agent.to_entity_save_record(), before)
+		assert_eq(_source_records(fresh_stats), before_sources)
+		assert_eq(fresh_stats.get_stat_value("attack_speed"), 1.0)
+		assert_same(fresh_equipment.get_equipped("weapon"), before_item)
+		assert_same(fresh_status.active_statuses[definition.status_id], before_status)
+	assert_eq(observed, [[1.0, true]])
+	assert_eq(stat_observed, [[1.0, true, true], StatBlock.Status.REJECTED, false, true])
+	assert_signal_emit_count(fresh_stats, "stat_changed", 1)
+	assert_signal_emit_count(fresh_equipment, "equipment_changed", 1)
+	assert_signal_emit_count(fresh_status, "status_applied", 0)
+
+
+func test_save_service_rejects_invalid_entity_attribute_candidate() -> void:
+	var entity := _make_entity("SaveServiceJoint", "service_joint")
+	var stats := _add_positive_speed_stats(entity)
+	var status := _add_status(entity)
+	var agent := _attach_attribute_save_agent(entity, "service_joint")
+	var definition := _make_status("status.service_joint", "attack_speed", 1.0)
+	content._defs[definition.status_id] = definition
+	add_child_autofree(entity)
+	status.set_process(false)
+	assert_true(status.apply_status(definition.status_id, null))
+	assert_eq(stats.replace_source("service_offset", [_make_modifier("service_offset", "attack_speed", -1.0, -1.0)]).status, StatBlock.Status.SUCCESS)
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = "user://mkit_test_joint_attribute_save.json"
+	watch_signals(save)
+	assert_true(save.save_game(entity))
+	var envelope: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(save.save_path))
+	assert_true(save.load_game(entity))
+	assert_signal_emit_count(save, "load_completed", 1)
+	var before := agent.to_entity_save_record()
+	envelope.entities.service_joint.components.StatusEffectController.active = []
+	var file := FileAccess.open(save.save_path, FileAccess.WRITE)
+	assert_not_null(file)
+	if file == null:
+		return
+	file.store_string(JSON.stringify(envelope))
+	file.close()
+	assert_false(save.load_game(entity))
+	assert_eq(save.last_load_status, "blocked")
+	assert_false(save.load_errors.is_empty())
+	assert_signal_emit_count(save, "load_completed", 1)
+	assert_signal_emit_count(save, "load_failed", 1)
+	assert_eq(agent.to_entity_save_record(), before)
+	assert_eq(stats.get_stat_value("attack_speed"), 1.0)
+	assert_true(status.has_status(definition.status_id))
+	DirAccess.remove_absolute(save.save_path)
 
 
 func _attach_attribute_save_agent(entity: Node, id: String) -> EntitySaveAgent:

@@ -190,7 +190,7 @@ if removed != null:
     inventory.add_item(removed)
 ```
 
-`equip()` 校验 `definition.equipment_slot == slot_id`，同槽已有装备会先自动 `unequip()`；`stat_modifiers`（和实例的 `rolled_affixes`）以 `instance_id` 为 source 挂到 `StatsComponent`，卸下时按 source 一次性移除——不会残留加成。
+`equip()` 校验 `definition.equipment_slot == slot_id`，同槽已有装备会与新来源一起原子替换；`stat_modifiers`（和实例的 `rolled_affixes`）以 `instance_id` 为 source 挂到 `StatsComponent`，卸下时按 source 一次性移除——不会残留加成。
 
 ### 步骤 7：监听背包变化（UI / 任务）
 
@@ -212,7 +212,7 @@ Mkit.events().subscribe(InventoryEvents.INVENTORY_CHANGED, func(event: DomainEve
 
 ### 步骤 8：随实体存档
 
-`InventoryController` / `EquipmentController` 都是 `SaveableComponent`——**不会**被 `SaveService` 当全局 root 收集。按 [Recipe 11 步骤 4](11_progression_and_save.md#步骤) 给玩家挂 `EntitySaveAgent`，背包格子、装备槽（含词缀、耐久）就会写入 `entities.player.components`。
+`InventoryController` / `EquipmentController` 都是 `SaveableComponent`——**不会**被 `SaveService` 当全局 root 收集。按 [Recipe 11 步骤 4](11_progression_and_save.md#步骤) 给玩家挂 `EntitySaveAgent`，背包格子、装备槽（含词缀、耐久）就会写入 `entities.player.components`。装备来源只由装备槽记录重建；实体 agent 联合恢复基础属性、其他持久来源和状态，不按组件顺序分别提交。
 
 ## 运行验证
 

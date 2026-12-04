@@ -875,6 +875,64 @@ func test_stat_effect_stack_sources_are_distinct_and_failure_consumes_no_slot() 
 	assert_signal_emit_count(stats, "stat_changed", 2)
 
 
+func test_entity_save_agent_cold_restore_preserves_mutually_constrained_sources() -> void:
+	var definition := _make_status("status.cold_restore", "attack_speed", 1.0)
+	definition.duration = 0.5
+	definition.tick_interval = 1.0
+	content._defs[definition.status_id] = definition
+
+	var original := _make_entity("Original", "cold_restore")
+	var original_stats := _add_positive_speed_stats(original)
+	var original_status := _add_status(original)
+	var original_agent := _attach_attribute_save_agent(original, "cold_restore")
+	add_child_autofree(original)
+	original_status.set_process(false)
+	assert_true(original_status.apply_status(definition.status_id, original))
+	var offset := _make_modifier("offset", "attack_speed", -1.0, -1.0)
+	assert_eq(original_stats.replace_source("offset", [offset]).status, StatBlock.Status.SUCCESS)
+	original_status._process(0.5)
+	assert_eq(original_stats.get_stat_value("attack_speed"), 1.0)
+	assert_true(original_status.has_status(definition.status_id))
+	var record := original_agent.to_entity_save_record()
+	assert_false(original_agent.has_save_errors())
+
+	# A separate fresh authority, not the still-populated original StatBlock.
+	var fresh := _make_entity("Fresh", "cold_restore_fresh")
+	var fresh_stats := _add_positive_speed_stats(fresh)
+	var fresh_status := _add_status(fresh)
+	var fresh_agent := _attach_attribute_save_agent(fresh, "cold_restore")
+	add_child_autofree(fresh)
+	fresh_status.set_process(false)
+	assert_true(fresh_stats.modifiers_snapshot().is_empty())
+	fresh_agent.apply_entity_save_record(record)
+	assert_false(fresh_agent.has_save_errors())
+	assert_eq(fresh_stats.get_stat_value("attack_speed"), 1.0)
+	assert_eq(fresh_stats.source_snapshot("offset").size(), 1)
+	assert_eq(fresh_stats.modifiers_snapshot().size(), 2)
+	assert_true(fresh_status.has_status(definition.status_id))
+	if not fresh_status.has_status(definition.status_id):
+		return
+	var restored := fresh_status.active_statuses[definition.status_id] as StatusEffectInstance
+	assert_eq(restored.remaining_duration, 0.0)
+	fresh_status._process(1.0)
+	assert_true(fresh_status.has_status(definition.status_id), "cleanup must still reject after cold restore")
+	assert_eq(fresh_stats.to_save_data(), record.components.StatsComponent)
+	assert_eq(fresh_stats.remove_source("offset").status, StatBlock.Status.SUCCESS)
+	fresh_status._process(1.0)
+	assert_false(fresh_status.has_status(definition.status_id))
+	assert_true(fresh_stats.modifiers_snapshot().is_empty())
+	assert_eq(fresh_stats.get_stat_value("attack_speed"), 1.0)
+
+
+func _attach_attribute_save_agent(entity: Node, id: String) -> EntitySaveAgent:
+	var agent := EntitySaveAgent.new()
+	agent.name = "EntitySaveAgent"
+	agent.entity_id = id
+	entity.add_child(agent)
+	agent.owner = entity
+	return agent
+
+
 func _add_positive_speed_stats(entity: Node) -> StatsComponent:
 	var stats := _add_stats(entity, {"attack_speed": 1.0})
 	var definition := StatDefinition.new()

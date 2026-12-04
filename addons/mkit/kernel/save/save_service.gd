@@ -44,6 +44,8 @@ var _loading := false
 ## 从 root 下收集 Saveable roots、EntitySaveAgent entities 和 scope providers，
 ## 写出 schema_version、roots、entities、scopes 到 `save_path`；重复 id、文件打开或临时文件替换失败时发 `save_failed` 并返回 false。
 ## 写入成功后发 `save_completed` 并返回 true。
+## Saving a committed attribute notification is allowed; an entity still
+## restoring its participants cannot be written back as a complete save.
 func save_game(root: Node) -> bool:
 	if _blocked_paths.has(save_path):
 		save_failed.emit(save_path, "Restore a valid copy before saving")
@@ -66,6 +68,9 @@ func save_game(root: Node) -> bool:
 			scope_data[normalized_scope] = scoped_data
 	var entities: Dictionary = {}
 	for agent in _collect_entity_agents(root):
+		if agent._is_restoring():
+			save_failed.emit(save_path, "Entity restore in progress: %s" % agent.get_entity_id())
+			return false
 		var entity_id := agent.get_entity_id()
 		if entity_id == "":
 			push_warning("SaveService.save_game: skipping EntitySaveAgent with empty entity id")

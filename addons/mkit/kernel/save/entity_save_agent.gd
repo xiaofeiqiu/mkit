@@ -98,6 +98,12 @@ func apply_entity_save_record(record: Dictionary) -> String:
 	return error
 
 
+# A live restore is different from publication of an already committed
+# ordinary attribute mutation: only the former has other participants pending.
+func _is_restoring() -> bool:
+	return _restoring
+
+
 # Admission only: candidate validation is also used by save_game and must be
 # allowed to read the already committed state during synchronous notifications.
 func _restore_is_busy() -> bool:

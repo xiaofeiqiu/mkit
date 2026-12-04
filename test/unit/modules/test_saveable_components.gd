@@ -1161,10 +1161,13 @@ func test_save_service_outer_restore_result_survives_reentrant_agent_and_service
 	var nested_record := record.duplicate(true)
 	nested_record.components.StatsComponent.base_overrides.attack_speed = 8.0
 	var nested_results: Array = []
+	var nested_saves: Array = []
 	var snapshots: Array = []
+	var file_before := FileAccess.get_file_as_string(save.save_path)
 	var attempt_nested := func() -> void:
 		nested_results.append(fresh_agent.apply_entity_save_record(nested_record))
 		nested_results.append(save.load_game(fresh))
+		nested_saves.append(save.save_game(fresh))
 		snapshots.append(fresh_agent.to_entity_save_record())
 	fresh_stats.stat_changed.connect(func(_id: String, _old: float, _new: float) -> void:
 		attempt_nested.call())
@@ -1184,6 +1187,10 @@ func test_save_service_outer_restore_result_survives_reentrant_agent_and_service
 		assert_string_contains(nested_results[i], "in progress")
 		assert_false(nested_results[i + 1])
 	assert_eq(snapshots, [record, record])
+	assert_eq(nested_saves, [false, false], "do not overwrite a file while the entity is still restoring other participants")
+	assert_signal_emit_count(save, "save_failed", 2)
+	assert_signal_not_emitted(save, "save_completed")
+	assert_eq(FileAccess.get_file_as_string(save.save_path), file_before)
 	assert_eq(fresh_agent.to_entity_save_record(), record)
 	assert_eq(fresh_stats.get_stat_value("attack_speed"), 3.0)
 	assert_eq(fresh_stats.source_snapshot("reentry_item").size(), 1)

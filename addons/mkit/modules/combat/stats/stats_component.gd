@@ -225,7 +225,8 @@ static func _restore_attribute_group(members: Array, payloads: Dictionary, valid
 
 static func _attribute_members_for(controller: Node) -> Array:
 	var members: Array = [controller]
-	var stats := EntityContract.get_component(controller.owner, "StatsComponent") as StatsComponent
+	# An authority is optional for controllers with no attribute modifiers.
+	var stats := EntityContract.get_contract_node(controller.owner, "Components", "StatsComponent") as StatsComponent
 	if stats != null:
 		members.append(stats)
 	return members

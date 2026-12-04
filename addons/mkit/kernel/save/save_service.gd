@@ -38,6 +38,7 @@ var last_load_status := "new"
 var load_errors: Array[String] = []
 var _blocked_paths: Dictionary = {}
 var _registered_scopes: Dictionary = {}
+var _loading := false
 
 
 ## 从 root 下收集 Saveable roots、EntitySaveAgent entities 和 scope providers，
@@ -114,7 +115,22 @@ func save_game(root: Node) -> bool:
 
 ## 从 `save_path` 读取 JSON envelope，校验 schema_version、roots、entities、scopes 后恢复 root saveables 和 entity agents。
 ## 文件缺失、JSON 无效、重复 id 或 restore 错误会发 `load_failed` 并返回 false；全部恢复成功时发 `load_completed`。
+## Reentrant admission rejects with false and a warning without changing the active load's result or publishing a second completion/failure signal.
 func load_game(root: Node) -> bool:
+	if _loading:
+		push_warning("SaveService.load_game: restore already in progress")
+		return false
+	for agent in _collect_entity_agents(root):
+		if agent._restore_is_busy():
+			push_warning("SaveService.load_game: entity restore in progress")
+			return false
+	_loading = true
+	var result := _load_game_impl(root)
+	_loading = false
+	return result
+
+
+func _load_game_impl(root: Node) -> bool:
 	load_errors.clear()
 	last_load_status = "new"
 	for index in range(clampi(backup_count, 0, 2) + 1):
@@ -336,9 +352,11 @@ func _restore_entities(root: Node, entities: Dictionary) -> String:
 			record = entity_record
 			has_record = true
 		if has_record:
-			agent.apply_entity_save_record(record)
-			if agent.has_save_errors():
-				return _format_errors(agent.get_save_errors())
+			var error := agent.apply_entity_save_record(record)
+			if not error.is_empty():
+				return error
+			for diagnostic in agent.get_save_errors():
+				push_warning("SaveService.load_game: %s" % diagnostic)
 	return ""
 
 

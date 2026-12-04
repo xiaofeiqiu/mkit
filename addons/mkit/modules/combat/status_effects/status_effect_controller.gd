@@ -18,7 +18,7 @@ var _attribute_restore_busy := false
 
 
 func _process(delta: float) -> void:
-	if _attribute_restore_busy:
+	if active_statuses.is_empty() or StatsComponent._attribute_members_busy(StatsComponent._attribute_members_for(self)):
 		return
 	for status_id in active_statuses.keys():
 		var instance := active_statuses.get(status_id) as StatusEffectInstance
@@ -59,10 +59,12 @@ func _expire_status(status_id: String, instance: StatusEffectInstance) -> void:
 
 ## Apply or refresh a status; an expired instance awaiting source cleanup rejects reapplication.
 ## A rejection does not publish status_applied or change the retained instance.
+## A new instance and its sources are committed before stat_changed; gameplay
+## apply effects and status_applied follow that commit.
 func apply_status(
 	status_id: String, source: Node, stacks: int = 1, duration_override: float = -1.0
 ) -> bool:
-	if _attribute_restore_busy:
+	if StatsComponent._attribute_members_busy(StatsComponent._attribute_members_for(self)):
 		return false
 	var definition := get_definition(status_id)
 	if definition == null:
@@ -77,26 +79,35 @@ func apply_status(
 	var instance := StatusEffectInstance.new()
 	instance.setup(definition, source, owner, stacks, duration_override)
 	instance.source_id = _get_source_id(source)
-	if not _apply_stat_modifiers(instance, definition):
+	var modifiers: Variant = _build_stat_modifiers(instance, definition)
+	if modifiers == null:
 		return false
-	active_statuses[status_id] = instance
+	var next := active_statuses.duplicate()
+	next[status_id] = instance
+	if not StatsComponent._apply_owned_attribute_plan(self, {
+		"state": next, "remove": {}, "sources": {instance.instance_id: modifiers}
+	}):
+		return false
 	_execute_effects(definition.effects_on_apply, instance)
 	status_applied.emit(status_id, instance.stacks)
 	return true
 
 
-## Remove the status source before any removal effects or notifications; a rejected source
+## Remove the status instance and source together before any notifications or removal effects; a rejected source
 ## removal retains the instance and source. An expired instance only retries cleanup.
 ## Missing statuses are a no-op.
 func remove_status(status_id: String) -> bool:
-	if _attribute_restore_busy:
+	if StatsComponent._attribute_members_busy(StatsComponent._attribute_members_for(self)):
 		return false
 	if not active_statuses.has(status_id):
 		return true
 	var instance := active_statuses[status_id] as StatusEffectInstance
-	if not _remove_stat_modifiers(instance):
+	var next := active_statuses.duplicate()
+	next.erase(status_id)
+	if not StatsComponent._apply_owned_attribute_plan(self, {
+		"state": next, "remove": {instance.instance_id: true}, "sources": {}
+	}):
 		return false
-	active_statuses.erase(status_id)
 	var definition := get_definition(status_id)
 	if definition != null:
 		_execute_effects(definition.effects_on_remove, instance)
@@ -130,17 +141,22 @@ func to_save_data() -> Dictionary:
 ## Restore status instances and sources without replaying apply/remove effects.
 ## Nonpositive remaining duration resumes pending cleanup, never ticking again.
 func from_save_data(data: Dictionary) -> void:
-	var members: Array = [self]
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats != null:
-		members.append(stats)
+	var members := StatsComponent._attribute_members_for(self)
 	var error := StatsComponent._restore_attribute_group(members, {self: data}, false)
 	if not error.is_empty():
 		push_warning("StatusEffectController load rejected: " + error)
 
 
 func _entity_restore_group() -> String:
-	return "mkit.attributes"
+	return StatsComponent._ATTRIBUTE_GROUP
+
+
+func _entity_restore_legacy_keys() -> Array:
+	return StatsComponent._LEGACY_ATTRIBUTE_KEYS.duplicate()
+
+
+func _entity_restore_busy() -> bool:
+	return _attribute_restore_busy
 
 
 func _restore_entity_group(members: Array, payloads: Dictionary, validate_only: bool) -> String:
@@ -189,11 +205,11 @@ func _attribute_restore_plan(data: Dictionary) -> Dictionary:
 	return {"state": restored, "remove": removed, "sources": sources}
 
 
-func _commit_attribute_restore(plan: Dictionary) -> void:
+func _commit_attribute_plan(plan: Dictionary) -> void:
 	active_statuses = plan.state
 
 
-func _notify_attribute_restore(_plan: Dictionary) -> void:
+func _notify_attribute_plan(_plan: Dictionary) -> void:
 	# Restoration intentionally does not replay gameplay status notifications.
 	pass
 
@@ -256,25 +272,6 @@ func _build_stat_modifiers(instance: StatusEffectInstance, definition: StatusEff
 		modifiers.append(modifier)
 		instance.applied_modifier_ids.append(modifier.modifier_id)
 	return modifiers
-
-
-func _apply_stat_modifiers(instance: StatusEffectInstance, definition: StatusEffectDefinition) -> bool:
-	var modifiers: Variant = _build_stat_modifiers(instance, definition)
-	return modifiers != null and _apply_sources({instance.instance_id: modifiers})
-
-
-func _remove_stat_modifiers(instance: StatusEffectInstance) -> bool:
-	return _apply_sources({instance.instance_id: []})
-
-
-func _apply_sources(changes: Dictionary) -> bool:
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats == null:
-		for modifiers in changes.values():
-			if not modifiers.is_empty():
-				return false
-		return true
-	return stats.apply_batch({}, changes).status != StatBlock.Status.REJECTED
 
 
 func _get_source_id(source: Node) -> String:

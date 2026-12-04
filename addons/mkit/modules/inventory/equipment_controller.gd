@@ -28,6 +28,7 @@ func can_equip(item: ItemInstance, slot_id: String) -> bool:
 
 
 ## Equip one item only after its complete modifier source and the displaced source validate together.
+## Publish stat_changed and equipment_changed only after the slot and sources are committed.
 func equip(item: ItemInstance, slot_id: String) -> bool:
 	if _attribute_restore_busy or not can_equip(item, slot_id) or item.instance_id.strip_edges().is_empty():
 		return false
@@ -37,16 +38,16 @@ func equip(item: ItemInstance, slot_id: String) -> bool:
 	var modifiers: Variant = _item_modifiers(item)
 	if modifiers == null:
 		return false
-	var changes: Dictionary = {}
+	var removed: Dictionary = {}
 	if equipped.has(slot_id):
 		var previous: ItemInstance = equipped[slot_id]
-		changes[previous.instance_id] = []
-	changes[item.instance_id] = modifiers
-	if not _apply_sources(changes):
-		return false
-	equipped[slot_id] = item
-	equipment_changed.emit(slot_id, item)
-	return true
+		removed[previous.instance_id] = true
+	var next := equipped.duplicate()
+	next[slot_id] = item
+	return StatsComponent._apply_owned_attribute_plan(self, {
+		"state": next, "remove": removed, "sources": {item.instance_id: modifiers},
+		"notifications": {slot_id: item}
+	})
 
 
 ## Remove an item's complete source before clearing its slot; reject if the new attributes are invalid.
@@ -54,10 +55,13 @@ func unequip(slot_id: String) -> ItemInstance:
 	if _attribute_restore_busy or not equipped.has(slot_id):
 		return null
 	var item := equipped[slot_id] as ItemInstance
-	if not _apply_sources({item.instance_id: []}):
+	var next := equipped.duplicate()
+	next.erase(slot_id)
+	if not StatsComponent._apply_owned_attribute_plan(self, {
+		"state": next, "remove": {item.instance_id: true}, "sources": {},
+		"notifications": {slot_id: null}
+	}):
 		return null
-	equipped.erase(slot_id)
-	equipment_changed.emit(slot_id, null)
 	return item
 
 
@@ -86,17 +90,22 @@ func to_save_data() -> Dictionary:
 
 ## Restore slots and their complete sources, or leave both unchanged on rejection.
 func from_save_data(data: Dictionary) -> void:
-	var members: Array = [self]
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats != null:
-		members.append(stats)
+	var members := StatsComponent._attribute_members_for(self)
 	var error := StatsComponent._restore_attribute_group(members, {self: data}, false)
 	if not error.is_empty():
 		push_warning("EquipmentController load rejected: " + error)
 
 
 func _entity_restore_group() -> String:
-	return "mkit.attributes"
+	return StatsComponent._ATTRIBUTE_GROUP
+
+
+func _entity_restore_legacy_keys() -> Array:
+	return StatsComponent._LEGACY_ATTRIBUTE_KEYS.duplicate()
+
+
+func _entity_restore_busy() -> bool:
+	return _attribute_restore_busy
 
 
 func _restore_entity_group(members: Array, payloads: Dictionary, validate_only: bool) -> String:
@@ -154,11 +163,11 @@ func _valid_saved_item(raw: Dictionary) -> bool:
 	return true
 
 
-func _commit_attribute_restore(plan: Dictionary) -> void:
+func _commit_attribute_plan(plan: Dictionary) -> void:
 	equipped = plan.state
 
 
-func _notify_attribute_restore(plan: Dictionary) -> void:
+func _notify_attribute_plan(plan: Dictionary) -> void:
 	var slots: Array = plan.notifications.keys()
 	slots.sort()
 	for slot_id in slots:
@@ -185,12 +194,3 @@ func _item_modifiers(item: ItemInstance) -> Variant:
 		modifiers.append(modifier)
 	return modifiers
 
-
-func _apply_sources(changes: Dictionary) -> bool:
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats == null:
-		for modifiers in changes.values():
-			if not modifiers.is_empty():
-				return false
-		return true
-	return stats.apply_batch({}, changes).status != StatBlock.Status.REJECTED

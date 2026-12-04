@@ -22,6 +22,7 @@ const ENTITY_SAVE_PARTICIPANT_GROUP: String = "mkit_entity_save_participant"
 ## 保存实体时是否包含符合 save/load duck typing 的参与节点。
 @export var include_duck_participants: bool = true
 var _last_errors: Array[String] = []
+var _restoring := false
 
 
 ## 读取当前对象中的 `entity_id`；未找到时返回 null、空集合或该 API 的默认值。
@@ -34,6 +35,7 @@ func to_entity_save_record() -> Dictionary:
 	_last_errors.clear()
 	var root := _resolve_root()
 	var components: Dictionary = {}
+	var groups: Dictionary = {}
 	if root == null:
 		_last_errors.append("missing entity root: %s" % get_entity_id())
 		return _make_record(components)
@@ -55,27 +57,59 @@ func to_entity_save_record() -> Dictionary:
 			)
 			continue
 		components[key] = raw_data
-	return _make_record(components)
+		if node.has_method("_entity_restore_group"):
+			groups[key] = node.call("_entity_restore_group")
+	var record := _make_record(components)
+	if not groups.is_empty():
+		record["restore_groups"] = groups
+	return record
 
 
-## Restore grouped participants before independent consumers. A group validates its
-## complete candidate before committing; rejected groups are reported in save_errors.
-func apply_entity_save_record(record: Dictionary) -> void:
-	_last_errors.clear()
+## Restore grouped participants before independent consumers. Returns an empty
+## string on success or the rejection reason for this invocation. Reentrant
+## rejection never overwrites the admitted operation's diagnostics. Unmatched
+## ordinary component records remain nonfatal diagnostics in get_save_errors().
+func apply_entity_save_record(record: Dictionary) -> String:
+	if _restore_is_busy():
+		return "entity restore in progress: %s" % get_entity_id()
+	_restoring = true
 	var error := validate_entity_record(record)
+	var diagnostics: Array[String] = []
+	if error.is_empty():
+		var participants := _collect_participants(_resolve_root())
+		var components: Dictionary = record.components
+		error = _restore_groups(participants, components, false)
+		if error.is_empty():
+			var restored: Dictionary = {}
+			for node in participants:
+				var key := str(node.call("get_save_key")).strip_edges()
+				if components.has(key):
+					restored[key] = true
+					if not node.has_method("_entity_restore_group"):
+						node.call("from_save_data", components[key])
+			for key in components:
+				if not restored.has(key):
+					diagnostics.append("missing component for save key: %s on entity: %s" % [key, get_entity_id()])
 	if not error.is_empty():
-		_last_errors.append(error)
-		return
-	var participants := _collect_participants(_resolve_root())
-	var components: Dictionary = record.components
-	error = _restore_groups(participants, components, false)
-	if not error.is_empty():
-		_last_errors.append(error)
-		return
-	for node in participants:
-		var key := str(node.call("get_save_key")).strip_edges()
-		if components.has(key) and not node.has_method("_entity_restore_group"):
-			node.call("from_save_data", components[key])
+		diagnostics.append(error)
+	# Publish only this invocation's result, not a nested observer's result.
+	_last_errors = diagnostics
+	_restoring = false
+	return error
+
+
+# Admission only: candidate validation is also used by save_game and must be
+# allowed to read the already committed state during synchronous notifications.
+func _restore_is_busy() -> bool:
+	if _restoring:
+		return true
+	var root := _resolve_root()
+	if root == null:
+		return false
+	for node in _collect_participants(root):
+		if node.has_method("_entity_restore_busy") and node.call("_entity_restore_busy"):
+			return true
+	return false
 
 
 # Internal entity-local seam. The kernel does not interpret module payloads or
@@ -168,17 +202,33 @@ func validate_entity_record(record: Dictionary) -> String:
 	for key in components:
 		if not components[key] is Dictionary:
 			return "Invalid component payload: %s/%s" % [get_entity_id(), key]
-	var seen := {}
-	for node in _collect_participants(root):
+	var seen: Dictionary = {}
+	var legacy_groups: Dictionary = {}
+	var participants := _collect_participants(root)
+	for node in participants:
 		var key := str(node.call("get_save_key")).strip_edges()
 		if key.is_empty() or seen.has(key):
 			return "Invalid or duplicate component key: %s/%s" % [get_entity_id(), key]
-		seen[key] = true
+		var group := ""
+		if node.has_method("_entity_restore_group"):
+			group = node.call("_entity_restore_group")
+			if node.has_method("_entity_restore_legacy_keys"):
+				for legacy_key in node.call("_entity_restore_legacy_keys"):
+					legacy_groups[legacy_key] = group
+		seen[key] = group
 		if components.has(key) and node.has_method("validate_save_data"):
 			var errors: Array = node.call("validate_save_data", components[key])
 			if not errors.is_empty():
 				return "%s/%s: %s" % [get_entity_id(), key, ", ".join(errors)]
+	var tagged: Variant = record.get("restore_groups", {})
+	if not tagged is Dictionary:
+		return "Invalid entity restore groups: %s" % get_entity_id()
+	for key in tagged:
+		if typeof(tagged[key]) != TYPE_STRING or String(tagged[key]).is_empty() or not components.has(key) or seen.get(key, "") != tagged[key]:
+			return "missing or mismatched grouped component: %s/%s" % [get_entity_id(), key]
+	# Legacy records did not identify group membership. The installed module
+	# may identify its historical default keys without coupling the kernel to it.
 	for key in components:
-		if not seen.has(key):
-			return "missing component for save key: %s on entity: %s" % [key, get_entity_id()]
-	return _restore_groups(_collect_participants(root), components, true)
+		if legacy_groups.has(key) and seen.get(key, "") != legacy_groups[key]:
+			return "missing legacy grouped component: %s/%s" % [get_entity_id(), key]
+	return _restore_groups(participants, components, true)

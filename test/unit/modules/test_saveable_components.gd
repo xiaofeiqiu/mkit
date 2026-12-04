@@ -1069,6 +1069,229 @@ func test_save_service_rejects_invalid_entity_attribute_candidate() -> void:
 	DirAccess.remove_absolute(save.save_path)
 
 
+func test_entity_save_agent_missing_group_member_is_not_an_unknown_ordinary_key() -> void:
+	var original := _make_entity("MissingGroupOriginal", "missing_group_original")
+	var stats := _add_positive_speed_stats(original)
+	var equipment := _add_equipment(original)
+	equipment.name = "CustomEquipment"
+	var agent := _attach_attribute_save_agent(original, "missing_group")
+	var item_def := _make_item("item.missing_group", "weapon", false, 1)
+	item_def.stat_modifiers = [_make_modifier_definition("mod.missing_group", "attack_speed", 1.0)]
+	content._defs[item_def.item_id] = item_def
+	add_child_autofree(original)
+	var item := ItemInstance.create(item_def.item_id, 1)
+	item.instance_id = "missing_group_item"
+	assert_true(equipment.equip(item, "weapon"))
+	var record := agent.to_entity_save_record()
+	assert_eq(record.restore_groups, {"StatsComponent": "mkit.attributes", "CustomEquipment": "mkit.attributes"})
+	assert_eq(stats.get_stat_value("attack_speed"), 2.0)
+
+	var fresh := _make_entity("MissingGroupFresh", "missing_group_fresh")
+	var fresh_stats := _add_positive_speed_stats(fresh)
+	var fresh_agent := _attach_attribute_save_agent(fresh, "missing_group")
+	add_child_autofree(fresh)
+	watch_signals(fresh_stats)
+	var before := fresh_agent.to_entity_save_record()
+	assert_ne(fresh_agent.validate_entity_record(record), "")
+	assert_ne(fresh_agent.apply_entity_save_record(record), "")
+	assert_true(fresh_agent.has_save_errors())
+	assert_eq(fresh_agent.to_entity_save_record(), before)
+	assert_eq(fresh_stats.get_stat_value("attack_speed"), 1.0)
+	assert_true(fresh_stats.modifiers_snapshot().is_empty())
+	assert_signal_not_emitted(fresh_stats, "stat_changed")
+
+	# Without the new ownership metadata, installed attribute participants
+	# still recognize the historical default key of a missing controller.
+	var legacy := record.duplicate(true)
+	legacy.erase("restore_groups")
+	legacy.components.EquipmentController = legacy.components.CustomEquipment
+	legacy.components.erase("CustomEquipment")
+	assert_ne(fresh_agent.validate_entity_record(legacy), "")
+	# Tagged keys must also match their group, not merely a reused node name.
+	var unrelated := SaveableComponent.new()
+	unrelated.name = "CustomEquipment"
+	fresh.get_node("Components").add_child(unrelated)
+	unrelated.owner = fresh
+	assert_ne(fresh_agent.validate_entity_record(record), "")
+
+	# New records remain fail-closed even if the target has no group members.
+	var empty := _make_entity("MissingGroupEmpty", "missing_group_empty")
+	var empty_agent := _attach_attribute_save_agent(empty, "missing_group")
+	add_child_autofree(empty)
+	assert_ne(empty_agent.validate_entity_record(record), "")
+
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = "user://mkit_test_missing_attribute_group.json"
+	assert_true(save.save_game(original))
+	watch_signals(save)
+	assert_false(save.load_game(fresh))
+	assert_eq(save.last_load_status, "blocked")
+	assert_signal_emit_count(save, "load_failed", 1)
+	assert_signal_not_emitted(save, "load_completed")
+	assert_eq(fresh_stats.get_stat_value("attack_speed"), 1.0)
+	assert_false(save.save_game(fresh))
+	DirAccess.remove_absolute(save.save_path)
+
+
+func test_save_service_outer_restore_result_survives_reentrant_agent_and_service_rejection() -> void:
+	var definition := _make_item("item.reentry", "weapon", false, 1)
+	definition.stat_modifiers = [_make_modifier_definition("mod.reentry", "attack_speed", 2.0)]
+	content._defs[definition.item_id] = definition
+	var original := _make_entity("ReentryOriginal", "reentry_original")
+	var stats := _add_positive_speed_stats(original)
+	var equipment := _add_equipment(original)
+	var agent := _attach_attribute_save_agent(original, "reentry")
+	add_child_autofree(original)
+	var item := ItemInstance.create(definition.item_id, 1)
+	item.instance_id = "reentry_item"
+	assert_true(equipment.equip(item, "weapon"))
+	assert_eq(stats.get_stat_value("attack_speed"), 3.0)
+	var record := agent.to_entity_save_record()
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = "user://mkit_test_restore_reentry.json"
+	assert_true(save.save_game(original))
+
+	var fresh := _make_entity("ReentryFresh", "reentry_fresh")
+	var fresh_stats := _add_positive_speed_stats(fresh)
+	var fresh_equipment := _add_equipment(fresh)
+	var fresh_agent := _attach_attribute_save_agent(fresh, "reentry")
+	add_child_autofree(fresh)
+	var nested_record := record.duplicate(true)
+	nested_record.components.StatsComponent.base_overrides.attack_speed = 8.0
+	var nested_results: Array = []
+	var snapshots: Array = []
+	var attempt_nested := func() -> void:
+		nested_results.append(fresh_agent.apply_entity_save_record(nested_record))
+		nested_results.append(save.load_game(fresh))
+		snapshots.append(fresh_agent.to_entity_save_record())
+	fresh_stats.stat_changed.connect(func(_id: String, _old: float, _new: float) -> void:
+		attempt_nested.call())
+	fresh_equipment.equipment_changed.connect(func(_slot: String, _item: ItemInstance) -> void:
+		attempt_nested.call())
+	watch_signals(save)
+	watch_signals(fresh_stats)
+	watch_signals(fresh_equipment)
+	assert_true(save.load_game(fresh))
+	assert_false(fresh_agent.has_save_errors())
+	assert_eq(save.last_load_status, "primary")
+	assert_true(save.load_errors.is_empty())
+	assert_signal_emit_count(save, "load_completed", 1)
+	assert_signal_not_emitted(save, "load_failed")
+	assert_eq(nested_results.size(), 4)
+	for i in range(0, nested_results.size(), 2):
+		assert_string_contains(nested_results[i], "in progress")
+		assert_false(nested_results[i + 1])
+	assert_eq(snapshots, [record, record])
+	assert_eq(fresh_agent.to_entity_save_record(), record)
+	assert_eq(fresh_stats.get_stat_value("attack_speed"), 3.0)
+	assert_eq(fresh_stats.source_snapshot("reentry_item").size(), 1)
+	assert_signal_emit_count(fresh_stats, "stat_changed", 1)
+	assert_signal_emit_count(fresh_equipment, "equipment_changed", 1)
+	# Successful outer restore must not mark the path blocked.
+	assert_true(save.save_game(fresh))
+	DirAccess.remove_absolute(save.save_path)
+
+
+func test_normal_attribute_notifications_allow_consistent_save_and_cold_roundtrip() -> void:
+	var gear_one := _make_item("item.notify_one", "weapon", false, 1)
+	gear_one.stat_modifiers = [_make_modifier_definition("mod.notify_one", "attack_speed", 1.0)]
+	var gear_two := _make_item("item.notify_two", "weapon", false, 1)
+	gear_two.stat_modifiers = [_make_modifier_definition("mod.notify_two", "attack_speed", 2.0)]
+	var invalid_gear := _make_item("item.notify_invalid", "weapon", false, 1)
+	invalid_gear.stat_modifiers = [_make_modifier_definition("mod.notify_invalid", "attack_speed", -2.0)]
+	for item_def in [gear_one, gear_two, invalid_gear]:
+		content._defs[item_def.item_id] = item_def
+	var definition := _make_status("status.notify", "attack_speed", 1.0)
+	content._defs[definition.status_id] = definition
+	var entity := _make_entity("NotifyEntity", "notify_entity")
+	var stats := _add_positive_speed_stats(entity)
+	var equipment := _add_equipment(entity)
+	var status := _add_status(entity)
+	var agent := _attach_attribute_save_agent(entity, "notify")
+	add_child_autofree(entity)
+	status.set_process(false)
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = "user://mkit_test_attribute_notification.json"
+	watch_signals(save)
+	watch_signals(stats)
+	watch_signals(equipment)
+	watch_signals(status)
+	var records: Array[Dictionary] = []
+	var saved_files: Array[String] = []
+	var observations: Array = []
+	var equipment_observations: Array = []
+	var reentrant_loads: Array = []
+	var reentrant_agents: Array = []
+	var capture := func() -> void:
+		var item := equipment.get_equipped("weapon")
+		observations.append([stats.get_stat_value("attack_speed"), item.instance_id if item != null else "", status.has_status(definition.status_id)])
+		var record := agent.to_entity_save_record()
+		records.append(record)
+		assert_true(save.save_game(entity), "a published complete attribute state must be saveable")
+		saved_files.append(FileAccess.get_file_as_string(save.save_path))
+		reentrant_loads.append(save.load_game(entity))
+		reentrant_agents.append(agent.apply_entity_save_record(record))
+	stats.stat_changed.connect(func(_id: String, _old: float, _new: float) -> void:
+		capture.call())
+	equipment.equipment_changed.connect(func(_slot: String, _item: ItemInstance) -> void:
+		equipment_observations.append([stats.get_stat_value("attack_speed"), agent.to_entity_save_record()]))
+	var first := ItemInstance.create(gear_one.item_id, 1)
+	first.instance_id = "notify_one"
+	var second := ItemInstance.create(gear_two.item_id, 1)
+	second.instance_id = "notify_two"
+	var invalid := ItemInstance.create(invalid_gear.item_id, 1)
+	invalid.instance_id = "notify_invalid"
+	assert_eq(stats.set_base_stat("attack_speed", 2.0).status, StatBlock.Status.SUCCESS)
+	assert_true(equipment.equip(first, "weapon"))
+	assert_true(equipment.equip(second, "weapon"))
+	assert_same(equipment.unequip("weapon"), second)
+	assert_true(status.apply_status(definition.status_id, null))
+	assert_true(status.remove_status(definition.status_id))
+	assert_false(equipment.equip(invalid, "weapon"))
+	assert_eq(stats.set_base_stat("attack_speed", 0.0).status, StatBlock.Status.REJECTED)
+	assert_eq(observations, [[2.0, "", false], [3.0, "notify_one", false], [4.0, "notify_two", false], [2.0, "", false], [3.0, "", true], [2.0, "", false]])
+	assert_eq(equipment_observations, [[3.0, records[1]], [4.0, records[2]], [2.0, records[3]]])
+	assert_signal_emit_count(stats, "stat_changed", 6)
+	assert_signal_emit_count(equipment, "equipment_changed", 3)
+	assert_signal_emit_count(status, "status_applied", 1)
+	assert_signal_emit_count(status, "status_removed", 1)
+	assert_signal_emit_count(save, "save_completed", 6)
+	assert_signal_not_emitted(save, "save_failed")
+	assert_signal_not_emitted(save, "load_failed")
+	assert_eq(save.last_load_status, "new")
+	assert_true(save.load_errors.is_empty())
+	assert_eq(reentrant_loads, [false, false, false, false, false, false])
+	for reason in reentrant_agents:
+		assert_string_contains(reason, "in progress")
+	# Validate actual JSON captured synchronously during each notification on
+	# distinct fresh authorities, not the still-populated source entity.
+	for i in range(saved_files.size()):
+		var file := FileAccess.open(save.save_path, FileAccess.WRITE)
+		assert_not_null(file)
+		if file == null:
+			break
+		file.store_string(saved_files[i])
+		file.close()
+		var fresh := _make_entity("NotifyFresh%d" % i, "notify_fresh_%d" % i)
+		var fresh_stats := _add_positive_speed_stats(fresh)
+		var fresh_equipment := _add_equipment(fresh)
+		var fresh_status := _add_status(fresh)
+		var fresh_agent := _attach_attribute_save_agent(fresh, "notify")
+		add_child_autofree(fresh)
+		fresh_status.set_process(false)
+		assert_true(save.load_game(fresh))
+		assert_eq(fresh_agent.to_entity_save_record(), records[i])
+		assert_eq(fresh_stats.get_stat_value("attack_speed"), observations[i][0])
+		var fresh_item := fresh_equipment.get_equipped("weapon")
+		assert_eq(fresh_item.instance_id if fresh_item != null else "", observations[i][1])
+		assert_eq(fresh_status.has_status(definition.status_id), observations[i][2])
+		assert_eq(fresh_stats.modifiers_snapshot().size(), 1 if observations[i][1] != "" or observations[i][2] else 0)
+	DirAccess.remove_absolute(save.save_path)
+
+
 func _attach_attribute_save_agent(entity: Node, id: String) -> EntitySaveAgent:
 	var agent := EntitySaveAgent.new()
 	agent.name = "EntitySaveAgent"

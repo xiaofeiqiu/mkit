@@ -109,11 +109,15 @@ func apply_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictio
 	var result := _block.apply_batch(base_changes, source_changes)
 	if result.status == StatBlock.Status.SUCCESS:
 		_publishing = true
-		for id in result.changes:
-			var change: Dictionary = result.changes[id]
-			stat_changed.emit(id, change.old, change.new)
+		_publish_stat_changes(result.changes)
 		_publishing = false
 	return result
+
+
+func _publish_stat_changes(changes: Dictionary) -> void:
+	for id in changes:
+		var change: Dictionary = changes[id]
+		stat_changed.emit(id, change.old, change.new)
 
 
 ## Copy the modifiers belonging to one source for inspection.
@@ -158,8 +162,20 @@ func from_save_data(data: Dictionary) -> void:
 		push_warning("StatsComponent load rejected: " + error)
 
 
+const _ATTRIBUTE_GROUP := "mkit.attributes"
+const _LEGACY_ATTRIBUTE_KEYS := ["StatsComponent", "EquipmentController", "StatusEffectController"]
+
+
 func _entity_restore_group() -> String:
-	return "mkit.attributes"
+	return _ATTRIBUTE_GROUP
+
+
+func _entity_restore_legacy_keys() -> Array:
+	return _LEGACY_ATTRIBUTE_KEYS.duplicate()
+
+
+func _entity_restore_busy() -> bool:
+	return _publishing
 
 
 func _restore_entity_group(members: Array, payloads: Dictionary, validate_only: bool) -> String:
@@ -190,10 +206,53 @@ func _attribute_restore_plan(data: Dictionary) -> Dictionary:
 	return {"base": next_base, "remove": removed, "sources": sources}
 
 
-# Prepare only detached value records and controller instances. The StatBlock
-# remains the sole evaluator and writer. No signal or gameplay hook runs until
-# the complete attribute candidate and all owner states have committed.
+# The restore coordinator prepares detached plans; normal owner changes prepare
+# plans from their existing live instances. Both use the same admission,
+# collision validation, StatBlock commit and post-commit publication.
 static func _restore_attribute_group(members: Array, payloads: Dictionary, validate_only: bool) -> String:
+	if not validate_only and _attribute_members_busy(members):
+		return "attribute mutation in progress"
+	var plans: Dictionary = {}
+	for node: Node in payloads:
+		var plan: Dictionary = node.call("_attribute_restore_plan", payloads[node])
+		if plan.has("error"):
+			return plan.error
+		plans[node] = plan
+	return _apply_attribute_plans(members, plans, validate_only)
+
+
+static func _attribute_members_for(controller: Node) -> Array:
+	var members: Array = [controller]
+	var stats := EntityContract.get_component(controller.owner, "StatsComponent") as StatsComponent
+	if stats != null:
+		members.append(stats)
+	return members
+
+
+static func _attribute_members_busy(members: Array) -> bool:
+	for node: Node in members:
+		if node.call("_entity_restore_busy"):
+			return true
+	return false
+
+
+static func _apply_owned_attribute_plan(controller: Node, plan: Dictionary) -> bool:
+	var members := _attribute_members_for(controller)
+	if _attribute_members_busy(members):
+		return false
+	for node: Node in members:
+		if node is StatsComponent:
+			var stats := node as StatsComponent
+			if stats.initialize().status == StatBlock.Status.REJECTED:
+				return false
+	return _apply_attribute_plans(members, {controller: plan}, false).is_empty()
+
+
+# StatBlock is the sole evaluator and writer. Validation has no publication
+# guard because the complete committed state is readable during publication.
+static func _apply_attribute_plans(members: Array, plans: Dictionary, validate_only: bool) -> String:
+	if not validate_only and _attribute_members_busy(members):
+		return "attribute mutation in progress"
 	var stats: StatsComponent = null
 	var entity: Node = members[0].owner
 	for node: Node in members:
@@ -203,11 +262,8 @@ static func _restore_attribute_group(members: Array, payloads: Dictionary, valid
 			if stats != null:
 				return "multiple attribute authorities"
 			stats = node
-		elif bool(node.get("_attribute_restore_busy")):
-			return "attribute restore in progress"
-	if stats != null and (stats._publishing or not stats._block.is_configured()):
-		return "attribute authority busy or not configured"
-	var plans: Dictionary = {}
+	if stats != null and not stats._block.is_configured():
+		return "attribute authority not configured"
 	var base: Dictionary = {}
 	var changes: Dictionary = {}
 	var existing: Dictionary = {}
@@ -216,11 +272,8 @@ static func _restore_attribute_group(members: Array, payloads: Dictionary, valid
 			if existing.has(modifier.source_id) and existing[modifier.source_id] != modifier.restored_by_owner:
 				return "mixed attribute source ownership: %s" % modifier.source_id
 			existing[modifier.source_id] = modifier.restored_by_owner
-	for node: Node in payloads:
-		var plan: Dictionary = node.call("_attribute_restore_plan", payloads[node])
-		if plan.has("error"):
-			return plan.error
-		plans[node] = plan
+	for node: Node in plans:
+		var plan: Dictionary = plans[node]
 		if node == stats:
 			base = plan.base
 		for id in plan.remove:
@@ -241,13 +294,13 @@ static func _restore_attribute_group(members: Array, payloads: Dictionary, valid
 				if not _matches_legacy_mirror(independent[id], mirrors[id]):
 					return "conflicting legacy equipment source: %s" % id
 				independent.erase(id)
-	# All removals are known before any source is claimed. Two saved owners
+	# All removals are known before any source is claimed. Two owners
 	# cannot overwrite one another, nor an unrelated retained source.
 	var claimed: Dictionary = {}
 	for node: Node in plans:
 		for id in plans[node].sources:
 			if claimed.has(id) or (existing.has(id) and not changes.has(id)):
-				return "conflicting saved attribute source: %s" % id
+				return "conflicting attribute source: %s" % id
 			claimed[id] = true
 			changes[id] = plans[node].sources[id]
 	if stats == null:
@@ -271,14 +324,12 @@ static func _restore_attribute_group(members: Array, payloads: Dictionary, valid
 			node.set("_attribute_restore_busy", true)
 	for node: Node in plans:
 		if node != stats:
-			node.call("_commit_attribute_restore", plans[node])
+			node.call("_commit_attribute_plan", plans[node])
 	if stats != null:
-		for id in result.changes:
-			var change: Dictionary = result.changes[id]
-			stats.stat_changed.emit(id, change.old, change.new)
+		stats._publish_stat_changes(result.changes)
 	for node: Node in plans:
 		if node != stats:
-			node.call("_notify_attribute_restore", plans[node])
+			node.call("_notify_attribute_plan", plans[node])
 	for node: Node in members:
 		if node != stats:
 			node.set("_attribute_restore_busy", false)

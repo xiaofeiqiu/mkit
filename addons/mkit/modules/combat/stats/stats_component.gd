@@ -162,7 +162,9 @@ func from_save_data(data: Dictionary) -> void:
 		push_warning("StatsComponent load rejected: " + error)
 
 
+## Stable identifier of the entity-local attribute restore group.
 const _ATTRIBUTE_GROUP := "mkit.attributes"
+## Default component keys recognized by installed attribute participants when reading untagged legacy records.
 const _LEGACY_ATTRIBUTE_KEYS := ["StatsComponent", "EquipmentController", "StatusEffectController"]
 
 

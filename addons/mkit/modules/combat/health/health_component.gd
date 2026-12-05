@@ -14,29 +14,60 @@ signal damaged(result: DamageResult)
 signal healed(amount: float, source: Node)
 ## 当 `HealthComponent` 发生 `died` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal died(owner_entity: Node)
-## 当前生命值；通常会被限制在 0 到最大生命值之间。
-@export var current_hp: float = 100.0
-## 死亡时是否直接 queue_free 拥有者；关闭后仅发出死亡事件并保留节点。
+
+var _life := ActorLife.new()
+var _configured := false
+
+## Initial scene HP. Once bound, reads the authority and accepts only in-range finite assignments.
+@export var current_hp: float = 100.0:
+	get:
+		return _life.current_hp() if _configured else current_hp
+	set(value):
+		if not _configured:
+			current_hp = value
+		elif ActorLife._valid_hp(value, get_max_hp()):
+			_life._hp = value
+
+## Free the owner after death notifications.
 @export var destroy_on_death: bool = false
-## 生命值是否已经进入死亡状态；避免重复触发死亡逻辑。
-var dead: bool = false
-## 同一实体上的 StatsComponent 引用；用于读取最大生命值或资源上限。
-var stats: StatsComponent = null
+## True exactly when current HP is zero.
+var dead: bool:
+	get:
+		return current_hp == 0.0
+
+## Scene assembly reference to the entity's maximum-HP provider.
+var stats: StatsComponent:
+	set(value):
+		if not _configured:
+			stats = value
 
 
 func _ready() -> void:
-	if owner != null:
+	if stats == null and owner != null:
 		stats = EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-		if stats != null:
-			stats.stat_changed.connect(_on_stat_changed)
-	current_hp = min(current_hp, get_max_hp())
+	var block: StatBlock
+	if stats != null:
+		if stats.initialize().status == StatBlock.Status.REJECTED:
+			return
+		block = stats._block
+	else:
+		# Standalone scene components historically use a maximum of 100.
+		block = StatBlock.new()
+		var definition := StatDefinition.new()
+		definition.stat_id = "max_hp"
+		block.configure([definition], {"max_hp": 100.0})
+	var reading := block.query("max_hp")
+	if reading.status != StatBlock.Status.SUCCESS or not is_finite(current_hp):
+		return
+	_configured = _life.configure(block, "max_hp", minf(current_hp, reading.value),
+		ActorLife.MaxPolicy.KEEP_CURRENT, true)
+	if _configured and stats != null:
+		stats.stat_changed.connect(_on_stat_changed)
 
 
-## 读取当前对象中的 `max_hp`；未找到时返回 null、空集合或该 API 的默认值。
+## Read the bound effective maximum. Invalid scene configuration returns NAN.
 func get_max_hp() -> float:
-	if stats != null and stats.has_stat("max_hp"):
-		return stats.get_stat_value("max_hp")
-	return 100.0
+	return _life.max_hp()
 
 
 ## Apply the unmodified, non-evaded result issued by CombatService for this target.
@@ -44,17 +75,22 @@ func get_max_hp() -> float:
 ## same entity and scene owner.
 ## Invalid results leave HP, RNG and events unchanged.
 func apply_damage(result: DamageResult) -> void:
-	if dead or result == null or not CombatService._accept_scene_result(result, self):
+	if dead or result == null:
 		return
-	current_hp = max(0.0, current_hp - result.final_amount)
+	var applied := CombatService._accept_scene_result(result, self)
+	if applied.is_empty():
+		return
+	_life._hp = applied.after
+	var killer := result.source
 	_apply_on_hit_statuses(result)
-	damaged.emit(result)
-	health_changed.emit(current_hp, get_max_hp())
-	var events := Mkit.events()
-	if events != null:
-		events.emit_domain_event(CombatEvents.damage_applied(result))
-	if current_hp <= 0.0:
-		die(result.source)
+	if applied.actual > 0.0:
+		damaged.emit(result)
+		health_changed.emit(current_hp, get_max_hp())
+		var events := Mkit.events()
+		if events != null:
+			events.emit_domain_event(CombatEvents.damage_applied(result))
+	if applied.lethal:
+		_notify_death(killer)
 
 
 func _apply_on_hit_statuses(result: DamageResult) -> void:
@@ -72,36 +108,38 @@ func _apply_on_hit_statuses(result: DamageResult) -> void:
 		)
 
 
-## 执行 `heal` API；读取当前运行时状态，并通过返回值、signal 或事件报告结果。
-func heal(amount: float, source: Node = null) -> void:
-	if dead:
-		return
-	if amount <= 0:
-		return
-	current_hp = min(get_max_hp(), current_hp + amount)
-	healed.emit(amount, source)
-	health_changed.emit(current_hp, get_max_hp())
+## Return the resolved healing record, including actual restored HP. Emit change
+## notifications only when committed HP increased.
+func heal(amount: float, source: Node = null) -> Dictionary:
+	var result := _life.heal(amount)
+	if result.success and result.actual > 0.0:
+		healed.emit(result.actual, source)
+		health_changed.emit(current_hp, get_max_hp())
+	return result
 
 
-## 执行 `die` API；读取当前运行时状态，并通过返回值、signal 或事件报告结果。
+## Kill a living actor once and notify observers after committing death.
 func die(killer: Node = null) -> void:
-	if dead:
+	if not _configured or dead:
 		return
-	dead = true
 	current_hp = 0.0
+	_notify_death(killer)
+
+
+func _notify_death(killer: Node) -> void:
 	died.emit(owner)
-	var identity := EntityContract.get_identity(owner)
-	var entity_id: String = identity.entity_id if identity != null else str(owner.name)
+	var entity_id := CombatEvents.entity_id_of(owner)
 	var events := Mkit.events()
 	if events != null:
 		events.emit_domain_event(CombatEvents.entity_died(entity_id, owner, killer))
-	if destroy_on_death:
+	if destroy_on_death and owner != null:
 		owner.queue_free()
 
 
 ## 执行 `revive` API；读取当前运行时状态，并通过返回值、signal 或事件报告结果。
 func revive(percent: float = 1.0) -> void:
-	dead = false
+	if not _configured or not is_finite(percent):
+		return
 	current_hp = get_max_hp() * clamp(percent, 0.0, 1.0)
 	health_changed.emit(current_hp, get_max_hp())
 
@@ -113,14 +151,14 @@ func to_save_data() -> Dictionary:
 
 ## 从 SaveService 读出的 payload 恢复运行时字段；缺失字段保留当前默认值。
 func from_save_data(data: Dictionary) -> void:
-	dead = bool(data.get("dead", dead))
-	current_hp = clamp(float(data.get("current_hp", current_hp)), 0.0, get_max_hp())
-	if dead:
-		current_hp = 0.0
+	var hp: Variant = data.get("current_hp", current_hp)
+	var saved_dead: Variant = data.get("dead", dead)
+	if not _configured or not (hp is float or hp is int) or not is_finite(float(hp)) or not saved_dead is bool:
+		return
+	current_hp = 0.0 if saved_dead else clampf(float(hp), 0.0, get_max_hp())
 	health_changed.emit(current_hp, get_max_hp())
 
 
-func _on_stat_changed(stat_id: String, old_value: float, new_value: float) -> void:
+func _on_stat_changed(stat_id: String, _old_value: float, new_value: float) -> void:
 	if stat_id == "max_hp":
-		current_hp = min(current_hp, new_value)
 		health_changed.emit(current_hp, new_value)

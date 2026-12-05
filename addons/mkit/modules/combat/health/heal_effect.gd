@@ -18,5 +18,7 @@ func _apply_impl(context: GameplayContext) -> EffectResult:
 	var health := EntityContract.get_component(target, "HealthComponent") as HealthComponent
 	if health == null:
 		return EffectResult.fail(effect_id, "no_health_component")
-	health.heal(base_amount, context.source)
-	return EffectResult.ok(effect_id, {"healed_amount": base_amount})
+	var healed := health.heal(base_amount, context.source)
+	if not healed.success:
+		return EffectResult.fail(effect_id, healed.reason)
+	return EffectResult.ok(effect_id, {"healed_amount": healed.actual})

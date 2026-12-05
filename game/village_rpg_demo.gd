@@ -267,7 +267,6 @@ func _reset_demo_state() -> void:
 		experience.current_xp = 0
 	var health := _player_health()
 	if health != null:
-		health.dead = false
 		health.current_hp = health.get_max_hp()
 	var equipment := _equipment_controller()
 	if equipment != null:
@@ -1200,7 +1199,7 @@ func _on_damage_applied(event: DomainEvent) -> void:
 		return
 	_log(
 		"[COMBAT] %.0f damage to %s"
-		% [result.final_amount, _entity_display_name(result.target)]
+		% [result.actual_amount, _entity_display_name(result.target)]
 	)
 	if _has_entity_tag(result.target, "field_beast"):
 		_spawn_hit_effect(result.target)

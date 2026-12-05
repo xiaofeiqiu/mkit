@@ -19,6 +19,8 @@ var target: Node = null
 var base_amount: float = 0.0
 ## 完成所有加成、减免和倍率后的最终伤害数值。
 var final_amount: float = 0.0
+## Representable HP actually lost on application, zero before application.
+var actual_amount: float = 0.0
 ## 伤害类型 id；用于抗性、格挡、事件标签或 UI 展示。
 var damage_type: String = "physical"
 ## 元素类型 id；`none` 表示无元素，可用于弱点和抗性规则。
@@ -56,6 +58,7 @@ static func _debug_values(result: DamageResult) -> Dictionary:
 	return {
 		"base_amount": result.base_amount,
 		"final_amount": result.final_amount,
+		"actual_amount": result.actual_amount,
 		"damage_type": result.damage_type,
 		"element_type": result.element_type,
 		"critical": result.was_critical,

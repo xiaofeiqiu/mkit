@@ -69,7 +69,8 @@ static func _check_wind(world: Node, enemy: WFActor, rng: RandomNumberGenerator,
 static func _check_enemy_strike(world: Node, enemy: WFActor, rng: RandomNumberGenerator, check: Callable) -> void:
 	enemy.call("reset_performance")
 	var enemy_hp := enemy.health.current_hp
-	enemy.health.current_hp = enemy.health.get_max_hp() + 1.0
+	# Inject a corrupt life reading below the validated scene setter.
+	enemy.health._life._hp = enemy.health.get_max_hp() + 1.0
 	enemy.attack_target = world.player.ground
 	enemy.windup = 0.01
 	world.player.invincible = 0.0
@@ -91,7 +92,7 @@ static func _check_fire_bolt(world: Node, enemy: WFActor, rng: RandomNumberGener
 	world.enemies.append(neighbor)
 	var enemy_hp := enemy.health.current_hp
 	var invalid_hp := enemy.health.get_max_hp() + 1.0
-	enemy.health.current_hp = invalid_hp
+	enemy.health._life._hp = invalid_hp
 	world.projectiles.append({
 		"at": enemy.ground, "direction": Vector2.RIGHT, "speed": 1.0,
 		"life": 1.0, "element": "fire", "damage": 10.0,

@@ -20,6 +20,8 @@
 | 用 `EffectService.execute(effect, ctx)` 触发伤害 | 将有效属性交给游戏的伤害策略，应用成功结果并广播 `damage_applied` 事件 |
 | 通过 `EventService.domain_event_emitted` 监听 `entity_died`，处理死亡逻辑 | 广播 `entity_died` 事件 |
 
+治疗返回 requested 和 actual，满血时 actual 为零。场景节点上限降低时将 HP 夹至新上限，提高时保留当前 HP。伤害显示读取 DamageResult.actual_amount；final_amount 为策略计算量。
+
 ## 本篇路径
 
 ### Minimal path：已有目标节点，直接改血或执行 effect
@@ -147,7 +149,7 @@ func _deal_test_damage() -> void:
 func _on_domain_event(event: DomainEvent) -> void:
     match event.event_type:
         CombatEvents.DAMAGE_APPLIED:
-            print("Damage applied: final=%.1f crit=%s" % [event.payload.final_amount, event.payload.critical])
+            print("Damage applied: actual=%.1f crit=%s" % [event.payload.actual_amount, event.payload.critical])
         CombatEvents.ENTITY_DIED:
             print("Entity died: %s" % event.source_id)
 ```

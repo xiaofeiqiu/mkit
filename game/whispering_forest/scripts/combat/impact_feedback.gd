@@ -82,7 +82,7 @@ func react(actor: WFActor, result: DamageResult) -> void:
 	sparks.append({"at":point,"direction":WFIso.project(direction).normalized(),"life":0.19,"total":0.19,"color":col,"size":22.0 if result.was_critical else (26.0 if element=="meteor" else 14.0)})
 	if sparks.size()>40: sparks.pop_front()
 	var number_color := Color("ffdf8f") if result.was_critical else (Color("ffb6a3") if actor==world.player else Color("f2faf1"))
-	world.effects.number(actor.ground,str(int(result.final_amount))+("!" if result.was_critical else ""),number_color,result.was_critical or element=="meteor")
+	world.effects.number(actor.ground,str(int(result.actual_amount))+("!" if result.was_critical else ""),number_color,result.was_critical or element=="meteor")
 	# Player tornado contact owns its level-specific sound in spell_system.
 	# Keep the visual reaction here without doubling it with the old wind tick.
 	var owned_contact: bool=element==world.spells.contact_audio_element

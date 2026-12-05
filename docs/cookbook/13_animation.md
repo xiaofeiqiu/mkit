@@ -152,7 +152,7 @@ Feedback  (Node)
 - `vfx_scene_map` = `{"hit": "res://game/vfx/hit.tscn", "death": "res://game/vfx/death.tscn"}`
 - `auto_free_seconds` = `2.0`
 
-`FeedbackSystem._on_damage_applied()` 会调 `damage_numbers.show_number(pos, final_amount, was_critical)` + `vfx.spawn("hit", pos)`；`_on_entity_died()` 调 `vfx.spawn("death", pos)`。VFX id（`"hit"` / `"death"`）就是你在 `vfx_scene_map` 里的键。
+`FeedbackSystem._on_damage_applied()` 会调 `damage_numbers.show_number(pos, actual_amount, was_critical)` + `vfx.spawn("hit", pos)`；`_on_entity_died()` 调 `vfx.spawn("death", pos)`。VFX id（`"hit"` / `"death"`）就是你在 `vfx_scene_map` 里的键。
 
 ### 步骤 5：（可选）音效
 

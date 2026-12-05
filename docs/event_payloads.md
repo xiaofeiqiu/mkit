@@ -8,7 +8,7 @@
 
 | 事件目录 / 来源 | event_type | source_id | target_id | payload keys |
 | --- | --- | --- | --- | --- |
-| `CombatEvents.DAMAGE_APPLIED` | `damage_applied` | 伤害来源实体 id | 受击目标实体 id | `base_amount`, `final_amount`, `damage_type`, `element_type`, `critical`, `evaded`, `success`, `reason`, `lethal`, `applied_status_effects`, `trace`, `result` |
+| `CombatEvents.DAMAGE_APPLIED` | `damage_applied` | 伤害来源实体 id | 受击目标实体 id | `base_amount`, `final_amount`（计算量）, `actual_amount`（实际扣血量）, `damage_type`, `element_type`, `critical`, `evaded`, `success`, `reason`, `lethal`, `applied_status_effects`, `trace`, `result` |
 | `CombatEvents.ENTITY_DIED` | `entity_died` | 死亡实体 id | none | `entity_id`, `entity_ref`, `killer_id`, `killer_ref`, `tags`, `faction`, `definition_id`, `killer_tags`, `killer_faction`, `killer_definition_id` |
 | `DialogueEvents.DIALOGUE_STARTED` | `dialogue_started` | 对话 id | none | `dialogue_id` |
 | `DialogueEvents.DIALOGUE_ENDED` | `dialogue_ended` | 对话 id | none | `dialogue_id` |

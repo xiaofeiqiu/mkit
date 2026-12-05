@@ -8,6 +8,7 @@ extends RefCounted
 ## Outcome of a query or mutation. Rejections include a non-empty reason.
 enum Status { SUCCESS, NO_CHANGE, REJECTED }
 
+var _life: WeakRef
 var _initialized := false
 var _definitions: Dictionary = {}
 var _base: Dictionary = {}
@@ -113,7 +114,9 @@ func remove_source(source_id: String) -> Dictionary:
 ## Atomically apply base changes and complete source replacements/removals.
 ## This also supports real scene equipment swaps and save restoration without intermediate commits.
 ## Each source_changes value is an Array of StatModifier; an empty array removes that source.
-## Results include changed effective values (old/new) only after successful commit.
+## Results include changed effective values (old/new). A bound ActorLife maximum change
+## includes life (before/after HP, old_max/new_max, signed actual and reason=max_changed).
+## Rejected batches leave all attributes, sources and HP unchanged.
 func apply_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictionary:
 	return _evaluate_batch(base_changes, source_changes, true)
 
@@ -200,12 +203,22 @@ func _evaluate_batch(base_changes: Dictionary, source_changes: Dictionary, commi
 		next_values[id] = evaluated.value
 		if _values[id] != evaluated.value:
 			changes[id] = {"old": _values[id], "new": evaluated.value}
+	var result := {"status": Status.SUCCESS, "reason": "", "changes": changes}
+	var life: ActorLife = _life.get_ref() if _life != null else null
+	if life != null and changes.has(life._max_id):
+		var limit: Dictionary = changes[life._max_id]
+		var candidate := life._max_candidate(limit.old, limit.new)
+		if candidate.is_empty():
+			return _rejected("invalid_life_maximum")
+		result.life = candidate
+		if commit:
+			life._hp = candidate.after
 	# No caller code executes between validation and publication of the new authority.
 	if commit:
 		_base = next_base
 		_sources = next_sources
 		_values = next_values
-	return {"status": Status.SUCCESS, "reason": "", "changes": changes}
+	return result
 
 
 func _evaluate(definition: StatDefinition, base: float, sources: Dictionary) -> Dictionary:

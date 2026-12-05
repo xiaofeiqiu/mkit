@@ -138,7 +138,14 @@ func test_tc_int_cmb_02_heal_clamps_to_max_hp_and_emits() -> void:
 
 	assert_true(result.success)
 	assert_eq(health.current_hp, 75.0)
-	assert_signal_emitted_with_parameters(health, "healed", [80.0, source])
+	assert_eq(result.payload.healed_amount, 35.0)
+	assert_signal_emitted_with_parameters(health, "healed", [35.0, source])
+	var full := health.heal(100, source)
+	assert_true(full.success)
+	assert_eq(full.requested, 100.0)
+	assert_eq(full.actual, 0.0)
+	assert_signal_emit_count(health, "healed", 1)
+	assert_signal_emit_count(health, "health_changed", 1)
 	assert_signal_emitted_with_parameters(health, "health_changed", [75.0, 75.0])
 
 
@@ -156,6 +163,9 @@ func test_tc_int_cmb_03_lethal_damage_emits_death_and_updates_feedback() -> void
 	watch_signals(events)
 	watch_signals(health)
 	var damage := DealDamageEffect.new()
+	var observed := []
+	health.damaged.connect(func(_hit: DamageResult) -> void:
+		observed.append([health.current_hp, health.dead, health.heal(1).success]))
 	damage.effect_id = "fx.int.lethal"
 	damage.base_amount = 25.0
 	damage.can_crit = false
@@ -163,8 +173,14 @@ func test_tc_int_cmb_03_lethal_damage_emits_death_and_updates_feedback() -> void
 
 	assert_true(result.success)
 	assert_true(health.dead)
+	assert_eq(observed, [[0.0, true, false]])
 	assert_eq(health.current_hp, 0.0)
-	assert_signal_emitted(health, "died")
+	var applied := DomainEventAsserts.last_event(events, CombatEvents.DAMAGE_APPLIED)
+	assert_eq(applied.payload.actual_amount, 20.0)
+	assert_true(applied.payload.lethal)
+	assert_false(health.heal(1).success)
+	assert_false(effects.execute(damage, GameplayContext.new().with_source(source).with_target(target)).success)
+	assert_signal_emit_count(health, "died", 1)
 	var evt_entity_died_1 := DomainEventAsserts.last_event(events, "entity_died")
 	assert_not_null(evt_entity_died_1)
 	assert_eq(evt_entity_died_1.source_id, "entity.int.target")
@@ -176,6 +192,39 @@ func test_tc_int_cmb_03_lethal_damage_emits_death_and_updates_feedback() -> void
 	var evt_enemy_killed := DomainEventAsserts.last_event(events, QuestEvents.ENEMY_KILLED)
 	assert_not_null(evt_enemy_killed)
 	assert_eq((events.recent_events[-1] as DomainEvent).event_type, QuestEvents.ENEMY_KILLED)
+
+
+func test_mk_ac04_zero_actual_hit_and_rounded_damage() -> void:
+	_boot_with_database(_make_database(null))
+	var source := _make_entity("Source", "entity.int.source", "player", false, false, false)
+	var target := _make_entity("Target", "entity.int.target", "enemy", false, false, false)
+	var health := target.get_component("HealthComponent") as HealthComponent
+	health.stats.set_base_stat("max_hp", 2e16)
+	health.current_hp = 1e16
+	var random := RandomStreams.new(7)
+	random.create_stream("hits", 7)
+	var policy := func(hit: Dictionary, _draw: Callable) -> Dictionary:
+		return {"success": true, "computed_amount": hit.params.base_amount, "critical": false}
+	var combat := CombatService.new(DamagePipeline.new(policy, ["physical"]), random, "hits")
+	var request := DamageRequest.new()
+	request.source = source
+	request.target = target
+	request.base_amount = 1
+	watch_signals(health)
+	var rounded := combat.resolve(request)
+	assert_true(rounded.success)
+	health.apply_damage(rounded)
+	assert_eq(rounded.actual_amount, 0.0)
+	assert_eq(health.current_hp, 1e16)
+	assert_signal_not_emitted(health, "damaged")
+	assert_null(DomainEventAsserts.last_event(Mkit.events(), CombatEvents.DAMAGE_APPLIED))
+	request.base_amount = 3
+	health.apply_damage(combat.resolve(request))
+	var event := DomainEventAsserts.last_event(Mkit.events(), CombatEvents.DAMAGE_APPLIED)
+	assert_eq(event.payload.final_amount, 3.0)
+	assert_eq(event.payload.actual_amount, 4.0)
+	assert_eq(health.current_hp, 9999999999999996.0)
+	random.close()
 
 
 func test_tc_int_cmb_04_status_duration_expiry_removes_stat_modifier() -> void:

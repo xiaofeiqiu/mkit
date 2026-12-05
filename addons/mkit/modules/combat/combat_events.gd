@@ -9,7 +9,7 @@ const DAMAGE_APPLIED := "damage_applied"
 const ENTITY_DIED := "entity_died"
 
 
-## Build the scene damage_applied event. Its payload contains base_amount, final_amount,
+## Build the scene damage_applied event. Its payload contains base_amount, final_amount, actual_amount,
 ## damage_type, element_type, critical, evaded, success, reason, lethal,
 ## applied_status_effects, trace, and the original DamageResult as result.
 ## HealthComponent publishes this event after applying an accepted, non-evaded result.

@@ -51,7 +51,7 @@ func _on_damage_applied(event: DomainEvent) -> void:
 		return
 	if damage_numbers != null:
 		damage_numbers.show_number(
-			result.target.global_position, result.final_amount, result.was_critical
+			result.target.global_position, result.actual_amount, result.was_critical
 		)
 	if vfx != null:
 		vfx.spawn("hit", result.target.global_position)

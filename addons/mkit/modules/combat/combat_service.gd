@@ -25,26 +25,31 @@ static func _make_scene_result_operations() -> Dictionary:
 	var operations := {
 		"resolve": func(service: CombatService, request: DamageRequest) -> DamageResult:
 			return _calculate_scene(service, request, issued),
-		"accept": func(result: DamageResult, health: HealthComponent) -> bool:
+		"accept": func(result: DamageResult, health: HealthComponent) -> Dictionary:
 			var id := result.get_instance_id()
 			if not issued.has(id):
-				return false
+				return {}
 			if not is_instance_valid(result.source):
-				return false
+				return {}
 			if not EntityContract.is_live_node(result.target) or not EntityContract.is_live_node(health):
-				return false
+				return {}
 			if EntityContract.get_component(result.target, "HealthComponent") != health:
-				return false
+				return {}
 			var snapshot := issued[id]
 			if _scene_health_binding(result.target, health) != snapshot["binding"]:
-				return false
+				return {}
 			var values: Dictionary = snapshot["values"]
 			if not ValueSnapshot._matches_dictionary(_scene_values(result), values):
-				return false
+				return {}
 			# Lethality is set by the application, after validating the caller's fields.
-			result.was_lethal = health.current_hp <= result.final_amount
+			var applied := health._life._candidate(result.final_amount, false)
+			if not applied.success:
+				return {}
+			result.was_lethal = applied.lethal
+			result.actual_amount = applied.actual
+			values["actual_amount"] = applied.actual
 			values["lethal"] = result.was_lethal
-			return true,
+			return applied,
 		"forget": func(id: int) -> void:
 			issued.erase(id),
 	}
@@ -69,7 +74,7 @@ static func _scene_values(result: DamageResult) -> Dictionary:
 	return values
 
 
-static func _accept_scene_result(result: DamageResult, health: HealthComponent) -> bool:
+static func _accept_scene_result(result: DamageResult, health: HealthComponent) -> Dictionary:
 	return _scene_results["accept"].call(result, health)
 
 
@@ -112,6 +117,8 @@ static func _calculate_scene(
 	var target_health := EntityContract.get_component(request.target, "HealthComponent") as HealthComponent
 	if target_health != null and not EntityContract.is_live_node(target_health):
 		return _reject(result, "target_health_not_live")
+	if target_health != null and target_health.dead:
+		return _reject(result, "target_dead")
 	var target_binding := _scene_health_binding(request.target, target_health) if target_health != null else {}
 
 	result.source = request.source

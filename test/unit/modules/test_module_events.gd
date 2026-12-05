@@ -92,6 +92,7 @@ func test_tc_me_07_damage_applied_carries_scene_payload() -> void:
 	result.target = target
 	result.base_amount = 12.0
 	result.final_amount = 24.0
+	result.actual_amount = 20.0
 	result.damage_type = "magical"
 	result.element_type = "fire"
 	result.was_critical = true
@@ -107,6 +108,7 @@ func test_tc_me_07_damage_applied_carries_scene_payload() -> void:
 	assert_eq(de.payload, {
 		"base_amount": 12.0,
 		"final_amount": 24.0,
+		"actual_amount": 20.0,
 		"damage_type": "magical",
 		"element_type": "fire",
 		"critical": true,

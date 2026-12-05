@@ -39,4 +39,4 @@
 
 ## 当前独立设计
 
-- [Simulation Combat Contracts](simulation-combat-contracts.md) — Petbound WS1-M01-S01 上游设计，已通过独立设计评审并随 [PR #22](https://github.com/xiaofeiqiu/mkit/pull/22) 合入。S02 属性查询已随 [PR #23](https://github.com/xiaofeiqiu/mkit/pull/23) 交付。S03 的无节点计算与场景接入见 [Damage Resolution](../pipeline.md#p1-7damage-resolution)。S04–S06 的生命权威、运行身份与事实提交仍见本设计。
+- [Simulation Combat Contracts](simulation-combat-contracts.md) — Petbound WS1-M01-S01 上游设计，已通过独立设计评审并随 [PR #22](https://github.com/xiaofeiqiu/mkit/pull/22) 合入。S02 属性查询已随 [PR #23](https://github.com/xiaofeiqiu/mkit/pull/23) 交付。S03 的无节点计算与场景接入见 [Damage Resolution](../pipeline.md#p1-7damage-resolution)。S04 的 ActorLife 与场景生命接入见 [生命和属性](../cookbook/03_health_and_stats.md)。S05–S06 的运行身份、事实提交与生命周期仍见本设计。

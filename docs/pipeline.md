@@ -489,13 +489,15 @@ sequenceDiagram
     CS-->>DDE: DamageResult（success、reason、final_amount、was_critical、trace）
     Note over DDE: 计算成功后应用；拒绝时返回 effect 失败
     DDE->>HS: apply_damage(result)
-    Note over HS: [mkit modules] current_hp -= final_amount
-    alt hp <= 0
+    Note over HS: ActorLife 提交 HP 与死亡状态，记录实际扣血量
+    opt actual_amount > 0
+        HS->>EV: CombatEvents.damage_applied(result)
+        EV-->>: damage_applied 信号
+    end
+    opt 本次致死
         HS->>EV: CombatEvents.entity_died(entity_id, entity_ref, killer_ref)
         EV-->>: entity_died 信号
     end
-    HS->>EV: CombatEvents.damage_applied(result)
-    EV-->>: damage_applied 信号
 ```
 
 组合根用 `DamagePipeline.new(policy, allowed_types)` 配置策略和允许的伤害类型，再用 `CombatService.new(pipeline, random, stream_id)` 绑定已创建的命名流。两个示例各自注册配置好的服务，入口分别为 `game/demo_bootstrap.gd` 与 `game/whispering_forest/scripts/bootstrap.gd`。
@@ -527,7 +529,7 @@ events.subscribe(CombatEvents.DAMAGE_APPLIED, func(event: DomainEvent) -> void:
     var result: DamageResult = event.payload.get("result")
     if result.was_critical:
         spawn_crit_vfx(result.target)
-    update_damage_number_ui(result.final_amount, result.target)
+    update_damage_number_ui(result.actual_amount, result.target)
 )
 events.subscribe(CombatEvents.ENTITY_DIED, func(event: DomainEvent) -> void:
     # 推进击杀任务、触发掉落……
@@ -588,7 +590,7 @@ sequenceDiagram
 var events := Mkit.events()
 events.subscribe(CombatEvents.DAMAGE_APPLIED, func(event: DomainEvent) -> void:
     var result: DamageResult = event.payload.get("result")
-    print("命中 %.0f（暴击=%s）" % [result.final_amount, result.was_critical])
+    print("命中 %.0f（暴击=%s）" % [result.actual_amount, result.was_critical])
 )
 
 # 通用订阅：监听一切领域事件（调试 / 统计 / 任务）
@@ -716,7 +718,7 @@ sequenceDiagram
     H->>ES: CombatEvents.damage_applied(result)
     ES->>FS: damage_applied 信号
     Note over FS,VFX: [模块] FeedbackSystem 在 _ready 连接了事件
-    FS->>DN: show_number(target.global_position, final_amount, was_critical)
+    FS->>DN: show_number(target.global_position, actual_amount, was_critical)
     FS->>VFX: spawn("hit", target.global_position)
     FS->>FS: request_screen_shake(strength)  (可选)
 ```

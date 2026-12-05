@@ -129,6 +129,14 @@ func _live_context(context: CombatContext) -> bool:
 	return record != null and _live() and not record.scope.is_closed and _sim().random.stream(record.stream_id) == record.stream
 
 
+## Return true for this runtime's exact registered context while its runtime, simulation,
+## child scope and original named stream are live. Null and foreign contexts return false.
+## Works without actors, while paused and during publication, advance or its completion handoff.
+## Has no side effects. Writes and retirement still check their own admission rules.
+func is_context_live(context: CombatContext) -> bool:
+	return _live_context(context)
+
+
 ## Create a context under an actual live scope of this simulation. Borrow a precreated stream.
 func create_context(parent: TaskScope, stream_id: String) -> CombatContext:
 	if not _writable() or not _sim().clock.owns_active_scope(parent):

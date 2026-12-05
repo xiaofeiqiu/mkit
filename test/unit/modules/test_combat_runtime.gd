@@ -28,8 +28,8 @@ func _actor(owner: CombatRuntime, lifetime: CombatContext, hp: float, maximum: f
 	return owner.create_actor(lifetime, [cap], {"capacity": maximum}, "capacity", hp, ActorLife.MaxPolicy.KEEP_CURRENT, false)
 
 
-func _setup(hp := 100.0, maximum := 100.0, counters := {}) -> void:
-	sim = Simulation.new(12345)
+func _setup(hp := 100.0, maximum := 100.0, counters := {}, same_time_limit := 10000) -> void:
+	sim = Simulation.new(12345, same_time_limit)
 	sim.ids.from_save_data(counters)
 	sim.random.create_stream("hits", 777)
 	runtime = CombatRuntime.attach(sim, _policy, ["physical", "magic"])
@@ -65,6 +65,103 @@ func _types(result: Dictionary) -> Array:
 func _observe(event: DomainEvent, log: Array) -> void:
 	log.append({"event_id": event.event_id, "source_id": event.source_id, "target_id": event.target_id,
 		"event_type": event.event_type, "sim_time_ms": event.payload.sim_time_ms, "payload": event.payload})
+
+
+func _recent_facts() -> Array:
+	var facts := []
+	for event in sim.events.recent_events:
+		_observe(event, facts)
+	return facts
+
+
+func _assert_context_queries(subjects: Array[CombatContext], expected: Array[bool]) -> void:
+	var before := _state()
+	var now := sim.clock.now_ms
+	var due := sim.clock.next_due_ms()
+	var facts := _recent_facts()
+	var reads: Array[bool] = []
+	# Activation tokens are RefCounted and retained by their context. Check for new
+	# retained objects without reading the runtime's private activation table.
+	var objects := Performance.get_monitor(Performance.OBJECT_COUNT)
+	for attempt in 2:
+		for subject in subjects:
+			reads.append(runtime.is_context_live(subject))
+	var objects_after := Performance.get_monitor(Performance.OBJECT_COUNT)
+	assert_eq(reads, expected + expected)
+	assert_eq(objects_after, objects, "queries must not retain new objects such as activation tokens")
+	assert_eq(_state(), before)
+	assert_eq(sim.clock.now_ms, now)
+	assert_eq(sim.clock.next_due_ms(), due)
+	assert_eq(_recent_facts(), facts)
+
+
+func test_mk_ac06_context_liveness_is_read_only_at_each_clock_boundary() -> void:
+	_setup()
+	var empty := runtime.create_context(sim.clock.root_scope.child(), "hits")
+	var independent := Simulation.new(42)
+	independent.random.create_stream("hits", 777)
+	var other := CombatRuntime.attach(independent, _policy, ["physical"])
+	var foreign := other.create_context(independent.clock.root_scope, "hits")
+	var subjects: Array[CombatContext] = [empty, context, null, CombatContext.new(), foreign]
+	var expected: Array[bool] = [true, true, false, false, false]
+	var phases := []
+	var observed := []
+	var results := []
+	var hit := _hit(10, 0.5)
+	assert_true(context.subscribe("*", _observe.bind(observed)))
+	assert_true(empty.subscribe("hit_resolved", func(_event: DomainEvent) -> void:
+		assert_true(sim.events.is_publishing())
+		_assert_context_queries(subjects, expected)
+		assert_null(empty.begin_activation())
+		assert_false(runtime.retire_context(empty))
+		phases.append("publish")))
+	var task := sim.clock.at(5, func() -> void:
+		assert_true(sim.clock.is_advancing())
+		assert_false(sim.clock.is_completing())
+		_assert_context_queries(subjects, expected)
+		assert_false(runtime.retire_context(empty))
+		phases.append("advance")
+		results.append(context.submit(hit)))
+	assert_true(sim.clock.connect_advance_completed(func() -> void:
+		assert_true(sim.clock.is_advancing())
+		assert_true(sim.clock.is_completing())
+		_assert_context_queries(subjects, expected)
+		assert_null(empty.begin_activation())
+		phases.append("complete")))
+	_assert_context_queries(subjects, expected)
+	sim.clock.pause(&"menu")
+	_assert_context_queries(subjects, expected)
+	assert_true(sim.clock.is_paused())
+	assert_true(task.is_pending())
+	assert_true(observed.is_empty())
+	sim.clock.resume(&"menu")
+	assert_eq(sim.clock.advance(5), 5)
+	assert_eq(phases, ["advance", "publish", "complete"])
+	assert_eq(results.size(), 1)
+	if not results.is_empty():
+		assert_eq(results[0].status, "COMMITTED")
+		assert_eq(results[0].event_ids, ["event_1", "event_2"])
+		assert_eq(results[0].receipts, observed)
+	assert_false(task.is_pending())
+	assert_true(other.is_context_live(foreign))
+	assert_false(other.is_context_live(context))
+	assert_true(other.close())
+	independent.dispose()
+
+
+func test_mk_ac06_context_liveness_requires_original_named_stream() -> void:
+	_setup()
+	var original := sim.random.create_stream("local", 88)
+	var local := runtime.create_context(sim.clock.root_scope, "local")
+	assert_true(runtime.is_context_live(local))
+	sim.random.remove_stream("local")
+	_assert_context_queries([local, context], [false, true])
+	var replacement := sim.random.create_stream("local", 88)
+	assert_ne(replacement, original)
+	_assert_context_queries([local, context], [false, true])
+	assert_null(local.begin_activation())
+	assert_true(runtime.retire_context(local))
+	_assert_context_queries([local, context], [false, true])
 
 
 func test_mk_ac05_distinct_hits_and_retries() -> void:
@@ -192,29 +289,58 @@ func test_mk_ac06_exact_lethal_receipts_with_and_without_observer(mode = use_par
 		assert_true(sim.events.recent_events.is_empty())
 
 
-func test_mk_ac06_accepted_prefix_and_sticky_failure(mode = use_parameters(["exhaust", "dispose", "close_bus"])) -> void:
-	var exhausted: bool = mode == "exhaust"
+func test_mk_ac06_accepted_prefix_and_sticky_failure(mode = use_parameters([
+		"exhaust", "dispose", "close_bus", "scheduled_exhaust", "scheduled_dispose"])) -> void:
+	var exhausted: bool = mode.ends_with("exhaust")
 	_setup(70, 100, {"event": SaveData.MAX_SAFE_INT - 1} if exhausted else {})
 	sim.events.max_recent_events = 0
 	var bus := sim.events
+	var clock := sim.clock
+	var observed := []
+	var results := []
+	for type in ["hit_resolved", "damage_applied", "entity_died"]:
+		assert_true(context.subscribe(type, _observe.bind(observed)))
 	if not exhausted:
 		bus.subscribe("hit_resolved", func(_e: DomainEvent) -> void:
-			if mode == "dispose":
+			assert_true(runtime.is_context_live(context))
+			if mode.ends_with("dispose"):
 				sim.dispose()
 			else:
 				bus.close()
+			assert_false(runtime.is_context_live(context))
 			assert_false(runtime.close()))
 	var hit := _hit(75)
-	var result := context.submit(hit)
+	var submit := func() -> void:
+		results.append(context.submit(hit))
+		assert_false(runtime.is_context_live(context))
+		assert_eq(context.submit(hit).status, "REJECTED")
+		assert_eq(runtime.read_actor(target).current_hp, 0.0)
+		assert_true(runtime.read_actor(target).dead)
+	if mode.begins_with("scheduled_"):
+		clock.at(7, submit)
+		clock.at(8, func(): fail_test("No pending work should run after the handoff"), runtime._contexts[context].scope)
+		assert_true(clock.connect_advance_completed(func() -> void:
+			assert_eq(results.size(), 1)
+			assert_false(runtime.is_context_live(context))
+			assert_true(runtime.close())))
+		clock.advance(7)
+	else:
+		submit.call()
+		assert_true(runtime.close())
 	if exhausted:
 		assert_push_error("EventBus: local event ID allocation failed")
+	assert_eq(results.size(), 1)
+	if results.is_empty():
+		return
+	var result: Dictionary = results[0]
 	assert_eq(result.status, "ACCEPTED_FAILED")
 	assert_eq(_types(result), ["hit_resolved"])
+	assert_eq(result.receipts, observed)
 	assert_eq(result.receipts[0].event_id, "event_%d" % SaveData.MAX_SAFE_INT if exhausted else "event_1")
 	assert_eq(result.receipts[0].payload.actual_amount, 70.0)
-	assert_eq(runtime.read_actor(target).current_hp, 0.0)
-	assert_true(runtime.read_actor(target).dead)
 	assert_true(bus.recent_events.is_empty())
+	assert_eq(bus.get_subscription_count(), 0)
+	assert_eq(clock.root_scope.pending_count(), 0)
 	assert_eq(context.submit(hit).status, "REJECTED")
 	assert_null(context.begin_activation())
 	assert_true(runtime.close())
@@ -423,6 +549,7 @@ func test_invalid_computation_leaves_hit_pending_and_cursor_unchanged() -> void:
 		assert_eq(result.status, "REJECTED")
 		assert_eq(result.reason, "invalid_policy_output")
 		assert_eq(_state(), before)
+		assert_true(runtime.is_context_live(context))
 	var reference := RandomNumberGenerator.new()
 	reference.seed = 777
 	var result := context.submit(_hit(10, 0.5))
@@ -432,13 +559,24 @@ func test_invalid_computation_leaves_hit_pending_and_cursor_unchanged() -> void:
 
 func test_policy_scope_cancel_discards_staged_draw_and_hp() -> void:
 	_setup()
+	var outside := runtime.create_context(sim.clock.root_scope, "hits")
+	var child := runtime._contexts[context].scope
+	var log := []
+	assert_true(context.subscribe("*", _observe.bind(log)))
 	var hit := _hit(10, 0.5)
 	var before := _state()
-	policy_probe = func() -> void: sim.clock.root_scope.cancel()
+	policy_probe = func() -> void:
+		child.cancel()
+		_assert_context_queries([context, outside], [false, true])
+		assert_false(runtime.retire_context(context))
 	assert_eq(context.submit(hit).status, "REJECTED")
 	assert_eq(_state(), before)
 	assert_null(_hit())
-	assert_true(runtime.close())
+	assert_true(runtime.retire_context(context))
+	assert_eq(sim.events.get_subscription_count(), 0)
+	assert_eq(runtime.read_actor(target), {})
+	assert_true(log.is_empty())
+	assert_true(runtime.is_context_live(outside))
 
 
 func test_scheduled_owner_submission_and_safe_exit_retirement() -> void:
@@ -553,7 +691,8 @@ func test_mk_ac06_paused_retirement_releases_only_owned_work(mode = use_paramete
 	_setup()
 	# The setup context and this game task live outside the game parent.
 	var root := sim.clock.root_scope
-	var outside := sim.clock.after(50, func(): pass, root)
+	var outside_calls := []
+	var outside := sim.clock.after(50, func(): outside_calls.append("outside"), root)
 	var parent := root.child()
 	var a := runtime.create_context(parent, "hits")
 	var b := runtime.create_context(parent.child(), "hits")
@@ -585,6 +724,7 @@ func test_mk_ac06_paused_retirement_releases_only_owned_work(mode = use_paramete
 	var rng := sim.random.to_save_data()
 	sim.clock.pause(&"menu")
 	var both: bool = mode in ["subtree", "raw_parent", "close"]
+	_assert_context_queries([a, b, context], [true, true, true])
 	match mode:
 		"child":
 			assert_true(runtime.retire_context(a))
@@ -601,6 +741,7 @@ func test_mk_ac06_paused_retirement_releases_only_owned_work(mode = use_paramete
 				parent.cancel()
 			else:
 				a_scope.cancel()
+			_assert_context_queries([a, b, context], [false, not both, true])
 			assert_null(a.begin_activation())
 			assert_eq(a.submit(old).status, "REJECTED")
 			assert_false(a.subscribe("x", observer))
@@ -610,6 +751,7 @@ func test_mk_ac06_paused_retirement_releases_only_owned_work(mode = use_paramete
 			assert_true(runtime.retire_context(a))
 			if both:
 				assert_true(runtime.retire_context(b))
+	_assert_context_queries([a, b, context], [false, not both, mode != "close"])
 	assert_eq(sim.clock.now_ms, 0)
 	assert_eq(sim.ids.to_save_data(), counters)
 	assert_eq(sim.random.to_save_data(), rng)
@@ -646,6 +788,9 @@ func test_mk_ac06_paused_retirement_releases_only_owned_work(mode = use_paramete
 		assert_eq(context.submit(pending).status, "REJECTED")
 		assert_false(runtime.bind_actors(context, [persistent]))
 		assert_eq(runtime.read_actor(spare).current_hp, 100.0)
+		sim.clock.resume(&"menu")
+		assert_eq(sim.clock.advance(50), 50)
+		assert_eq(outside_calls, ["outside"])
 
 
 func test_mk_ac06_subtree_retirement_preserves_outside_context_subscription() -> void:
@@ -663,6 +808,7 @@ func test_mk_ac06_subtree_retirement_preserves_outside_context_subscription() ->
 	assert_eq(received, ["a", "b", "outside"])
 	received.clear()
 	assert_true(runtime.retire_scope_contexts(parent))
+	_assert_context_queries([a, b, context], [false, false, true])
 	assert_eq(sim.events.get_subscription_count(), 1)
 	assert_true(sim.events.emit_event("probe"))
 	assert_eq(received, ["outside"])
@@ -671,6 +817,46 @@ func test_mk_ac06_subtree_retirement_preserves_outside_context_subscription() ->
 	assert_eq(sim.events.get_subscription_count(), 1)
 	assert_true(sim.events.emit_event("probe"))
 	assert_eq(received, ["outside"])
+
+
+func test_mk_ac06_raw_cancel_is_visible_at_first_advance_handoff(mode = use_parameters(["child", "parent"])) -> void:
+	_setup()
+	var clock := sim.clock
+	var parent := clock.root_scope.child()
+	var local := runtime.create_context(parent, "hits")
+	var log := []
+	assert_true(local.subscribe("probe", _observe.bind(log)))
+	# Use the runtime's private scope only to simulate an unexpected cancellation.
+	var child := runtime._contexts[local].scope
+	var calls := []
+	var owned := clock.at(1, func(): calls.append("revoked"), child)
+	var survivor := clock.at(2, func(): calls.append("outside"))
+	assert_true(owned.is_pending())
+	if mode == "child":
+		child.cancel()
+		assert_false(parent.is_closed)
+	else:
+		parent.cancel()
+	_assert_context_queries([local, context], [false, true])
+	assert_eq(sim.events.get_subscription_count(), 1)
+	assert_true(sim.events.emit_event("probe"))
+	assert_true(log.is_empty())
+	var handoff := func() -> void:
+		assert_true(clock.is_completing())
+		_assert_context_queries([local, context], [false, true])
+		assert_true(runtime.retire_context(local))
+		assert_false(runtime.retire_context(local))
+		assert_eq(sim.events.get_subscription_count(), 0)
+	assert_true(clock.connect_advance_completed(handoff))
+	assert_eq(clock.advance(1), 1)
+	assert_true(clock.disconnect_advance_completed(handoff))
+	assert_false(owned.is_pending())
+	assert_true(survivor.is_pending())
+	assert_true(calls.is_empty())
+	assert_eq(sim.events.get_subscription_count(), 0)
+	assert_eq(clock.advance(1), 1)
+	assert_eq(calls, ["outside"])
+	assert_true(runtime.is_context_live(context))
 
 
 func test_freed_context_listener_releases_all_registrations_on_matching_dispatch() -> void:
@@ -697,9 +883,11 @@ func test_freed_context_listener_releases_all_registrations_on_matching_dispatch
 	assert_eq(sim.events.get_subscription_count(), 0)
 
 
-func test_mk_ac06_faulted_owner_cleanup(mode = use_parameters(["dispose", "bus", "clock", "ids", "random"])) -> void:
-	_setup()
+func test_mk_ac06_faulted_owner_cleanup(mode = use_parameters([
+		"dispose", "bus", "clock", "ids", "random", "root", "clock_fault"])) -> void:
+	_setup(100, 100, {}, 1)
 	var bus := sim.events
+	var empty := runtime.create_context(sim.clock.root_scope, "hits")
 	var log := []
 	assert_true(context.subscribe("*", _observe.bind(log)))
 	var task := sim.clock.after(5, func(): pass, runtime._contexts[context].scope)
@@ -710,6 +898,15 @@ func test_mk_ac06_faulted_owner_cleanup(mode = use_parameters(["dispose", "bus",
 		"clock": sim.clock._close()
 		"ids": sim.ids.close()
 		"random": sim.random.close()
+		"root": sim.clock.root_scope.cancel()
+		"clock_fault":
+			sim.clock.at(0, func(): pass)
+			sim.clock.at(0, func(): pass)
+			sim.clock.advance(0)
+			assert_push_error("SimulationClock: same-time task limit")
+			assert_true(sim.clock.is_faulted())
+	assert_false(runtime.is_context_live(context))
+	assert_false(runtime.is_context_live(empty))
 	if mode == "random":
 		assert_true(bus.emit_event("probe"))
 	assert_true(log.is_empty())
@@ -725,6 +922,7 @@ func _isolated_hit(dispose_peer: bool) -> Dictionary:
 	independent.random.create_stream("hits", 777)
 	var owner := CombatRuntime.attach(independent, _policy, ["physical"])
 	var ctx := owner.create_context(independent.clock.root_scope, "hits")
+	assert_true(owner.is_context_live(ctx))
 	var attacker := _actor(owner, ctx, 100, 100)
 	var defender := _actor(owner, ctx, 100, 100)
 	assert_true(owner.bind_actors(ctx, [attacker, defender]))
@@ -743,6 +941,8 @@ func _isolated_hit(dispose_peer: bool) -> Dictionary:
 		assert_eq(_types(result), ["hit_resolved"])
 		assert_eq(result.receipts, peer_log)
 		assert_true(runtime.close())
+		assert_false(runtime.is_context_live(context))
+		assert_true(owner.is_context_live(ctx))
 		assert_true(observed.is_empty())
 	var settled := ctx.submit(hit)
 	assert_eq(settled.status, "COMMITTED")

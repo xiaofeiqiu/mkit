@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M01-S06 / MK-D06 §7.1 adds `CombatRuntime.is_context_live(context)` so simulation owners can identify invalid contexts at a safe handoff, including contexts with no actors. The query is read-only and can also run while paused or during publication and clock advance.
+
 - WS1-M01-S06 / MK-D06 adds synchronous `CombatRuntime.retire_scope_contexts(parent)` and context-owned EventBus subscriptions via `CombatContext.subscribe`. Retiring a context cancels its tasks, removes its subscriptions and releases its actor bindings even while paused. The simulation owner then cancels its own parent scope. `SimulationClock.owns_active_scope(scope, within)` can now verify live subtree membership.
 
 - WS1-M01-S05 / MK-D05 adds the Simulation-local CombatRuntime, scoped actor and activation handles, one-shot damage settlement, and direct ordered value receipts. CombatContext.heal distinguishes requested and actual healing. EventBus.emit_event_with_receipt returns accepted metadata even when a listener closes the bus.

@@ -210,8 +210,12 @@ func test_mk_ac04_reentrant_damage_preserves_each_event_and_display_amount() -> 
 	var request := DamageRequest.new()
 	request.source = source
 	request.target = target
+	var signal_reports := []
 	health.damaged.connect(health.apply_damage, CONNECT_ONE_SHOT)
-	health.apply_damage(combat.resolve(request))
+	health.damaged.connect(func(hit: DamageResult) -> void:
+		signal_reports.append([hit.actual_amount, hit.was_lethal]))
+	var result := combat.resolve(request)
+	health.apply_damage(result)
 
 	assert_true(health.dead)
 	var reports := []
@@ -219,8 +223,15 @@ func test_mk_ac04_reentrant_damage_preserves_each_event_and_display_amount() -> 
 		if event.event_type == CombatEvents.DAMAGE_APPLIED:
 			reports.append([event.payload.actual_amount, event.payload.lethal])
 	# The nested application publishes first.
+	assert_eq(signal_reports, [[3.0, true], [7.0, false]])
 	assert_eq(reports, [[3.0, true], [7.0, false]])
 	assert_eq(numbers.calls.map(func(call_data): return call_data.amount), [3.0, 7.0])
+	# Subsequent admission must agree with the result visible to the outer caller.
+	assert_eq([result.actual_amount, result.was_lethal], [7.0, false])
+	health.revive()
+	var before := health.current_hp
+	health.apply_damage(result)
+	assert_eq(health.current_hp, before - 7.0)
 	random.close()
 
 

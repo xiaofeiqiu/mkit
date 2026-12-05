@@ -12,7 +12,7 @@ var _stream_id: String
 var _resolving := false
 
 # The callables share a lexical ledger. Callers can ask the service to resolve
-# a request or check a result, but cannot access or replace the ledger.
+# a request or apply an issued result, but cannot access or replace the ledger.
 static var _scene_results := _make_scene_result_operations():
 	get:
 		return _scene_results
@@ -25,36 +25,48 @@ static func _make_scene_result_operations() -> Dictionary:
 	var operations := {
 		"resolve": func(service: CombatService, request: DamageRequest) -> DamageResult:
 			return _calculate_scene(service, request, issued),
-		"accept": func(result: DamageResult, health: HealthComponent) -> Dictionary:
+		"apply": func(result: DamageResult, health: HealthComponent) -> void:
 			var id := result.get_instance_id()
 			if not issued.has(id):
-				return {}
+				return
 			if not is_instance_valid(result.source):
-				return {}
+				return
 			if not EntityContract.is_live_node(result.target) or not EntityContract.is_live_node(health):
-				return {}
+				return
 			if EntityContract.get_component(result.target, "HealthComponent") != health:
-				return {}
+				return
 			var snapshot := issued[id]
 			if _scene_health_binding(result.target, health) != snapshot["binding"]:
-				return {}
+				return
 			var values: Dictionary = snapshot["values"]
 			if not ValueSnapshot._matches_dictionary(_scene_values(result), values):
-				return {}
-			# Lethality is set by the application, after validating the caller's fields.
-			var applied := health._life._candidate(result.final_amount, false)
+				return
+			var applied := health._life.damage(result.final_amount)
 			if not applied.success:
-				return {}
-			result.was_lethal = applied.lethal
-			result.actual_amount = applied.actual
-			values["actual_amount"] = applied.actual
-			values["lethal"] = result.was_lethal
-			return applied,
+				return
+			# A nested application borrows the same issued object. Keep the outer
+			# outcome on this call stack until synchronous delivery resumes.
+			var nested: bool = snapshot.notifying
+			var previous_actual := result.actual_amount
+			var previous_lethal := result.was_lethal
+			snapshot.notifying = true
+			_set_scene_outcome(result, values, applied.actual, applied.lethal)
+			health._notify_damage(result, applied)
+			snapshot.notifying = nested
+			if nested:
+				_set_scene_outcome(result, values, previous_actual, previous_lethal),
 		"forget": func(id: int) -> void:
 			issued.erase(id),
 	}
 	operations.make_read_only()
 	return operations
+
+
+static func _set_scene_outcome(result: DamageResult, values: Dictionary, actual: float, lethal: bool) -> void:
+	result.actual_amount = actual
+	result.was_lethal = lethal
+	values["actual_amount"] = actual
+	values["lethal"] = lethal
 
 
 static func _scene_health_binding(target: Node, health: HealthComponent) -> Dictionary:
@@ -74,8 +86,8 @@ static func _scene_values(result: DamageResult) -> Dictionary:
 	return values
 
 
-static func _accept_scene_result(result: DamageResult, health: HealthComponent) -> Dictionary:
-	return _scene_results["accept"].call(result, health)
+static func _apply_scene_result(result: DamageResult, health: HealthComponent) -> void:
+	_scene_results["apply"].call(result, health)
 
 
 static func _forget_scene_result(id: int) -> void:
@@ -168,6 +180,7 @@ static func _calculate_scene(
 	if not result.was_evaded and not target_binding.is_empty():
 		issued[result.get_instance_id()] = {
 			"binding": target_binding,
+			"notifying": false,
 			"values": ValueSnapshot.copy_dictionary(_scene_values(result)),
 		}
 	return result

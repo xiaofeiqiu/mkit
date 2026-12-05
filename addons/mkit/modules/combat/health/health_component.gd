@@ -8,7 +8,8 @@ extends SaveableComponent
 
 ## 当 `HealthComponent` 发生 `health changed` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal health_changed(current: float, max_value: float)
-## 当 `HealthComponent` 发生 `damaged` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
+## Emitted for actual HP loss. Synchronous listeners read actual_amount and was_lethal
+## for this application, including when an earlier listener reapplies the same result.
 signal damaged(result: DamageResult)
 ## 当 `HealthComponent` 发生 `healed` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal healed(amount: float, source: Node)
@@ -79,10 +80,10 @@ func get_max_hp() -> float:
 func apply_damage(result: DamageResult) -> void:
 	if dead or result == null:
 		return
-	var applied := CombatService._accept_scene_result(result, self)
-	if applied.is_empty():
-		return
-	_life._hp = applied.after
+	CombatService._apply_scene_result(result, self)
+
+
+func _notify_damage(result: DamageResult, applied: Dictionary) -> void:
 	var killer := result.source
 	# Status and signal callbacks can synchronously apply this same result again.
 	var damage_event := CombatEvents.damage_applied(result) if applied.actual > 0.0 else null

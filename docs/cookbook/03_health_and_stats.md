@@ -7,6 +7,7 @@
 ## 前置
 
 - 需完成：[Recipe 02](02_player_entity.md)（玩家实体场景树已建好）
+- 组合 `combat` 模块时配置游戏的伤害策略、允许的伤害类型及命名随机流。参见 [伤害计算](../pipeline.md#p1-7damage-resolution)。
 - 用到的概念：[concepts.md — 模型 1：标准管线](../concepts.md#模型-1标准管线时序图)（Effect → CombatService 段）
 
 ## 你负责 / mkit 负责
@@ -16,7 +17,7 @@
 | 在 `Components/` 下添加 `StatsComponent` 节点，配置 `base_stats` | 属性修改器合并计算（flat / percent / override）|
 | 在 `Components/` 下添加 `HealthComponent` 节点，设 `current_hp` | 从 `StatsComponent.get_stat_value("max_hp")` 读上限；死亡后 `die()` |
 | 创建 `DealDamageEffect` 资源，配置 `base_amount` | 通过 `EntityContract` 查找 `HealthComponent`，调用 `CombatService.resolve()` 计算最终伤害 |
-| 用 `EffectService.execute(effect, ctx)` 触发伤害 | `DamageRequest -> DamageResult`、暴击、防御、闪避、广播 `damage_applied` 事件 |
+| 用 `EffectService.execute(effect, ctx)` 触发伤害 | 将有效属性交给游戏的伤害策略，应用成功结果并广播 `damage_applied` 事件 |
 | 订阅 `EventService.entity_died` 信号，处理死亡逻辑 | 广播 `entity_died` 事件 |
 
 ## 本篇路径
@@ -252,6 +253,7 @@ Entity died: player_12345               ← 10次后 HP 归零
 | 现象 | 原因 | 修复 |
 |------|------|------|
 | `DealDamageEffect` 执行失败，原因 `no_health_component` | `EntityContract` 找不到目标的 `HealthComponent` | 确认目标在 `EntityRoot` 下，且默认布局中存在 `Components/HealthComponent` |
+| 伤害计算被拒绝 | 策略、类型、命名流或输入无效 | 查阅 `DamageResult.reason` 或 effect 的 `failure_reason` |
 | 伤害为 0 | `DamageResult.was_evaded = true`、base_amount = 0 或防御抵消 | 检查 `DealDamageEffect.base_amount`、目标 `evade_chance` / `defense` 和 `DamageResult.trace` |
 | `entity_died` 未触发 | `HealthComponent.die()` 未被调用 | 确认 HP 确实降到 0；`die()` 内部有 `dead` 标记防止重复触发 |
 | `EventService` 为 null | Bootstrap 未运行 | 确认 Bootstrap 场景是第一个场景 |
@@ -264,4 +266,4 @@ Entity died: player_12345               ← 10次后 HP 归零
 - [DealDamageEffect ref](../generated/html/classes/DealDamageEffect.html)
 - [GameplayContext ref](../generated/html/classes/GameplayContext.html) — source / target / tags / payload
 - [EffectService ref](../generated/html/classes/EffectService.html) — execute / execute_many / trace
-- [pipeline.md — Damage Resolution](../pipeline.md#7-damage-resolution) — 伤害结算完整时序
+- [pipeline.md — Damage Resolution](../pipeline.md#p1-7damage-resolution) — 伤害结算完整时序

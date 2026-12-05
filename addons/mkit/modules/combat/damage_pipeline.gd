@@ -1,84 +1,130 @@
 class_name DamagePipeline
-extends Resource
-## Optional stat-block damage rules. A request without a pipeline retains the legacy formula.
+extends RefCounted
+## Node-independent damage calculation with an explicit policy and named random stream.
+## The configured synchronous policy receives a deep read-only request snapshot and a
+## zero-argument randf Callable. It may consume that sampler only during this invocation.
+## Policies are trusted game code and must not access external state or use other random sources.
 
-## Stats used for physical and spell resistance, and hit accuracy minus target evade.
-@export var armor_stat := "armor"
-## Target resistance to spells.
-@export var resist_stat := "resist"
-## Attacker hit probability before evasion.
-@export var accuracy_stat := "accuracy"
-## Positive reduction numerator. Zero disables proportional resistance.
-@export var resistance_scale := 20.0
-## Apply hit probability before intermediate damage stages.
-@export var check_hit := true
-## Quantization applied after modifiers and critical hits.
-@export_enum("Nearest", "Down", "Up") var rounding := 0
-## Optional multiplicative stages; each callable receives the request.
-var modifiers: Array[Callable] = []
+var _policy: Callable
+var _damage_types: PackedStringArray
+var _evaluating := false
 
 
-## Resolve the existing scene pipeline from caller-provided declared stat blocks.
-## Missing optional inputs use this legacy pipeline's explicit defaults, not StatBlock defaults.
-func evaluate(req: DamageRequest) -> DamageResult:
-	var result := DamageResult.new()
-	result.source = req.source
-	result.target = req.target
-	result.damage_type = req.damage_type
-	result.element_type = req.element_type
-	result.base_amount = req.base_amount
-	var source := req.source_stats
-	var target := req.target_stats
-	if source == null or target == null:
-		result.trace.failure = "missing stat block"
+## Bind one policy and the exact set of admitted nonempty damage type IDs.
+## The policy returns {success: true, computed_amount: float, critical: bool, trace?: Dictionary}
+## or {success: false, reason: String}. A missing or malformed policy is rejected on evaluation.
+func _init(policy: Callable = Callable(), damage_types: PackedStringArray = PackedStringArray()) -> void:
+	_policy = policy
+	_damage_types = damage_types.duplicate()
+
+
+## Request fields are nonempty source_id, target_id and damage_type strings, source_stats
+## and target_stats dictionaries of finite numbers, source_life and target_life dictionaries,
+## and a params dictionary of finite value data. A life reading is {current_hp, max_hp}
+## or an empty dictionary if that participant has no life reading. Policies decide which
+## readings and parameters they require.
+## A successful standalone calculation commits only the named RNG cursor. Rejections leave
+## the cursor unchanged. No operation here writes HP, allocates IDs or publishes events.
+func evaluate(request: Dictionary, random: RandomStreams, stream_id: String) -> Dictionary:
+	if _evaluating:
+		return _reject("evaluation_in_progress")
+	if not _policy.is_valid():
+		return _reject("missing_policy")
+	if _policy.get_argument_count() != 2:
+		return _reject("invalid_policy")
+	if not _valid_request(request):
+		return _reject("invalid_request")
+	if not _damage_types.has(request.damage_type):
+		return _reject("unknown_damage_type")
+	var snapshot: Variant = ValueSnapshot.copy_dictionary(request, true)
+	if snapshot == null:
+		return _reject("invalid_request")
+	if random == null or random.is_closed or stream_id.is_empty():
+		return _reject("missing_stream")
+	var authoritative := random.stream(stream_id)
+	if authoritative == null:
+		return _reject("missing_stream")
+
+	var seed := authoritative.seed
+	var state := authoritative.state
+	var sampler := OperationSampler.new(seed, state)
+	_evaluating = true
+	var draw := func() -> float: return sampler._draw()
+	var raw: Variant = _policy.call(snapshot, draw)
+	var next_state := sampler._finish()
+	_evaluating = false
+	var result := _validate_output(raw)
+	if not result.success:
 		return result
-	if check_hit and req.can_evade and not _roll(_stat(source, accuracy_stat, 1) - _stat(target, "evade_chance", 0.0), req):
-		result.was_missed = true
-		result.was_evaded = true
-		return result
-	var hp := _stat(target, "hp", 0.0)
-	var maximum := _stat(target, "max_hp", hp)
-	var basis := maximum
-	if req.hp_basis == "current":
-		basis = hp
-	elif req.hp_basis == "missing":
-		basis = maximum - hp
-	var portion := minf(basis * req.hp_ratio, req.hp_term_cap)
-	var raw := maxf(0.0, req.base_amount + _stat(source, "attack_power", 0.0) * req.attack_ratio + _stat(source, "magic_power", 0.0) * req.magic_ratio + portion)
-	result.trace.raw = raw
-	var amount := raw
-	if req.damage_type != "true":
-		var defense := _stat(target, resist_stat if req.damage_type == "magic" else armor_stat, 0.0)
-		if resistance_scale > 0:
-			amount *= resistance_scale / (resistance_scale + maxf(0, defense))
-		if req.can_block and _roll(_stat(target, "block_chance", 0.0), req):
-			result.was_blocked = true
-			amount *= 1.0 - clampf(_stat(target, "block_reduction", 0.0), 0, 1)
-		for modifier in modifiers:
-			amount *= maxf(0, modifier.call(req))
-		if req.can_crit and _roll(_stat(source, "crit_chance", 0.0), req):
-			result.was_critical = true
-			amount *= _stat(source, "crit_damage", 1.5)
-	var rounded := roundf(amount)
-	if rounding == 1:
-		rounded = floorf(amount)
-	elif rounding == 2:
-		rounded = ceilf(amount)
-	result.final_amount = minf(maxf(1, rounded), maxf(0, hp - req.min_target_hp)) if amount > 0 else 0.0
-	result.was_lethal = hp > 0 and result.final_amount >= hp
-	result.lifesteal_amount = roundf(result.final_amount * maxf(0, _stat(source, "lifesteal", 0.0)))
+	if random.is_closed or random.stream(stream_id) != authoritative or authoritative.seed != seed or authoritative.state != state:
+		return _reject("stream_changed")
+	authoritative.state = next_state
 	return result
 
 
-func _stat(block: StatBlock, id: String, optional_default: float) -> float:
-	var result := block.query(id)
-	return result.value if result.status == StatBlock.Status.SUCCESS else optional_default
+func _valid_request(request: Dictionary) -> bool:
+	for key: String in ["source_id", "target_id", "damage_type"]:
+		var id: Variant = request.get(key)
+		if not id is String or id.is_empty():
+			return false
+	for key: String in ["source_stats", "target_stats"]:
+		var stats: Variant = request.get(key)
+		if not stats is Dictionary:
+			return false
+		for id: Variant in stats:
+			if not id is String or id.is_empty() or not _finite_number(stats[id]):
+				return false
+	for key: String in ["source_life", "target_life"]:
+		var life: Variant = request.get(key)
+		if not life is Dictionary:
+			return false
+		if not life.is_empty():
+			var current: Variant = life.get("current_hp")
+			var maximum: Variant = life.get("max_hp")
+			if life.size() != 2 or not _finite_number(current) or not _finite_number(maximum):
+				return false
+			if current < 0 or maximum <= 0 or current > maximum:
+				return false
+	return request.get("params") is Dictionary
 
 
-func _roll(chance: float, req: DamageRequest) -> bool:
-	if chance <= 0 or chance >= 1:
-		return chance >= 1
-	if req.stream != null:
-		return req.stream.randf() < chance
-	var random := Mkit.random()
-	return (random.randf() if random != null else randf()) < chance
+func _validate_output(raw: Variant) -> Dictionary:
+	if not raw is Dictionary or not raw.get("success") is bool:
+		return _reject("invalid_policy_output")
+	if not raw.success:
+		var reason: Variant = raw.get("reason")
+		return _reject(reason if reason is String and not reason.is_empty() else "policy_rejected")
+	var amount: Variant = raw.get("computed_amount")
+	var critical: Variant = raw.get("critical")
+	var trace: Variant = raw.get("trace", {})
+	if not _finite_number(amount) or amount < 0 or not critical is bool or not trace is Dictionary:
+		return _reject("invalid_policy_output")
+	var copied: Variant = ValueSnapshot.copy_dictionary(trace)
+	if copied == null:
+		return _reject("invalid_policy_trace")
+	return {"success": true, "computed_amount": float(amount), "critical": critical, "trace": copied}
+
+
+func _finite_number(value: Variant) -> bool:
+	return (value is float or value is int) and is_finite(float(value))
+
+
+func _reject(reason: String) -> Dictionary:
+	return {"success": false, "reason": reason}
+
+
+## Internal candidate RNG cursor. Policy code receives only the draw Callable.
+class OperationSampler:
+	var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+
+	func _init(seed: int, state: int) -> void:
+		_rng.seed = seed
+		_rng.state = state
+
+	func _draw() -> float:
+		return _rng.randf() if _rng != null else NAN
+
+	func _finish() -> int:
+		var state := _rng.state
+		_rng = null
+		return state

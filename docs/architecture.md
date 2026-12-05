@@ -51,7 +51,7 @@ flowchart TB
 |------|----------|------|
 | 服务访问 | `Mkit.combat()` 等类型化门面 | `ServiceRegistry` 是唯一 autoload；游戏/模块代码走 `Mkit` 静态门面，kernel 内部用 `get_port` |
 | 实体契约 | `EntityRoot` + `EntityContract` | `Components/`、`Controllers/` 是默认布局，模块代码优先通过契约入口取组件 |
-| 战斗结算 | `DamageRequest -> DamageResult` | `CombatService.resolve()` 单步结算，中间值记录在 `DamageResult.trace` |
+| 战斗计算 | `DamagePipeline.evaluate()` | 接收只读值快照，执行游戏注入的策略，并暂存显式命名流的随机进度。场景使用 `CombatService.resolve()` 适配。 |
 | 可变资源 | `ResourceSet` | mana/stamina 等当前值与上限查询统一为资源池模型 |
 | 货币 | `Wallet` | 货币从普通 Dictionary 语义收敛为离散余额模型 |
 | 存档 scope | `SaveService.register_saveable_scope(...)` + `Saveable.get_save_scopes()` | 场景树扫描仍可用，scope provider 支持无完整场景树恢复 |

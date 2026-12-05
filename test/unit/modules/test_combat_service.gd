@@ -1,22 +1,7 @@
 extends GutTest
 
 
-class FixedRandom:
-	extends RandomService
-	var fixed_value: float = 0.0
-
-	func randf() -> float:
-		return fixed_value
-
-	func randi_range(from: int, _to: int) -> int:
-		return from
-
-	func randf_range(from: float, to: float) -> float:
-		return fixed_value * (to - from) + from
-
-
 var resolver: CombatService
-var fixed_random: FixedRandom
 
 
 func _make_entity_with_stats() -> EntityRoot:
@@ -57,13 +42,11 @@ func _make_entity_with_stats() -> EntityRoot:
 
 
 func before_each() -> void:
-	resolver = CombatService.new()
-	fixed_random = FixedRandom.new()
-	# RandomService is a core service; unit tests outside a composition register it explicitly.
-	ServiceRegistry.register_service("random", fixed_random)
+	resolver = preload("res://game/village_combat.gd").new()
 
 
 func after_each() -> void:
+	resolver.call("_on_services_shutdown")
 	ServiceRegistry.clear()
 
 
@@ -184,14 +167,13 @@ func test_tc_cmbt_07_damage_cannot_go_below_zero() -> void:
 
 
 func test_tc_cmbt_08_crit_multiplies_damage_when_roll_passes() -> void:
-	fixed_random.fixed_value = 0.0
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
 	add_child_autofree(tgt)
 	var src_stats := src.get_node("Components/StatsComponent") as StatsComponent
 	src_stats.set_base_stat("attack_power", 0.0)
-	src_stats.set_base_stat("crit_chance", 0.5)
+	src_stats.set_base_stat("crit_chance", 1.0)
 	src_stats.set_base_stat("crit_damage", 2.0)
 	var req := DamageRequest.new()
 	req.source = src
@@ -204,7 +186,6 @@ func test_tc_cmbt_08_crit_multiplies_damage_when_roll_passes() -> void:
 
 
 func test_tc_cmbt_09_crit_does_not_trigger_when_can_crit_false() -> void:
-	fixed_random.fixed_value = 0.0
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -224,13 +205,12 @@ func test_tc_cmbt_09_crit_does_not_trigger_when_can_crit_false() -> void:
 
 
 func test_tc_cmbt_10_crit_does_not_trigger_when_roll_fails() -> void:
-	fixed_random.fixed_value = 0.99
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
 	add_child_autofree(tgt)
 	var src_stats := src.get_node("Components/StatsComponent") as StatsComponent
-	src_stats.set_base_stat("crit_chance", 0.5)
+	src_stats.set_base_stat("crit_chance", 0.0)
 	var req := DamageRequest.new()
 	req.source = src
 	req.target = tgt
@@ -244,7 +224,6 @@ func test_tc_cmbt_10_crit_does_not_trigger_when_roll_fails() -> void:
 
 
 func test_tc_cmbt_11_on_hit_status_chance_1_always_applies() -> void:
-	fixed_random.fixed_value = 0.0
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -261,7 +240,6 @@ func test_tc_cmbt_11_on_hit_status_chance_1_always_applies() -> void:
 
 
 func test_tc_cmbt_12_on_hit_status_chance_0_never_applies() -> void:
-	fixed_random.fixed_value = 0.5
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -277,7 +255,6 @@ func test_tc_cmbt_12_on_hit_status_chance_0_never_applies() -> void:
 
 
 func test_tc_cmbt_13_on_hit_status_skipped_if_evaded() -> void:
-	fixed_random.fixed_value = 0.0
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -329,7 +306,6 @@ func test_tc_cmbt_15_combat_service_returns_registered_instance() -> void:
 
 
 func test_tc_cmbt_16_evade_chance_1_always_evades() -> void:
-	fixed_random.fixed_value = 0.0
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()
@@ -347,7 +323,6 @@ func test_tc_cmbt_16_evade_chance_1_always_evades() -> void:
 
 
 func test_tc_cmbt_17_evade_chance_0_never_evades() -> void:
-	fixed_random.fixed_value = 0.5
 	var src := _make_entity_with_stats()
 	add_child_autofree(src)
 	var tgt := _make_entity_with_stats()

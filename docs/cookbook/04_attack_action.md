@@ -201,8 +201,8 @@ ctx.target = (owner as Node).get_tree().get_first_node_in_group("enemy")  # Reci
 | 字段 | 类型/默认 | 含义 | 什么时候改 |
 |------|----------|------|-----------|
 | `active` | bool = false | 是否参与命中检测；由 `TimedAttackAction` 在 active 窗口经 `set_active()` 自动开关 | 一般不手改；持续伤害区可在代码里常开 |
-| `base_damage` | float = 1.0 | 直伤路径的基础伤害（× 受击方 `damage_multiplier` 后进 `DamageRequest`，由 `CombatService` 继续结算防御/暴击）| 见步骤 5 路径 1 |
-| `damage_type` | String = "physical" | 伤害类型 id；进 `DamageRequest`，参与抗性/格挡规则与事件标签 | 魔法武器设 `"magic"` 等 |
+| `base_damage` | float = 1.0 | 直伤路径的基础伤害（× 受击方 `damage_multiplier` 后进 `DamageRequest`，交给配置的游戏策略）| 见步骤 5 路径 1 |
+| `damage_type` | String = "physical" | 伤害类型 id；须在伤害管线中声明，供策略和事件读取 | Village RPG 的魔法武器使用 `"magical"` |
 | `element_type` | String = "none" | 元素类型 id；`"none"` = 无元素。进 `DamageRequest`，供弱点/抗性规则使用（见 [pipeline.md — Damage Resolution](../pipeline.md#7-damage-resolution)）| 火焰剑设 `"fire"` |
 | `hit_once_per_activation` | bool = true | 同一次激活内同一目标只结算一次（按 `EntityIdentity.entity_id` 去重，`set_active(true)` 时重置）。设 `false` = 重叠期间每次 `area_entered` 都结算，适合持续伤害区 | 岩浆地板/激光设 `false` |
 | `target_factions` | Array[String] = ["enemy"] | 允许命中的阵营白名单，对照受击实体 `EntityIdentity.faction`。默认 `["enemy"]` 是"玩家打敌人"；**敌人的 hitbox 必须改成 `["player"]`**。受击方没有 EntityIdentity 时不过滤（一律可命中）；受击方有 EntityIdentity 时，空数组会拒绝所有阵营，不表示"全阵营" | 敌人实体（[Recipe 06](06_ai_enemy.md)）|

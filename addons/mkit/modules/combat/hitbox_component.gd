@@ -68,7 +68,6 @@ func _try_hit(hurtbox: HurtboxComponent) -> void:
 		return
 	if not _is_valid_target(target):
 		return
-	already_hit[target_id] = true
 	var request := DamageRequest.new()
 	request.source = source_entity
 	request.target = target
@@ -79,8 +78,9 @@ func _try_hit(hurtbox: HurtboxComponent) -> void:
 	request.tags.append_array(hurtbox.damage_tags)
 	request.on_hit_statuses = on_hit_statuses.duplicate()
 	var result := _resolve_combat(request)
-	if result == null:
+	if result == null or not result.success:
 		return
+	already_hit[target_id] = true
 	var health := EntityContract.get_component(target, "HealthComponent") as HealthComponent
 	if health != null:
 		health.apply_damage(result)

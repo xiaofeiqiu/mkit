@@ -485,8 +485,9 @@ sequenceDiagram
     Note over DDE: [mkit modules] _apply_impl(ctx)
     DDE->>DDE: 构建 DamageRequest（base_amount、damage_type、can_crit…）
     DDE->>CS: resolve(request)
-    Note over CS: 闪避 → base + attack_power → multiplier → crit → defense → on_hit_statuses
-    CS-->>DDE: DamageResult（final_amount、was_critical、was_evaded、trace）
+    Note over CS: 读取有效属性和生命快照，由 DamagePipeline 执行显式策略
+    CS-->>DDE: DamageResult（success、reason、final_amount、was_critical、trace）
+    Note over DDE: 计算成功后应用；拒绝时返回 effect 失败
     DDE->>HS: apply_damage(result)
     Note over HS: [mkit modules] current_hp -= final_amount
     alt hp <= 0
@@ -497,7 +498,11 @@ sequenceDiagram
     EV-->>: damage_applied 信号
 ```
 
-**`DamageResult.trace` 字段（调试用）：**
+组合根用 `DamagePipeline.new(policy, allowed_types)` 配置策略和允许的伤害类型，再用 `CombatService.new(pipeline, random, stream_id)` 绑定已创建的命名流。两个示例各自注册配置好的服务，入口分别为 `game/demo_bootstrap.gd` 与 `game/whispering_forest/scripts/bootstrap.gd`。
+
+无节点调用方可直接使用 `DamagePipeline.evaluate(snapshot, random, stream_id)`。策略收到深度只读的值快照和一次调用内有效的 `randf` 取样函数。成功只提交该流的新状态。拒绝保留原状态。HP、ID 和事件由调用方负责。
+
+**Village RPG 的 `DamageResult.trace` 示例：**
 
 ```
 {

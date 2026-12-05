@@ -84,7 +84,7 @@ for result in effects.recent_results:
 
 ### CombatService trace
 
-`DamageResult.trace` 记录伤害各阶段中间值：
+`DamageResult.reason` 记录拒绝原因。`DamageResult.trace` 记录策略提供的调试值，例如 Village RPG 的计算阶段。
 
 ```gdscript
 # DealDamageEffect._apply_impl 返回后：

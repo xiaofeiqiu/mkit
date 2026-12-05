@@ -39,4 +39,4 @@
 
 ## 当前独立设计
 
-- [Simulation Combat Contracts](simulation-combat-contracts.md) — 属性、伤害、生命、操作消费及实例事实/生命周期；Petbound WS1-M01-S01 真实消费需求，负责人确认候选架构方向；当前修订版待独立评审、完整契约批准与合入；未实现。
+- [Simulation Combat Contracts](simulation-combat-contracts.md) — Petbound WS1-M01-S01 上游设计，已通过独立设计评审并随 [PR #22](https://github.com/xiaofeiqiu/mkit/pull/22) 合入。S02 属性查询已随 [PR #23](https://github.com/xiaofeiqiu/mkit/pull/23) 交付。S03 的无节点计算与场景接入见 [Damage Resolution](../pipeline.md#p1-7damage-resolution)。S04–S06 的生命权威、运行身份与事实提交仍见本设计。

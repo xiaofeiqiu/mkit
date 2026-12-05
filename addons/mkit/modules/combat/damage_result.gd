@@ -6,6 +6,10 @@ extends RefCounted
 ## 使用：当项目需要在战斗系统中复用这段契约或状态时使用它。
 ## 示例：`var instance := DamageResult.new()`
 
+## True only when CombatService accepts the calculation. A successful hit may deal zero.
+var success: bool = false
+## Rejection reason when success is false.
+var reason: String = ""
 ## 产生本次行为或结果的节点引用；为空表示来源未绑定或不需要来源。
 var source: Node = null
 ## 本次行为或结果作用的目标节点；为空表示尚未选定目标。
@@ -22,8 +26,6 @@ var element_type: String = "none"
 var was_critical: bool = false
 ## 结算结果是否被闪避；为 true 时通常不会造成生命值变化。
 var was_evaded: bool = false
-## 结算结果是否被格挡；可与 final_amount 一起表达减伤后结果。
-var was_blocked: bool = false
 ## 本次伤害是否使目标死亡或达到死亡阈值。
 var was_lethal: bool = false
 ## 本次结算成功施加的状态 id 列表。
@@ -43,14 +45,9 @@ func to_debug_dict() -> Dictionary:
 		"element_type": element_type,
 		"critical": was_critical,
 		"evaded": was_evaded,
-		"blocked": was_blocked,
+		"success": success,
+		"reason": reason,
 		"lethal": was_lethal,
 		"applied_status_effects": applied_status_effects,
 		"trace": trace
 	}
-
-
-## Hit check failed before any damage stages.
-var was_missed := false
-## Healing earned from actual HP lost.
-var lifesteal_amount := 0.0

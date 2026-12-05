@@ -4,20 +4,6 @@ extends GutTest
 const SAVE_PATH := "/tmp/mkit_combat_status_feedback_integration_save.json"
 
 
-class FixedRandom:
-	extends RandomService
-	var fixed_value: float = 0.0
-
-	func randf() -> float:
-		return fixed_value
-
-	func randi_range(from: int, _to: int) -> int:
-		return from
-
-	func randf_range(from: float, to: float) -> float:
-		return fixed_value * (to - from) + from
-
-
 class ProbeTickEffect:
 	extends GameEffect
 	var tick_count: int = 0
@@ -70,7 +56,7 @@ func after_each() -> void:
 func test_tc_int_cmb_01_hitbox_damage_status_and_feedback_event() -> void:
 	var tick_probe := ProbeTickEffect.new()
 	tick_probe.effect_id = "fx.int.status_tick"
-	_boot_with_database(_make_database(tick_probe), true)
+	_boot_with_database(_make_database(tick_probe))
 	var events := ServiceRegistry.get_port("events") as EventService
 	var feedback := _make_feedback_system()
 	var damage_numbers := feedback.get_node("DamageNumbers") as ProbeDamageNumberSystem
@@ -101,6 +87,13 @@ func test_tc_int_cmb_01_hitbox_damage_status_and_feedback_event() -> void:
 	await get_tree().physics_frame
 	await get_tree().physics_frame
 
+	hitbox.damage_type = "undeclared"
+	hitbox.set_active(true)
+	assert_eq(health.current_hp, 40.0)
+	assert_signal_not_emitted(health, "damaged")
+	assert_null(DomainEventAsserts.last_event(events, "damage_applied"))
+	assert_true(hitbox.already_hit.is_empty())
+	hitbox.damage_type = "physical"
 	hitbox.set_active(true)
 	await get_tree().physics_frame
 
@@ -236,12 +229,13 @@ func test_tc_int_cmb_05_debug_overlay_registers_debug_service_and_reads_target()
 	assert_true(text.contains("Recent events: debug_probe"))
 
 
-func _boot_with_database(database: ResourceDatabase, fixed_random: bool = false) -> GameBootstrap:
+func _boot_with_database(database: ResourceDatabase) -> GameBootstrap:
 	var bootstrap := IntTestHelpers.make_bootstrap(["combat", "quest"])  # QuestService turns entity_died into enemy_killed
 	bootstrap.resource_databases = [database]
 	bootstrap.save_path = SAVE_PATH
-	if fixed_random:
-		bootstrap.replacements = [IntTestHelpers.module_with("core", RandomService.SERVICE_ID, FixedRandom)]
+	bootstrap.replacements = [
+		IntTestHelpers.village_combat_module(),
+	]
 	add_child_autofree(bootstrap)
 	return bootstrap
 

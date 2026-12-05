@@ -183,11 +183,26 @@ func test_tc_ee_15_deal_damage_reduces_target_hp() -> void:
 	var events := EventService.new()
 	add_child_autofree(events)
 	ServiceRegistry.register_service(EventService.SERVICE_ID, events)
-	ServiceRegistry.register_service(RandomService.SERVICE_ID, RandomService.new())
-	ServiceRegistry.register_service(CombatService.SERVICE_ID, CombatService.new())
+	var random := RandomStreams.new(7)
+	random.create_stream("damage", 777)
+	var policy := func(hit: Dictionary, _draw: Callable) -> Dictionary:
+		return {"success": true, "computed_amount": hit.params.base_amount, "critical": false}
+	var pipeline := DamagePipeline.new(policy, ["physical"])
+	ServiceRegistry.register_service(CombatService.SERVICE_ID, CombatService.new(pipeline, random, "damage"))
+	watch_signals(health)
+	var initial_state := random.stream("damage").state
+	effect.damage_type = "undeclared"
+	var rejected := executor.execute(effect, ctx)
+	assert_false(rejected.success)
+	assert_eq(rejected.failure_reason, "unknown_damage_type")
+	assert_eq(health.current_hp, 80.0)
+	assert_signal_not_emitted(health, "damaged")
+	assert_eq(random.stream("damage").state, initial_state)
+	effect.damage_type = "physical"
 	var result := executor.execute(effect, ctx)
 	assert_true(result.success)
-	assert_true(health.current_hp < 80.0)
+	assert_eq(health.current_hp, 50.0)
+	random.close()
 
 
 # --- execute_many edge cases ---

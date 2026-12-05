@@ -34,7 +34,7 @@ flowchart TB
 |------|----------------|
 | 服务访问 | `ServiceRegistry` 是唯一 autoload；`GameBootstrap` 启动时按 `modules` 组合模块，组合出的服务归 `ServiceRegistry` 所有；新代码用类型化门面 `Mkit.xxx()` |
 | 实体访问 | 默认仍有 `Components/` / `Controllers/`，但代码优先走 `EntityContract` |
-| 战斗 | 入口是 `DamageRequest`，`CombatService.resolve()` 直接结算并返回 `DamageResult` |
+| 战斗 | 场景以 `DamageRequest` 调用 `CombatService.resolve()`，由 `DamagePipeline` 执行游戏配置的策略并返回 `DamageResult` |
 | 可变数值 | 战斗资源用 `ResourceSet`，账号/货币用 `Wallet`，属性仍由 `StatsComponent` 管 modifier |
 | 存档 | `SaveService` 收集场景树 `Saveable` 到 `roots`，收集 `EntitySaveAgent` 到 `entities`，也支持显式注册 save scope provider |
 
@@ -126,7 +126,7 @@ flowchart LR
    - 火球有 **前摇（`cast_time>0`）**→ 交给 `ActionService` 逐帧推进，前摇走完才继续；
    - 火球**即时**→ 同一帧 `start()` + `complete()`。
 5. `GameAction` 完成时，触发它的 `on_complete_effects`——也就是 `AbilityDefinition.effects` 里配好的那串 `GameEffect`。
-6. `EffectService` 逐个执行 effect。`DealDamageEffect` 读 `context`（谁打谁、多少），向 `CombatService` 提交 `DamageRequest`；`CombatService` 结算闪避 / 暴击 / 防御后返回 `DamageResult`。
+6. `EffectService` 逐个执行 effect。`DealDamageEffect` 读 `context`（谁打谁、多少），向 `CombatService` 提交 `DamageRequest`；`CombatService` 将有效属性和生命读数交给 `DamagePipeline`。游戏策略决定闪避、暴击和防御如何计算，场景适配器返回 `DamageResult`。
 7. effect 通过 `EventService` 把结果广播成 `DomainEvent`（`damage_applied` / `entity_died`）。
 8. **你的 UI / 飘血数字 / 音效 / 镜头震动**订阅了这些信号 → 表现层响应。
 

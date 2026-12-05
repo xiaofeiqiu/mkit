@@ -27,7 +27,7 @@ The current implementation has landed the large architecture cleanup around:
 
 - typed service access via `ServiceRegistry.get_port(...)`
 - `EntityContract` as the semantic entry point for entity components/controllers
-- combat as `DamageRequest -> DamageResult` resolved in one step by `CombatService`
+- scene combat as `DamageRequest -> DamageResult` via a `CombatService` configured with a game policy and named RNG stream
 - reusable mutable models such as `ResourceSet` and `Wallet`
 - `SaveService` scope data and explicit scope provider registration
 

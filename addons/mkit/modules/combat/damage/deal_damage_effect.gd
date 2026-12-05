@@ -40,6 +40,8 @@ func _apply_impl(context: GameplayContext) -> EffectResult:
 	var result := _resolve_combat(request)
 	if result == null:
 		return EffectResult.fail(effect_id, "combat_not_composed")
+	if not result.success:
+		return EffectResult.fail(effect_id, result.reason)
 	health.apply_damage(result)
 	return EffectResult.ok(
 		effect_id, {"final_amount": result.final_amount, "was_critical": result.was_critical}

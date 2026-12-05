@@ -82,6 +82,7 @@ func test_tc_int_loop_01_full_village_rpg_loop() -> void:
 	# compose a test scene router (the native change would replace the GUT runner scene) and an
 	# audio probe so per-zone BGM can be asserted
 	bootstrap.replacements = [
+		IntTestHelpers.village_combat_module(),
 		IntTestHelpers.module_with("scenes", SceneService.SERVICE_ID, TestSceneRouter),
 		IntTestHelpers.module_with("audio", AudioService.SERVICE_ID, AudioProbe),
 	]

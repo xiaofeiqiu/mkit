@@ -658,9 +658,8 @@ func deal_damage(source: WFActor, target: WFActor, amount: float, element: Strin
 	request.element_type = element
 	request.can_crit = source==player and element!="meteor"
 	request.can_evade = false
-	request.can_block = false
 	var result := Mkit.combat().resolve(request)
-	if target.health.dead:
+	if not result.success or target.health.dead:
 		return result
 	target.set_meta("rage_eligible_kill",source==player and element!="meteor")
 	target.health.apply_damage(result)

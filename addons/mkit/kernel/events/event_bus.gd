@@ -92,7 +92,7 @@ func emit_event(event_type: String, source_id: String = "", target_id: String = 
 		if (typeof(key) == TYPE_STRING or typeof(key) == TYPE_STRING_NAME) and String(key) == _SIM_TIME_KEY:
 			push_error("EventBus: sim_time_ms is reserved")
 			return false
-	var copied: Variant = _copy_payload(payload)
+	var copied: Variant = ValueSnapshot.copy_dictionary(payload)
 	if copied == null:
 		push_error("EventBus: simulation payload must be finite acyclic value data")
 		return false
@@ -235,58 +235,4 @@ func _dispatch_event(event: DomainEvent) -> void:
 
 
 func _copy_event(event: DomainEvent) -> DomainEvent:
-	return DomainEvent.create_at(event.event_type, event.source_id, event.target_id, _copy_payload(event.payload), event.event_id, event.timestamp)
-
-
-func _frame(source: Variant, dest: Variant) -> Dictionary:
-	return {
-		"source": source,
-		"dest": dest,
-		"keys": source.keys() if source is Dictionary else [],
-		"index": 0,
-	}
-
-
-# Walk containers iteratively, checking reference identity only along the active path.
-# Repeated acyclic references are allowed and copied independently; a cycle is rejected.
-# This avoids recursive GDScript calls and Dictionary/Array.duplicate(true) on cyclic data.
-func _copy_payload(payload: Dictionary) -> Variant:
-	var result: Dictionary = {}
-	var stack: Array[Dictionary] = [_frame(payload, result)]
-	while not stack.is_empty():
-		var frame: Dictionary = stack.back()
-		var source: Variant = frame["source"]
-		var dest: Variant = frame["dest"]
-		var index: int = frame["index"]
-		var dictionary: bool = source is Dictionary
-		if index >= source.size():
-			stack.pop_back()
-			continue
-		var key: Variant = frame["keys"][index] if dictionary else index
-		if dictionary and typeof(key) != TYPE_STRING and typeof(key) != TYPE_STRING_NAME:
-			return null
-		var value: Variant = source[key]
-		frame["index"] = index + 1
-		var copied: Variant = value
-		var nested: bool = false
-		match typeof(value):
-			TYPE_NIL, TYPE_BOOL, TYPE_INT, TYPE_STRING, TYPE_STRING_NAME:
-				pass
-			TYPE_FLOAT:
-				if not is_finite(float(value)):
-					return null
-			TYPE_ARRAY, TYPE_DICTIONARY:
-				for ancestor: Dictionary in stack:
-					if is_same(value, ancestor["source"]):
-						return null
-				copied = {} if value is Dictionary else []
-				nested = true
-			_:
-				return null
-		if dictionary:
-			dest[key] = copied
-		else:
-			dest.append(copied)
-		if nested:
-			stack.append(_frame(value, copied))
-	return result
+	return DomainEvent.create_at(event.event_type, event.source_id, event.target_id, ValueSnapshot.copy_dictionary(event.payload), event.event_id, event.timestamp)

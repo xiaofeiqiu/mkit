@@ -1296,7 +1296,8 @@ func _make_demo_bootstrap() -> IntTestHelpers.ModulesBootstrap:
 	bootstrap.replacements = [
 		IntTestHelpers.module_with(
 			"scenes", SceneService.SERVICE_ID, preload("res://game/embedded_scene_router.gd")
-		)
+		),
+		IntTestHelpers.village_combat_module(),
 	]
 	return bootstrap
 

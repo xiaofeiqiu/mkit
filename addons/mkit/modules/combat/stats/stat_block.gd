@@ -69,6 +69,11 @@ func base_snapshot() -> Dictionary:
 	return _base.duplicate()
 
 
+## Return an independent snapshot of all declared effective values.
+func effective_snapshot() -> Dictionary:
+	return _values.duplicate()
+
+
 ## Return copies of modifiers for one source; never return the owned objects.
 func source_snapshot(source_id: String) -> Array[StatModifier]:
 	var result: Array[StatModifier] = []

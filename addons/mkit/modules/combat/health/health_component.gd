@@ -39,11 +39,11 @@ func get_max_hp() -> float:
 	return 100.0
 
 
-## 将传入 payload 或 effect 应用到目标对象；返回值、signal 或 event 表示实际结果。
+## Apply an accepted scene damage result. Rejected or evaded hits produce no changes or facts.
 func apply_damage(result: DamageResult) -> void:
 	if dead:
 		return
-	if result == null or result.was_evaded:
+	if result == null or not result.success or result.was_evaded:
 		return
 	current_hp = max(0.0, current_hp - result.final_amount)
 	result.was_lethal = current_hp <= 0.0

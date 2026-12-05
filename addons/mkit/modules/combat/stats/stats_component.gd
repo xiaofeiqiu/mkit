@@ -67,6 +67,14 @@ func query(stat_id: String) -> Dictionary:
 	return _block.query(stat_id)
 
 
+## Return a status and independent effective values, or a rejected status and reason.
+func effective_snapshot() -> Dictionary:
+	var initialized := initialize()
+	if initialized.status == StatBlock.Status.REJECTED:
+		return initialized
+	return {"status": StatBlock.Status.SUCCESS, "values": _block.effective_snapshot()}
+
+
 ## Whether a stat is explicitly declared and queryable; consumers choose any optional fallback.
 func has_stat(stat_id: String) -> bool:
 	return query(stat_id).status == StatBlock.Status.SUCCESS

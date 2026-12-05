@@ -128,6 +128,11 @@ static func module_with(module_id: String, service_id: String, service_class: Sc
 	return MkitModule.define(module_id, original.requires, services, original.optional)
 
 
+## Install the Village RPG policy in tests that exercise its scene combat.
+static func village_combat_module() -> MkitModule:
+	return module_with("combat", CombatService.SERVICE_ID, preload("res://game/village_combat.gd"))
+
+
 ## Bootstrap composing `modules` (dependencies are added automatically). Boots when added to the tree.
 static func make_bootstrap(modules: PackedStringArray = ALL_BUILTIN_MODULES) -> ModulesBootstrap:
 	var bootstrap := ModulesBootstrap.new()

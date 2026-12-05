@@ -162,12 +162,13 @@ func advance_live(delta: float) -> void:
 			if event.has("victims") and event.victims.has(victim_id): continue
 			for at in event.points:
 				if enemy.ground.distance_to(at)<=float(d.radius)+10:
-					if event.has("victims"): event.victims[victim_id]=true
 					# These spell recordings already contain their contact. Scope
 					# ownership to this damage call so ordinary bolts retain SFX.
 					contact_audio_element=event.kind if (event.kind=="water" or (event.kind=="fire" and int(d.level)==1)) else ""
-					world.deal_damage(world.player,enemy,d.damage,event.kind)
+					var hit: DamageResult = world.deal_damage(world.player,enemy,d.damage,event.kind)
 					contact_audio_element=""
+					if not hit.success: break
+					if event.has("victims"): event.victims[victim_id]=true
 					if event.kind=="water" and not enemy.health.dead:
 						enemy.frozen_for=maxf(enemy.frozen_for,float(d.freeze)*(0.3 if enemy.get_meta("boss",false) else 1.0))
 						enemy.windup=0
@@ -205,8 +206,9 @@ func advance_live(delta: float) -> void:
 				var id: int=enemy.get_instance_id()
 				if clock<float(tornado.hits.get(id,-1)): continue
 				if Geometry2D.get_closest_point_to_segment(enemy.ground,old,tornado.at).distance_to(enemy.ground)<=float(d.radius)+10:
-					tornado.hits[id]=clock+0.30
 					var hit: DamageResult=world.deal_damage(world.player,enemy,d.damage,"wind")
+					if not hit.success: continue
+					tornado.hits[id]=clock+0.30
 					if not hit.was_evaded and hit.final_amount>0:
 						play("wind-hit",int(d.level))
 					if not enemy.get_meta("boss",false): enemy.windup=0

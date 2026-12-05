@@ -575,9 +575,10 @@ func _update_enemy(enemy: WFActor, delta: float) -> void:
 		if enemy.windup <= 0:
 			enemy.attack_pose = 0.35
 			if player.ground.distance_to(enemy.attack_target)<(65 if enemy.elite else 40) and player.invincible<=0:
-				deal_damage(enemy,player,32 if enemy.get_meta("boss",false) else (16 if enemy.elite else 8),"physical")
-				player.invincible=0.35
-				screen_shake = 3
+				var hit := deal_damage(enemy,player,32 if enemy.get_meta("boss",false) else (16 if enemy.elite else 8),"physical")
+				if hit.success:
+					player.invincible=0.35
+					screen_shake = 3
 			effects.burst(enemy.attack_target,Color("c0aa73"),8,40)
 			enemy.cooldown = 1.25
 	elif distance<47 and enemy.cooldown<=0:
@@ -639,7 +640,8 @@ func _update_projectiles(delta: float) -> void:
 				continue
 			var closest := Geometry2D.get_closest_point_to_segment(enemy.ground,old,bolt.at)
 			if closest.distance_to(enemy.ground)<18:
-				deal_damage(player,enemy,bolt.damage,bolt.element)
+				var hit := deal_damage(player,enemy,bolt.damage,bolt.element)
+				if not hit.success: continue
 				if bolt.element=="fire":
 					effects.circle(enemy.ground,45,Color("ffc577"))
 					for other in enemies:
@@ -1176,8 +1178,9 @@ func _smoke_test() -> void:
 	check.call(area=="city" and enemies.is_empty(),"returning unloads all combat entities; city rejects wave spawns")
 	profile.from_save_data({"version":1,"stage":3,"language":"en","rage":64,"wave":5})
 	check.call(intro_seen and stage==3 and wave==5 and rage==64,"v1 saves retain practice progress in the new city hub")
+	preload("res://game/whispering_forest/tools/damage_rejection_test.gd").run(self, check)
 	if failures.is_empty():
-		print("WF_SMOKE_OK: planned city / frontage routes / wall and bridge topology / click navigation, eight-direction walking/idle/foot pivots, summoned city, 5 waystones, safe city, quest teleport, return button/re-entry, Q101 turn-in, separate practice, collision, cooldown, rage, meteor, save/reload, v1 migration")
+		print("WF_SMOKE_OK: planned city / frontage routes / wall and bridge topology / click navigation, eight-direction walking/idle/foot pivots, summoned city, 5 waystones, safe city, quest teleport, return button/re-entry, Q101 turn-in, separate practice, collision, cooldown, rage, meteor, save/reload, v1 migration, damage rejection")
 		get_tree().quit(0)
 	else:
 		for failure in failures:

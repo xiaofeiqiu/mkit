@@ -7,7 +7,10 @@ extends RefCounted
 
 ## Stable identity. The runtime checks exact issued handles for every mutation.
 class Actor:
-	var _id: String
+	var _id: String:
+		set(value):
+			if _id.is_empty():
+				_id = value
 
 	## Simulation-local actor ID for correlation with receipts.
 	func id() -> String:
@@ -15,28 +18,43 @@ class Actor:
 
 ## Opaque occurrence. Only its issuer can settle it. The producer retains it for retries.
 class Hit:
-	var _id: String
-	var _activation: RefCounted
-	var _source: Actor
-	var _target: Actor
-	var _source_binding: RefCounted
-	var _target_binding: RefCounted
-	var _type: String
-	var _params: Dictionary
-	var _result: Dictionary
+	# The native object is already unavailable to get_instance_id during predelete.
+	var _key := get_instance_id():
+		set(_value):
+			pass
+	# Release the issuer's record when the producer drops the last handle reference.
+	var _issuer: WeakRef:
+		set(value):
+			if _issuer == null:
+				_issuer = value
+
+	func _notification(what: int) -> void:
+		if what == NOTIFICATION_PREDELETE and _issuer != null:
+			var runtime := _issuer.get_ref() as CombatRuntime
+			if runtime != null:
+				runtime._issued.erase(_key)
+
+class HitRecord:
+	var handle: WeakRef
+	var activation: RefCounted
+	var source: Actor
+	var target: Actor
+	var damage_type: String
+	var params: Dictionary
+	var id: String
+	var result: Dictionary
 
 class ActorRecord:
+	var id: String
 	var stats := StatBlock.new()
 	var life := ActorLife.new()
 	var lifetime: CombatContext
 	var context: CombatContext
-	var binding: RefCounted
 
 class ContextRecord:
 	var scope: TaskScope
 	var stream_id: String
 	var stream: RandomNumberGenerator
-	# Each live activation owns only its pending occurrences.
 	var activations: Dictionary = {}
 
 var _simulation: WeakRef
@@ -45,6 +63,9 @@ var _events: WeakRef
 var _pipeline: DamagePipeline
 var _actors: Dictionary[Actor, ActorRecord] = {}
 var _contexts: Dictionary[CombatContext, ContextRecord] = {}
+# Only live, unrevoked handles have records. Object IDs are lookup keys, and the
+# weak reference verifies the exact instance without retaining consumed handles.
+var _issued: Dictionary[int, HitRecord] = {}
 var _busy := false
 var _faulted := false
 var _closed := false
@@ -122,6 +143,7 @@ func create_actor(lifetime: CombatContext, definitions: Array[StatDefinition], b
 			if not id.is_empty():
 				actor = Actor.new()
 				actor._id = id
+				record.id = id
 				record.lifetime = lifetime
 				_actors[actor] = record
 	_busy = false
@@ -133,7 +155,7 @@ func read_actor(actor: Actor) -> Dictionary:
 	var record := _actors.get(actor) as ActorRecord
 	if record == null:
 		return {}
-	return {"actor_id": actor.id(), "stats": record.stats.effective_snapshot(),
+	return {"actor_id": record.id, "stats": record.stats.effective_snapshot(),
 		"current_hp": record.life.current_hp(), "max_hp": record.life.max_hp(), "dead": record.life.is_dead()}
 
 
@@ -151,7 +173,6 @@ func bind_actors(context: CombatContext, actors: Array) -> bool:
 		seen[actor] = true
 	for actor: Actor in actors:
 		_actors[actor].context = context
-		_actors[actor].binding = RefCounted.new()
 	return true
 
 
@@ -169,13 +190,11 @@ func unbind_actor(context: CombatContext, actor: Actor) -> bool:
 
 func _unbind(actor: Actor) -> void:
 	var record := _actors[actor]
-	if record.context != null:
-		for pending: Dictionary in _contexts[record.context].activations.values():
-			for hit: Hit in pending.keys():
-				if hit._source == actor or hit._target == actor:
-					pending.erase(hit)
+	for key: int in _issued.keys():
+		var hit := _issued[key]
+		if hit.source == actor or hit.target == actor:
+			_issued.erase(key)
 	record.context = null
-	record.binding = null
 
 
 ## Retire an active identity permanently, releasing any binding.
@@ -194,12 +213,17 @@ func _begin_activation(context: CombatContext) -> RefCounted:
 	if not _writable() or not _live_context(context):
 		return null
 	var token := RefCounted.new()
-	_contexts[context].activations[token] = {}
+	_contexts[context].activations[token] = true
 	return token
 
 
 func _end_activation(context: CombatContext, token: RefCounted) -> bool:
-	return _writable() and _live_context(context) and _contexts[context].activations.erase(token)
+	if not _writable() or not _live_context(context) or not _contexts[context].activations.erase(token):
+		return false
+	for key: int in _issued.keys():
+		if _issued[key].activation == token:
+			_issued.erase(key)
+	return true
 
 
 func _issue(context: CombatContext, token: RefCounted, source: Actor, target: Actor, type: String, params: Dictionary) -> Hit:
@@ -216,33 +240,35 @@ func _issue(context: CombatContext, token: RefCounted, source: Actor, target: Ac
 	if id.is_empty():
 		return null
 	var hit := Hit.new()
-	hit._id = id
-	hit._activation = token
-	hit._source = source
-	hit._target = target
-	hit._source_binding = _actors[source].binding
-	hit._target_binding = _actors[target].binding
-	hit._type = type
-	hit._params = copied
-	_contexts[context].activations[token][hit] = true
+	hit._issuer = weakref(self)
+	var record := HitRecord.new()
+	record.handle = weakref(hit)
+	record.id = id
+	record.activation = token
+	record.source = source
+	record.target = target
+	record.damage_type = type
+	record.params = copied
+	_issued[hit.get_instance_id()] = record
 	return hit
 
 
 func _submit(context: CombatContext, hit: Hit) -> Dictionary:
-	if not _writable() or not _live_context(context) or hit == null or not _contexts[context].activations.has(hit._activation):
+	if not _writable() or not _live_context(context) or hit == null:
 		return _reject("inactive_occurrence")
-	if not _bound(context, hit._source) or not _bound(context, hit._target):
+	var record := _issued.get(hit.get_instance_id()) as HitRecord
+	if record == null or record.handle.get_ref() != hit:
+		return _reject("unknown_occurrence")
+	if not _contexts[context].activations.has(record.activation):
+		return _reject("inactive_occurrence")
+	if not _bound(context, record.source) or not _bound(context, record.target):
 		return _reject("invalid_binding")
-	if _actors[hit._source].binding != hit._source_binding or _actors[hit._target].binding != hit._target_binding:
-		return _reject("expired_binding")
-	if not hit._result.is_empty():
-		var duplicate := hit._result.duplicate(true)
+	if not record.result.is_empty():
+		var duplicate := record.result.duplicate(true)
 		duplicate.status = "DUPLICATE"
 		return duplicate
-	if not _contexts[context].activations[hit._activation].has(hit):
-		return _reject("unknown_occurrence")
 	_busy = true
-	var result := _settle(context, hit)
+	var result := _settle(context, record)
 	_busy = false
 	return result
 
@@ -251,15 +277,15 @@ func _life_reading(life: ActorLife) -> Dictionary:
 	return {"current_hp": life.current_hp(), "max_hp": life.max_hp()}
 
 
-func _settle(context: CombatContext, hit: Hit) -> Dictionary:
-	var source := _actors[hit._source]
-	var target := _actors[hit._target]
+func _settle(context: CombatContext, hit: HitRecord) -> Dictionary:
+	var source := _actors[hit.source]
+	var target := _actors[hit.target]
 	if target.life.is_dead() or source.life.is_dead():
 		return _reject("dead_actor")
 	var record := _contexts[context]
-	var request := {"source_id": hit._source.id(), "target_id": hit._target.id(), "damage_type": hit._type,
+	var request := {"source_id": source.id, "target_id": target.id, "damage_type": hit.damage_type,
 		"source_stats": source.stats.effective_snapshot(), "target_stats": target.stats.effective_snapshot(),
-		"source_life": _life_reading(source.life), "target_life": _life_reading(target.life), "params": hit._params}
+		"source_life": _life_reading(source.life), "target_life": _life_reading(target.life), "params": hit.params}
 	var evaluation := _pipeline._stage(request, _sim().random, record.stream_id)
 	if not evaluation.success:
 		return _reject(evaluation.reason)
@@ -269,19 +295,19 @@ func _settle(context: CombatContext, hit: Hit) -> Dictionary:
 	if not change.success:
 		return _reject(change.reason)
 	record.stream.state = evaluation.next_state
-	record.activations[hit._activation].erase(hit)
-	var payload := {"hit_id": hit._id, "operation_id": hit._id, "damage_type": hit._type,
+	var payload := {"hit_id": hit.id, "operation_id": hit.id, "damage_type": hit.damage_type,
 		"critical": evaluation.critical, "computed_amount": change.computed, "actual_amount": change.actual,
 		"before": change.before, "after": change.after, "max": change.max, "lethal": change.lethal,
-		"dead": target.life.is_dead(), "entity_id": hit._target.id(), "killer_id": hit._source.id() if change.lethal else ""}
+		"dead": target.life.is_dead(), "entity_id": target.id, "killer_id": source.id if change.lethal else ""}
 	var types := [CombatEvents.HIT_RESOLVED]
 	if change.actual > 0:
 		types.append(CombatEvents.DAMAGE_APPLIED)
 	if change.lethal:
 		types.append(CombatEvents.ENTITY_DIED)
-	var result := _deliver(context, hit._source, hit._target, types, payload)
-	hit._result = result.duplicate(true)
-	hit._result.receipts = []
+	var result := _deliver(context, source.id, target.id, types, payload)
+	hit.params.clear()
+	hit.result = result.duplicate(true)
+	hit.result.receipts = []
 	return result
 
 
@@ -302,7 +328,7 @@ func _heal(context: CombatContext, source: Actor, target: Actor, amount: float) 
 		types.append(CombatEvents.HEALTH_RESTORED)
 	var payload := {"operation_id": id, "requested_amount": amount, "actual_amount": change.actual,
 		"before": change.before, "after": change.after, "max": change.max, "dead": false}
-	var result := _deliver(context, source, target, types, payload)
+	var result := _deliver(context, _actors[source].id, _actors[target].id, types, payload)
 	_busy = false
 	return result
 
@@ -332,17 +358,17 @@ func _commit_stats(context: CombatContext, actor: Actor, bases: Dictionary, sour
 		var payload: Dictionary = candidate.life
 		payload.operation_id = id
 		payload.dead = _actors[actor].life.is_dead()
-		return _deliver(context, actor, actor, [CombatEvents.HEALTH_CHANGED], payload)
+		return _deliver(context, _actors[actor].id, _actors[actor].id, [CombatEvents.HEALTH_CHANGED], payload)
 	return {"status": "COMMITTED", "operation_id": id, "receipts": [], "changes": candidate.changes}
 
 
-func _deliver(context: CombatContext, source: Actor, target: Actor, types: Array, payload: Dictionary) -> Dictionary:
+func _deliver(context: CombatContext, source_id: String, target_id: String, types: Array, payload: Dictionary) -> Dictionary:
 	var result := payload.duplicate(true)
 	result.status = "COMMITTED"
 	result.receipts = []
 	result.event_ids = []
 	for type: String in types:
-		var receipt := _sim().events.emit_event_with_receipt(type, source.id(), target.id(), payload)
+		var receipt := _sim().events.emit_event_with_receipt(type, source_id, target_id, payload)
 		if not receipt.is_empty():
 			result.receipts.append(receipt)
 			result.event_ids.append(receipt.event_id)
@@ -394,6 +420,7 @@ func close() -> bool:
 	if _simulation == null or not _safe_retirement():
 		return false
 	_closed = true
+	_issued.clear()
 	for context: CombatContext in _contexts.keys():
 		_retire_context(context)
 	_actors.clear()

@@ -443,3 +443,96 @@ func test_scheduled_owner_submission_and_safe_exit_retirement() -> void:
 	assert_eq(results[0].after, 85.0)
 	assert_eq(results[0].receipts[0].sim_time_ms, 7)
 	assert_eq(runtime.read_actor(target), {})
+
+
+func test_only_exact_issued_hit_can_replay_and_its_inputs_are_fixed() -> void:
+	_setup()
+	var hit := _hit()
+	# Exercise the caller-visible handle itself, in addition to the original input.
+	hit.set("_params", {"x": 900.0, "p": 0.0})
+	var first := context.submit(hit)
+	assert_eq(first.actual_amount, 15.0)
+	var clone := CombatRuntime.Hit.new()
+	for field in hit.get_property_list():
+		if field.usage & PROPERTY_USAGE_SCRIPT_VARIABLE:
+			clone.set(field.name, hit.get(field.name))
+	var before := _state()
+	assert_eq(context.submit(clone).status, "REJECTED")
+	hit.set("_result", {"after": 999.0})
+	var replay := context.submit(hit)
+	assert_eq(replay.status, "DUPLICATE")
+	assert_eq(replay.after, 85.0)
+	assert_eq(replay.receipts, [])
+	assert_eq(_state(), before)
+
+
+func test_actor_ids_survive_handle_writes_before_and_during_publication() -> void:
+	_setup(70, 100)
+	source.set("_id", "wrong_source")
+	sim.events.subscribe("hit_resolved", func(_event: DomainEvent) -> void:
+		target.set("_id", "wrong_target"))
+	var result := context.submit(_hit(75))
+	assert_eq(_types(result), ["hit_resolved", "damage_applied", "entity_died"])
+	for receipt: Dictionary in result.receipts:
+		assert_eq(receipt.source_id, "actor_1")
+		assert_eq(receipt.target_id, "actor_2")
+		assert_eq(receipt.payload.entity_id, "actor_2")
+		assert_eq(receipt.payload.killer_id, "actor_1")
+	assert_eq(source.id(), "actor_1")
+	assert_eq(target.id(), "actor_2")
+	assert_eq(runtime.read_actor(target).actor_id, "actor_2")
+
+
+func _close_and_release_combat(owner: Simulation) -> Array[WeakRef]:
+	owner.random.create_stream("hits", 777)
+	var local := CombatRuntime.attach(owner, _policy, ["physical"])
+	var ctx := local.create_context(owner.clock.root_scope, "hits")
+	var token := ctx.begin_activation()
+	var actor := _actor(local, ctx, 100, 100)
+	assert_true(local.bind_actors(ctx, [actor]))
+	var settled := ctx.issue_hit(token, actor, actor, "physical", {"x": 10, "p": 0})
+	var pending := ctx.issue_hit(token, actor, actor, "physical", {"x": 10, "p": 0})
+	assert_eq(ctx.submit(settled).after, 85.0)
+	var refs: Array[WeakRef] = []
+	for obj in [local, ctx, token, actor, settled, pending]:
+		refs.append(weakref(obj))
+	assert_true(local.close())
+	assert_true(local.close())
+	return refs
+
+
+func test_close_releases_combat_objects_while_simulation_remains_live() -> void:
+	var owner := Simulation.new(12345)
+	var observed := []
+	owner.events.subscribe("*", _observe.bind(observed))
+	var subscriptions := owner.events.get_subscription_count()
+	var refs := _close_and_release_combat(owner)
+	assert_eq(observed.size(), 2)
+	assert_eq(owner.events.get_subscription_count(), subscriptions)
+	assert_eq(owner.clock.root_scope.pending_count(), 0)
+	for ref in refs:
+		assert_null(ref.get_ref())
+	assert_true(owner.events.emit_event("after_close"))
+	assert_eq(observed.size(), 3)
+	owner.dispose()
+
+
+func _release_hit(committed: bool) -> Array[WeakRef]:
+	var hit := _hit()
+	if committed:
+		assert_eq(context.submit(hit).status, "COMMITTED")
+	return [weakref(hit), weakref(runtime._issued[hit.get_instance_id()])]
+
+
+func test_live_activation_releases_abandoned_and_consumed_hit_records() -> void:
+	_setup()
+	var retained := _hit()
+	assert_eq(context.submit(retained).after, 85.0)
+	for committed in [false, true]:
+		var refs := _release_hit(committed)
+		for ref in refs:
+			assert_null(ref.get_ref())
+	assert_eq(context.submit(retained).status, "DUPLICATE")
+	assert_true(runtime.unbind_actor(context, target))
+	assert_true(runtime.bind_actors(context, [target]))
+	assert_eq(context.submit(retained).status, "REJECTED")

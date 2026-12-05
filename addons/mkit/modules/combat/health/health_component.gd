@@ -40,6 +40,8 @@ func get_max_hp() -> float:
 
 
 ## Apply the unmodified, non-evaded result issued by CombatService for this target.
+## The receiver must be the live component used for the target's life snapshot with the
+## same entity and scene owner.
 ## Invalid results leave HP, RNG and events unchanged.
 func apply_damage(result: DamageResult) -> void:
 	if dead or result == null or not CombatService._accept_scene_result(result, self):

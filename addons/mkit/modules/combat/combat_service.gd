@@ -24,10 +24,7 @@ static func _make_scene_result_operations() -> Dictionary:
 	var issued: Dictionary[int, Dictionary] = {}
 	var operations := {
 		"resolve": func(service: CombatService, request: DamageRequest) -> DamageResult:
-			var result := _calculate_scene(service, request)
-			if result.success and not result.was_evaded:
-				issued[result.get_instance_id()] = ValueSnapshot.copy_dictionary(_scene_values(result))
-			return result,
+			return _calculate_scene(service, request, issued),
 		"accept": func(result: DamageResult, health: HealthComponent) -> bool:
 			var id := result.get_instance_id()
 			if not issued.has(id):
@@ -37,17 +34,31 @@ static func _make_scene_result_operations() -> Dictionary:
 			if EntityContract.get_component(result.target, "HealthComponent") != health:
 				return false
 			var snapshot := issued[id]
-			if not ValueSnapshot._matches_dictionary(_scene_values(result), snapshot):
+			if _scene_health_binding(result.target, health) != snapshot["binding"]:
+				return false
+			var values: Dictionary = snapshot["values"]
+			if not ValueSnapshot._matches_dictionary(_scene_values(result), values):
 				return false
 			# Lethality is set by the application, after validating the caller's fields.
 			result.was_lethal = health.current_hp <= result.final_amount
-			snapshot["lethal"] = result.was_lethal
+			values["lethal"] = result.was_lethal
 			return true,
 		"forget": func(id: int) -> void:
 			issued.erase(id),
 	}
 	operations.make_read_only()
 	return operations
+
+
+static func _scene_health_binding(target: Node, health: HealthComponent) -> Dictionary:
+	if not EntityContract.is_live_node(target) or not EntityContract.is_live_node(health):
+		return {}
+	var entity := EntityContract.resolve_entity_root(target)
+	return {
+		"health_id": health.get_instance_id(),
+		"entity_id": entity.get_instance_id(),
+		"owner_id": health.owner.get_instance_id() if health.owner != null else 0,
+	}
 
 
 static func _scene_values(result: DamageResult) -> Dictionary:
@@ -77,13 +88,15 @@ func _init(pipeline: DamagePipeline = null, random: RandomStreams = null, stream
 ## Snapshot scene stats and life, then resolve through the injected policy.
 ## Policies for this adapter may report evasion using the boolean trace key "evaded".
 ## Existing on-hit status rolls use the same explicitly configured stream after a successful
-## non-evaded calculation. Pass the original, unmodified result to the target's HealthComponent
-## to apply damage and publish scene events.
+## non-evaded calculation. Only the live HealthComponent used for the target's life snapshot
+## can apply the original, unmodified result, while its entity and scene owner still match.
 func resolve(request: DamageRequest) -> DamageResult:
 	return _scene_results["resolve"].call(self, request)
 
 
-static func _calculate_scene(service: CombatService, request: DamageRequest) -> DamageResult:
+static func _calculate_scene(
+	service: CombatService, request: DamageRequest, issued: Dictionary[int, Dictionary]
+) -> DamageResult:
 	var result := DamageResult.new()
 	if service._resolving:
 		return _reject(result, "evaluation_in_progress")
@@ -106,14 +119,17 @@ static func _calculate_scene(service: CombatService, request: DamageRequest) -> 
 	if statuses == null:
 		return _reject(result, "invalid_on_hit_status")
 
+	var source_health := EntityContract.get_component(request.source, "HealthComponent") as HealthComponent
+	var target_health := EntityContract.get_component(request.target, "HealthComponent") as HealthComponent
+	var target_binding := _scene_health_binding(request.target, target_health)
 	var hit := {
 		"source_id": str(request.source.get_instance_id()),
 		"target_id": str(request.target.get_instance_id()),
 		"damage_type": request.damage_type,
 		"source_stats": source_stats["values"],
 		"target_stats": target_stats["values"],
-		"source_life": _life(request.source),
-		"target_life": _life(request.target),
+		"source_life": _life(source_health),
+		"target_life": _life(target_health),
 		"params": {
 			"base_amount": request.base_amount,
 			"element_type": request.element_type,
@@ -135,6 +151,11 @@ static func _calculate_scene(service: CombatService, request: DamageRequest) -> 
 	result.was_evaded = is_same(result.trace.get("evaded"), true)
 	if not result.was_evaded and not statuses.is_empty():
 		_resolve_statuses(statuses, result, service._random.stream(service._stream_id))
+	if not result.was_evaded and not target_binding.is_empty():
+		issued[result.get_instance_id()] = {
+			"binding": target_binding,
+			"values": ValueSnapshot.copy_dictionary(_scene_values(result)),
+		}
 	return result
 
 
@@ -176,8 +197,7 @@ static func _stats(entity: Node) -> Dictionary:
 	return stats.effective_snapshot()
 
 
-static func _life(entity: Node) -> Dictionary:
-	var health := EntityContract.get_component(entity, "HealthComponent") as HealthComponent
+static func _life(health: HealthComponent) -> Dictionary:
 	if health == null:
 		return {}
 	return {"current_hp": health.current_hp, "max_hp": health.get_max_hp()}

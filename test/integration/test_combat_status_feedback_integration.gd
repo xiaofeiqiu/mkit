@@ -323,6 +323,80 @@ func test_scene_health_rejects_forged_and_modified_damage_results() -> void:
 	random.close()
 
 
+func test_scene_health_rejects_stale_target_bindings(
+	change = use_parameters(["replace_health", "move_target", "move_both", "change_owner", "queue_health", "queue_target"])
+) -> void:
+	_boot_with_database(_make_database(null))
+	var events := Mkit.events()
+	var source := _make_entity("Source", "entity.int.source", "player", false, false, false)
+	var target := _make_entity("Target", "entity.int.target", "enemy", false, false, false)
+	var other := _make_entity("Other", "entity.int.other", "enemy", false, false, false)
+	var health := target.get_component("HealthComponent") as HealthComponent
+	var other_health := other.get_component("HealthComponent") as HealthComponent
+	other_health.current_hp = 60.0
+	var hit_node := Node.new()
+	target.add_child(hit_node)
+	var random := RandomStreams.new(12345)
+	var stream := random.create_stream("scene_damage", 777)
+	var policy := func(hit: Dictionary, draw: Callable) -> Dictionary:
+		return {
+			"success": true,
+			"computed_amount": hit.target_life.current_hp / 4.0,
+			"critical": draw.call() < 0.5,
+		}
+	var combat := CombatService.new(DamagePipeline.new(policy, ["physical"]), random, "scene_damage")
+	var request := DamageRequest.new()
+	request.source = source
+	request.target = hit_node
+	request.on_hit_statuses = [{"status_id": STATUS_ID, "chance": 1.0}]
+	var initial_state := stream.state
+	var result := combat.resolve(request)
+	assert_true(result.success)
+	assert_eq(result.final_amount, 10.0, "damage used the original component's HP")
+	assert_ne(stream.state, initial_state)
+
+	var receiver := health
+	match change:
+		"replace_health":
+			health.name = "OldHealthComponent"
+			receiver = IntTestHelpers.add_health_component(target, 60.0)
+			receiver.owner = target
+		"move_target":
+			hit_node.reparent(other)
+			receiver = other_health
+		"move_both":
+			hit_node.reparent(other)
+			other_health.name = "OldHealthComponent"
+			health.reparent(other.get_node("Components"))
+			health.owner = other
+		"change_owner":
+			health.owner = health.get_parent()
+		"queue_health":
+			health.queue_free()
+		"queue_target":
+			hit_node.queue_free()
+	assert_same(EntityContract.get_component(hit_node, "HealthComponent"), receiver)
+
+	watch_signals(receiver)
+	watch_signals(events)
+	var receiver_hp := receiver.current_hp
+	var resolved_state := stream.state
+	var event_count := events.recent_events.size()
+	receiver.apply_damage(result)
+	assert_eq(receiver.current_hp, receiver_hp)
+	assert_eq(health.current_hp, 40.0)
+	assert_eq(other_health.current_hp, 60.0)
+	for entity in [target, other]:
+		var status := entity.get_controller("StatusEffectController") as StatusEffectController
+		assert_false(status.has_status(STATUS_ID))
+	assert_eq(stream.state, resolved_state, "rejected application keeps the post-calculation cursor")
+	assert_eq(events.recent_events.size(), event_count)
+	assert_signal_not_emitted(events, "domain_event_emitted")
+	assert_signal_not_emitted(receiver, "damaged")
+	assert_signal_not_emitted(receiver, "health_changed")
+	random.close()
+
+
 func _boot_with_database(database: ResourceDatabase) -> GameBootstrap:
 	var bootstrap := IntTestHelpers.make_bootstrap(["combat", "quest"])  # QuestService turns entity_died into enemy_killed
 	bootstrap.resource_databases = [database]

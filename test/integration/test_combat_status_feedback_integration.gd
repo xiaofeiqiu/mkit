@@ -99,7 +99,12 @@ func test_tc_int_cmb_01_hitbox_damage_status_and_feedback_event() -> void:
 
 	assert_eq(health.current_hp, 26.0)
 	assert_signal_emitted(health, "damaged")
-	assert_not_null(DomainEventAsserts.last_event(events, "damage_applied"))
+	var damage_event := DomainEventAsserts.last_event(events, CombatEvents.DAMAGE_APPLIED)
+	assert_not_null(damage_event)
+	if damage_event != null:
+		assert_eq(damage_event.payload.get("success"), true)
+		assert_eq(damage_event.payload.get("reason"), "")
+		assert_false(damage_event.payload.has("blocked"))
 	assert_signal_emitted_with_parameters(status, "status_applied", [STATUS_ID, 1])
 	assert_true(status.has_status(STATUS_ID))
 	assert_eq(target_stats.get_stat_value("defense"), 0.0)

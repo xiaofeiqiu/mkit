@@ -9,7 +9,11 @@ const DAMAGE_APPLIED := "damage_applied"
 const ENTITY_DIED := "entity_died"
 
 
-## 执行 `damage_applied` API；读取当前运行时状态，并通过返回值、signal 或事件报告结果。
+## Build the scene damage_applied event. Its payload contains base_amount, final_amount,
+## damage_type, element_type, critical, evaded, success, reason, lethal,
+## applied_status_effects, trace, and the original DamageResult as result.
+## HealthComponent publishes this event after applying an accepted, non-evaded result.
+## A null result builds an event with empty IDs and payload.
 static func damage_applied(result: DamageResult) -> DomainEvent:
 	var data: Dictionary = {}
 	var source_id := ""

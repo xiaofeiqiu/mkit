@@ -82,11 +82,42 @@ func test_tc_me_15_loot_dropped_payload() -> void:
 	assert_eq(de.payload.get("drop"), drop)
 
 
-func test_tc_me_07_damage_applied_carries_result() -> void:
+func test_tc_me_07_damage_applied_carries_scene_payload() -> void:
+	var source := _make_entity("player_01", "entity.player", "player", ["hero"])
+	var target := _make_entity("enemy_01", "entity.enemy", "enemy", ["beast"])
+	add_child_autofree(source)
+	add_child_autofree(target)
 	var result := DamageResult.new()
+	result.source = source
+	result.target = target
+	result.base_amount = 12.0
+	result.final_amount = 24.0
+	result.damage_type = "magical"
+	result.element_type = "fire"
+	result.was_critical = true
+	result.success = true
+	result.was_lethal = true
+	result.applied_status_effects.append("burn")
+	result.trace = {"after_crit": 24.0}
+
 	var de := CombatEvents.damage_applied(result)
 	assert_eq(de.event_type, CombatEvents.DAMAGE_APPLIED)
-	assert_eq(de.payload.get("result"), result)
+	assert_eq(de.source_id, "player_01")
+	assert_eq(de.target_id, "enemy_01")
+	assert_eq(de.payload, {
+		"base_amount": 12.0,
+		"final_amount": 24.0,
+		"damage_type": "magical",
+		"element_type": "fire",
+		"critical": true,
+		"evaded": false,
+		"success": true,
+		"reason": "",
+		"lethal": true,
+		"applied_status_effects": ["burn"],
+		"trace": {"after_crit": 24.0},
+		"result": result,
+	})
 
 
 func test_tc_me_08_quest_accepted_payload() -> void:

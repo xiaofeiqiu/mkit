@@ -8,7 +8,7 @@
 
 | 事件目录 / 来源 | event_type | source_id | target_id | payload keys |
 | --- | --- | --- | --- | --- |
-| `CombatEvents.DAMAGE_APPLIED` | `damage_applied` | 伤害来源实体 id | 受击目标实体 id | `base_amount`, `final_amount`, `damage_type`, `element_type`, `critical`, `evaded`, `blocked`, `lethal`, `applied_status_effects`, `trace`, `result` |
+| `CombatEvents.DAMAGE_APPLIED` | `damage_applied` | 伤害来源实体 id | 受击目标实体 id | `base_amount`, `final_amount`, `damage_type`, `element_type`, `critical`, `evaded`, `success`, `reason`, `lethal`, `applied_status_effects`, `trace`, `result` |
 | `CombatEvents.ENTITY_DIED` | `entity_died` | 死亡实体 id | none | `entity_id`, `entity_ref`, `killer_id`, `killer_ref`, `tags`, `faction`, `definition_id`, `killer_tags`, `killer_faction`, `killer_definition_id` |
 | `DialogueEvents.DIALOGUE_STARTED` | `dialogue_started` | 对话 id | none | `dialogue_id` |
 | `DialogueEvents.DIALOGUE_ENDED` | `dialogue_ended` | 对话 id | none | `dialogue_id` |
@@ -29,6 +29,8 @@
 | `WorldService` zone entry event | `zone_entered` | 当前 zone id | none | `zone_id` |
 | `WorldEvents.RUN_STARTED` | `run_started` | run id | none | `seed` |
 | `WorldEvents.RUN_FINISHED` | `run_finished` | run id | none | `result` |
+
+场景中的 `HealthComponent` 在应用成功且未闪避的伤害结果后，通过应用事件服务发布 `damage_applied`。常规场景发布的 `success` 为 `true`，`reason` 为空字符串。伤害计算被拒绝时，调用方从 `DamageResult.reason` 读取原因。原有 `blocked` 字段随旧伤害管线移除。`result` 为场景 `DamageResult` 引用。
 
 ## 使用边界
 

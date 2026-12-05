@@ -36,7 +36,7 @@ var status_applications: Array[Dictionary] = []
 var trace: Dictionary = {}
 
 
-## 导出面向调试显示的 Dictionary；不会改变运行时状态。
+## Export the result fields for debugging and the scene damage_applied event payload.
 func to_debug_dict() -> Dictionary:
 	return {
 		"base_amount": base_amount,

@@ -18,6 +18,14 @@ func read_actor(actor: CombatRuntime.Actor) -> Dictionary:
 	return runtime.read_actor(actor)
 
 
+## Listen on the simulation bus until this context retires. Accepts the EventBus
+## event type or wildcard and a single-event listener. A closed scope stops delivery
+## immediately, including before the owner completes exceptional cleanup.
+func subscribe(event_type: String, listener: Callable) -> bool:
+	var runtime := _runtime()
+	return runtime != null and runtime._subscribe(self, event_type, listener)
+
+
 ## Start an occurrence producer lifetime. Retiring it invalidates its hits and retries.
 func begin_activation() -> RefCounted:
 	var runtime := _runtime()

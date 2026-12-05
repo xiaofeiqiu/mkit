@@ -39,4 +39,4 @@
 
 ## 当前独立设计
 
-- [Simulation Combat Contracts](simulation-combat-contracts.md) — Petbound WS1-M01-S01 上游设计，已通过独立设计评审并随 [PR #22](https://github.com/xiaofeiqiu/mkit/pull/22) 合入。S02 属性查询已随 [PR #23](https://github.com/xiaofeiqiu/mkit/pull/23) 交付。S03 的无节点计算与场景接入见 [Damage Resolution](../pipeline.md#p1-7damage-resolution)。S04 的 ActorLife 与场景生命接入见 [生命和属性](../cookbook/03_health_and_stats.md)。S05 的实例战斗身份、命中消费与回执见 [实例战斗事实](../event_payloads.md#simulation-实例战斗事实)。S06 的父作用域退休与跨驱动集成仍见本设计。
+- [Simulation Combat Contracts](simulation-combat-contracts.md) — Petbound WS1-M01-S01 上游设计，已通过独立设计评审并随 [PR #22](https://github.com/xiaofeiqiu/mkit/pull/22) 合入。S02 属性查询已随 [PR #23](https://github.com/xiaofeiqiu/mkit/pull/23) 交付。S03 的无节点计算与场景接入见 [Damage Resolution](../pipeline.md#p1-7damage-resolution)。S04 的 ActorLife 与场景生命接入见 [生命和属性](../cookbook/03_health_and_stats.md)。S05 的实例战斗身份、命中消费与回执见 [实例战斗事实](../event_payloads.md#simulation-实例战斗事实)。S06 的上游父作用域退休与订阅清理见 [Architecture](../architecture.md)。项目层跨驱动联合验收由下游故事完成。

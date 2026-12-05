@@ -51,11 +51,22 @@ class ActorRecord:
 	var lifetime: CombatContext
 	var context: CombatContext
 
+class Observer:
+	var context: CombatContext
+	var listener: Callable
+	var types: Array[String] = []
+
+	func _forward(event: DomainEvent) -> void:
+		var runtime := context._runtime()
+		if runtime != null and runtime._live_context(context) and listener.is_valid():
+			listener.call(event)
+
 class ContextRecord:
 	var scope: TaskScope
 	var stream_id: String
 	var stream: RandomNumberGenerator
 	var activations: Dictionary = {}
+	var observers: Dictionary[Callable, Observer] = {}
 
 var _simulation: WeakRef
 var _clock: WeakRef
@@ -206,6 +217,26 @@ func retire_actor(actor: Actor) -> bool:
 		return false
 	_unbind(actor)
 	_actors.erase(actor)
+	return true
+
+
+func _subscribe(context: CombatContext, event_type: String, listener: Callable) -> bool:
+	if not _writable() or not _live_context(context) or event_type.is_empty():
+		return false
+	if not listener.is_valid() or listener.get_argument_count() != 1:
+		return false
+	var observers := _contexts[context].observers
+	var observer := observers.get(listener) as Observer
+	if observer == null:
+		observer = Observer.new()
+		# Reuse the same callback across precise and wildcard registrations so
+		# EventBus delivers only once. Each context owns its own registration.
+		observer.context = context
+		observer.listener = listener
+		observers[listener] = observer
+	if not observer.types.has(event_type):
+		_sim().events.subscribe(event_type, observer._forward)
+		observer.types.append(event_type)
 	return true
 
 
@@ -391,26 +422,52 @@ func _safe_retirement() -> bool:
 		clock == null or not clock.is_advancing() or clock.is_completing())
 
 
+## At a safe boundary retire contexts beneath this live simulation scope in creation
+## order. Leaves the parent and unrelated tasks active for their owner to cancel.
+## After raw cancellation, retire affected contexts individually or close the runtime.
+func retire_scope_contexts(parent: TaskScope) -> bool:
+	if not _safe_retirement() or not _live() or not _sim().clock.owns_active_scope(parent):
+		return false
+	_busy = true
+	var retiring: Array[CombatContext] = []
+	for context: CombatContext in _contexts:
+		if _sim().clock.owns_active_scope(_contexts[context].scope, parent):
+			retiring.append(context)
+	for context in retiring:
+		_retire_context(context)
+	_busy = false
+	return true
+
+
 ## At a safe boundary revoke this context, retire its actors and unbind survivors.
 func retire_context(context: CombatContext) -> bool:
 	if not _safe_retirement() or not _contexts.has(context):
 		return false
+	_busy = true
 	_retire_context(context)
+	_busy = false
 	return true
 
 
 func _retire_context(context: CombatContext) -> void:
 	var record := _contexts[context]
+	_contexts.erase(context)
+	context._owner = null
+	var events := _events.get_ref() as EventBus
+	if events != null and not events.is_closed:
+		for observer: Observer in record.observers.values():
+			for type in observer.types:
+				events.unsubscribe(type, observer._forward)
+	record.observers.clear()
 	record.activations.clear()
 	for actor: Actor in _actors.keys():
 		if _actors[actor].context == context:
 			_unbind(actor)
 		if _actors[actor].lifetime == context:
 			_actors.erase(actor)
+	record.stream = null
 	if not record.scope.is_closed:
 		record.scope.cancel()
-	_contexts.erase(context)
-	context._owner = null
 
 
 ## Irreversibly release owned combat state at a safe boundary. Leaves the domain claimed.

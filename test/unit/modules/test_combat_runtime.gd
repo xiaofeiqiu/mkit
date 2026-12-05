@@ -235,6 +235,8 @@ func test_mk_ac06_one_guard_for_policy_and_first_fact() -> void:
 		assert_false(other.end_activation(token))
 		assert_eq(other.heal(bound, bound, 100).status, "REJECTED")
 		assert_eq(other.apply_stats(bound, {"capacity": 3}, {}).status, "REJECTED")
+		assert_false(other.subscribe("*", _observe.bind([])))
+		assert_false(runtime.retire_scope_contexts(sim.clock.root_scope))
 		assert_false(runtime.retire_context(other))
 		assert_false(runtime.close())
 		assert_eq(_state(), before)
@@ -368,6 +370,8 @@ func test_mk_ac06_creation_and_exhaustion_gates() -> void:
 	assert_not_null(runtime)
 	assert_null(CombatRuntime.attach(sim, _policy, ["physical"]))
 	var other := Simulation.new(1)
+	assert_false(runtime.retire_scope_contexts(other.clock.root_scope))
+	assert_false(runtime.retire_scope_contexts(TaskScope.new(sim.clock)))
 	assert_null(runtime.create_context(other.clock.root_scope, "hits"))
 	assert_null(runtime.create_context(TaskScope.new(sim.clock), "hits"))
 	assert_null(runtime.create_context(sim.clock.root_scope, "missing"))
@@ -536,3 +540,221 @@ func test_live_activation_releases_abandoned_and_consumed_hit_records() -> void:
 	assert_true(runtime.unbind_actor(context, target))
 	assert_true(runtime.bind_actors(context, [target]))
 	assert_eq(context.submit(retained).status, "REJECTED")
+
+
+func test_mk_ac06_paused_retirement_releases_only_owned_work(mode = use_parameters([
+		"child", "subtree", "raw_child", "raw_parent", "close"])) -> void:
+	_setup()
+	# The setup context and this game task live outside the game parent.
+	var root := sim.clock.root_scope
+	var outside := sim.clock.after(50, func(): pass, root)
+	var parent := root.child()
+	var a := runtime.create_context(parent, "hits")
+	var b := runtime.create_context(parent.child(), "hits")
+	var persistent := _actor(runtime, null, 100, 100)
+	var local_a := _actor(runtime, a, 100, 100)
+	var local_b := _actor(runtime, b, 100, 100)
+	var spare := _actor(runtime, null, 100, 100)
+	assert_true(runtime.bind_actors(a, [persistent, local_a]))
+	assert_true(runtime.bind_actors(b, [local_b]))
+	var token := a.begin_activation()
+	var old := a.issue_hit(token, persistent, local_a, "physical", {"x": 10, "p": 0})
+	var b_hit := b.issue_hit(b.begin_activation(), local_b, local_b, "physical", {"x": 10, "p": 0})
+	var log := []
+	var observer := _observe.bind(log)
+	sim.events.subscribe("probe", observer)
+	for ctx in [a, b]:
+		assert_true(ctx.subscribe("probe", observer))
+		assert_true(ctx.subscribe("probe", observer))
+		assert_true(ctx.subscribe("*", observer))
+	assert_eq(sim.events.get_subscription_count(), 5)
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(log.size(), 3)
+	# White-box fault injection and real clock tasks on the runtime's private scopes.
+	var a_scope := runtime._contexts[a].scope
+	var a_task := sim.clock.after(1, func(): pass, a_scope)
+	var b_task := sim.clock.after(1, func(): pass, runtime._contexts[b].scope)
+	assert_eq(parent.pending_count(), 2)
+	var counters := sim.ids.to_save_data()
+	var rng := sim.random.to_save_data()
+	sim.clock.pause(&"menu")
+	var both: bool = mode in ["subtree", "raw_parent", "close"]
+	match mode:
+		"child":
+			assert_true(runtime.retire_context(a))
+		"subtree":
+			assert_true(runtime.retire_scope_contexts(parent))
+			assert_false(parent.is_closed)
+			assert_eq(parent.pending_count(), 0)
+			parent.cancel()
+		"close":
+			assert_true(runtime.close())
+			assert_true(runtime.close())
+		_:
+			if both:
+				parent.cancel()
+			else:
+				a_scope.cancel()
+			assert_null(a.begin_activation())
+			assert_eq(a.submit(old).status, "REJECTED")
+			assert_false(a.subscribe("x", observer))
+			assert_true(sim.events.emit_event("probe"))
+			assert_eq(log.size(), 4 if both else 5)
+			counters = sim.ids.to_save_data()
+			assert_true(runtime.retire_context(a))
+			if both:
+				assert_true(runtime.retire_context(b))
+	assert_eq(sim.clock.now_ms, 0)
+	assert_eq(sim.ids.to_save_data(), counters)
+	assert_eq(sim.random.to_save_data(), rng)
+	assert_false(a_task.is_pending())
+	assert_eq(b_task.is_pending(), not both)
+	assert_eq(root.pending_count(), 1 if both else 2)
+	assert_true(outside.is_pending())
+	assert_null(a.begin_activation())
+	assert_eq(a.submit(old).status, "REJECTED")
+	assert_eq(runtime.read_actor(local_a), {})
+	assert_eq(sim.events.get_subscription_count(), 1 if both else 3)
+	var count := log.size()
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(log.size() - count, 1 if both else 2)
+	assert_eq(b.submit(b_hit).status, "REJECTED" if both else "COMMITTED")
+	if mode == "close":
+		assert_eq(runtime.read_actor(spare), {})
+		assert_eq(runtime.read_actor(persistent), {})
+		assert_eq(runtime.read_actor(source), {})
+		assert_null(CombatRuntime.attach(sim, _policy, ["physical"]))
+		var clock := sim.clock
+		var events := sim.events
+		var ids := sim.ids
+		var random := sim.random
+		assert_false(random.is_closed)
+		assert_false(ids.is_closed)
+		sim.dispose()
+		assert_true(clock.is_closed and events.is_closed and ids.is_closed and random.is_closed)
+	else:
+		assert_true(runtime.bind_actors(context, [persistent]))
+		assert_eq(context.submit(_hit()).after, 85.0)
+		var pending := context.issue_hit(activation, persistent, source, "physical", {"x": 10, "p": 0})
+		assert_true(runtime.retire_actor(persistent))
+		assert_eq(context.submit(pending).status, "REJECTED")
+		assert_false(runtime.bind_actors(context, [persistent]))
+		assert_eq(runtime.read_actor(spare).current_hp, 100.0)
+
+
+func test_mk_ac06_faulted_owner_cleanup(mode = use_parameters(["dispose", "bus", "clock", "ids", "random"])) -> void:
+	_setup()
+	var bus := sim.events
+	var log := []
+	assert_true(context.subscribe("*", _observe.bind(log)))
+	var task := sim.clock.after(5, func(): pass, runtime._contexts[context].scope)
+	var hit := _hit()
+	match mode:
+		"dispose": sim.dispose()
+		"bus": bus.close()
+		"clock": sim.clock._close()
+		"ids": sim.ids.close()
+		"random": sim.random.close()
+	if mode == "random":
+		assert_true(bus.emit_event("probe"))
+	assert_true(log.is_empty())
+	assert_eq(context.submit(hit).status, "REJECTED")
+	assert_true(runtime.close())
+	assert_false(task.is_pending())
+	assert_eq(bus.get_subscription_count(), 0)
+	assert_eq(runtime.read_actor(target), {})
+
+
+func _isolated_hit(dispose_peer: bool) -> Dictionary:
+	var independent := Simulation.new(12345)
+	independent.random.create_stream("hits", 777)
+	var owner := CombatRuntime.attach(independent, _policy, ["physical"])
+	var ctx := owner.create_context(independent.clock.root_scope, "hits")
+	var attacker := _actor(owner, ctx, 100, 100)
+	var defender := _actor(owner, ctx, 100, 100)
+	assert_true(owner.bind_actors(ctx, [attacker, defender]))
+	var hit := ctx.issue_hit(ctx.begin_activation(), attacker, defender, "physical", {"x": 10, "p": 0.5})
+	var observed := []
+	assert_true(ctx.subscribe("*", _observe.bind(observed)))
+	if dispose_peer:
+		_setup(70, 100)
+		var peer_log := []
+		assert_true(context.subscribe("hit_resolved", func(e: DomainEvent):
+			_observe(e, peer_log)
+			sim.dispose()
+			assert_false(runtime.close())))
+		var result := context.submit(_hit(75))
+		assert_eq(result.status, "ACCEPTED_FAILED")
+		assert_eq(_types(result), ["hit_resolved"])
+		assert_eq(result.receipts, peer_log)
+		assert_true(runtime.close())
+		assert_true(observed.is_empty())
+	var settled := ctx.submit(hit)
+	assert_eq(settled.status, "COMMITTED")
+	assert_eq(observed, settled.receipts)
+	var snapshot := {"result": settled, "actor": ctx.read_actor(defender),
+		"ids": independent.ids.to_save_data(), "rng": independent.random.to_save_data()}
+	assert_true(owner.close())
+	independent.dispose()
+	return snapshot
+
+
+func test_mk_ac06_independent_simulation_matches_standalone_after_peer_disposal() -> void:
+	var standalone := _isolated_hit(false)
+	assert_eq(_isolated_hit(true), standalone)
+
+
+func _run_timeline(parts: Array, observe: bool) -> Dictionary:
+	_setup()
+	sim.events.max_recent_events = 0
+	var log := []
+	var observed := []
+	var hp := []
+	if observe:
+		assert_true(context.subscribe("*", _observe.bind(observed)))
+	for due: int in [0, 10, 20]:
+		sim.clock.at(due, func():
+			var result: Dictionary
+			if due == 10:
+				result = context.heal(source, target, 10)
+			else:
+				result = context.submit(_hit(10 if due == 0 else 95))
+			assert_eq(result.status, "COMMITTED")
+			log.append_array(result.receipts)
+			hp.append(context.read_actor(target).current_hp))
+	var rng := sim.random.to_save_data()
+	sim.clock.pause(&"menu")
+	sim.clock.pause(&"dialog")
+	for reason: StringName in [&"menu", &"dialog"]:
+		assert_eq(sim.clock.advance(30), 0)
+		assert_eq(sim.clock.now_ms, 0)
+		assert_eq(sim.clock.root_scope.pending_count(), 3)
+		assert_eq(sim.random.to_save_data(), rng)
+		assert_true(log.is_empty())
+		sim.clock.resume(reason)
+	for part: int in parts:
+		assert_eq(sim.clock.advance(part), part)
+	assert_eq(sim.clock.now_ms, 30)
+	assert_eq(sim.clock.root_scope.pending_count(), 0)
+	assert_eq(hp, [85.0, 95.0, 0.0])
+	assert_true(context.read_actor(target).dead)
+	assert_eq(_types({"receipts": log}), ["hit_resolved", "damage_applied", "heal_resolved",
+		"health_restored", "hit_resolved", "damage_applied", "entity_died"])
+	for i in log.size():
+		assert_eq(log[i].event_id, "event_%d" % (i + 1))
+		assert_eq(log[i].sim_time_ms, [0, 0, 10, 10, 20, 20, 20][i])
+	assert_eq(log.back().payload.actual_amount, 95.0)
+	assert_eq(sim.random.to_save_data(), rng)
+	if observe:
+		assert_eq(observed, log)
+	var snapshot := {"log": log, "hp": hp, "rng": rng, "ids": sim.ids.to_save_data()}
+	assert_true(runtime.close())
+	sim.dispose()
+	return snapshot
+
+
+func test_mk_ac07_equivalent_time_partitions_and_observation() -> void:
+	var control := _run_timeline([30], false)
+	for parts: Array in [[30], [10, 10, 10], [7, 23]]:
+		for observe in [false, true]:
+			assert_eq(_run_timeline(parts, observe), control)

@@ -293,17 +293,20 @@ func _invalid_handle(reason: String) -> TaskHandle:
 	return TaskHandle.new()
 
 
-## True only for a registered live scope in this clock’s actual scope tree.
-func owns_active_scope(scope: TaskScope) -> bool:
+## True for a registered live scope in this clock’s tree. If within is supplied,
+## it must be that scope or one of its actual ancestors.
+func owns_active_scope(scope: TaskScope, within: TaskScope = null) -> bool:
 	if scope == null or scope._closed or scope._clock() != self:
 		return false
 	var cursor := scope
+	var inside := within == null or cursor == within
 	while cursor != _root_scope:
 		var parent := cursor._parent()
 		if parent == null or parent._closed or not parent._children.has(cursor):
 			return false
 		cursor = parent
-	return not cursor._closed
+		inside = inside or cursor == within
+	return inside and not cursor._closed
 
 
 func _create_child(parent: TaskScope) -> TaskScope:

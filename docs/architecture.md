@@ -8,6 +8,8 @@ Mkit 的当前分层模型、依赖规则、ServiceRegistry 服务边界、实�
 
 `StatBlock` 是无 Node 的唯一属性计算和可变来源权威；`StatDefinition` 在初始化时 copy-in 声明必需/可省略属性及合法域，`StatModifier` 提供有稳定身份的来源数据。查询只返回值；有效值缓存随已验证批次一次提交，未知属性拒绝，无全局服务或游戏专属属性规则。Node `StatsComponent` 仅组合/委托同一个 StatBlock，场景配置及保存 baseline 不作为另一份运行时权威。装备、状态、奖励各自选择稳定来源并提交完整来源批次；框架不按 modifier id 跨来源删除或实现状态时钟。ActorLife 持有当前 HP，向同一个 StatBlock 查询上限。属性批次在发布前原子提交上限和 HP，死亡由 HP 为零确定。HealthComponent 采用 KEEP_CURRENT；无 StatsComponent 的独立场景节点使用上限 100。Simulation owner 通过 CombatRuntime.attach 绑定唯一实例，显式创建 context、Actor 与 activation。Runtime 私有持有 StatBlock 与 ActorLife，在统一写入门禁内结算，首条领域事实发布前已提交 HP、死亡与 RNG。调用方在命令返回时按顺序接收 receipts；ACCEPTED_FAILED 仅交付实际接受的前缀，随后由 owner 安全关闭。
 
+CombatContext.subscribe 将 Simulation EventBus 的订阅寿命绑定到 context。owner 交付最后一批 receipts 后，可在安全边界调用 retire_context，或先调用 retire_scope_contexts(parent) 同步退休活动子树中的 context，再取消自己的 parent。暂停期间无需推进时钟。Runtime 自动退休 context-scoped Actor；runtime-scoped Actor 保留原身份与 HP，可换绑或显式退休。若意外裸取消 Scope，旧回调立即停止交付，由 owner 在安全交接逐个 retire_context 清理。整个 Simulation 或核心容器故障时调用 Runtime.close；正常顺序为先 Runtime.close，再 Simulation.dispose。
+
 ## 当前层模型
 
 ```mermaid

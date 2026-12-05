@@ -29,7 +29,9 @@ static func _make_scene_result_operations() -> Dictionary:
 			var id := result.get_instance_id()
 			if not issued.has(id):
 				return false
-			if not is_instance_valid(result.source) or not is_instance_valid(result.target):
+			if not is_instance_valid(result.source):
+				return false
+			if not EntityContract.is_live_node(result.target) or not EntityContract.is_live_node(health):
 				return false
 			if EntityContract.get_component(result.target, "HealthComponent") != health:
 				return false
@@ -51,8 +53,6 @@ static func _make_scene_result_operations() -> Dictionary:
 
 
 static func _scene_health_binding(target: Node, health: HealthComponent) -> Dictionary:
-	if not EntityContract.is_live_node(target) or not EntityContract.is_live_node(health):
-		return {}
 	var entity := EntityContract.resolve_entity_root(target)
 	return {
 		"health_id": health.get_instance_id(),
@@ -86,6 +86,8 @@ func _init(pipeline: DamagePipeline = null, random: RandomStreams = null, stream
 
 
 ## Snapshot scene stats and life, then resolve through the injected policy.
+## A target or attached target HealthComponent outside the scene tree or queued for
+## deletion (including an ancestor queued for deletion) is rejected before any rolls.
 ## Policies for this adapter may report evasion using the boolean trace key "evaded".
 ## Existing on-hit status rolls use the same explicitly configured stream after a successful
 ## non-evaded calculation. Only the live HealthComponent used for the target's life snapshot
@@ -102,8 +104,15 @@ static func _calculate_scene(
 		return _reject(result, "evaluation_in_progress")
 	if request == null or not is_instance_valid(request.source) or not is_instance_valid(request.target):
 		return _reject(result, "missing_source_or_target")
+	if not EntityContract.is_live_node(request.target):
+		return _reject(result, "target_not_live")
 	if service._pipeline == null:
 		return _reject(result, "missing_policy")
+
+	var target_health := EntityContract.get_component(request.target, "HealthComponent") as HealthComponent
+	if target_health != null and not EntityContract.is_live_node(target_health):
+		return _reject(result, "target_health_not_live")
+	var target_binding := _scene_health_binding(request.target, target_health) if target_health != null else {}
 
 	result.source = request.source
 	result.target = request.target
@@ -120,8 +129,6 @@ static func _calculate_scene(
 		return _reject(result, "invalid_on_hit_status")
 
 	var source_health := EntityContract.get_component(request.source, "HealthComponent") as HealthComponent
-	var target_health := EntityContract.get_component(request.target, "HealthComponent") as HealthComponent
-	var target_binding := _scene_health_binding(request.target, target_health)
 	var hit := {
 		"source_id": str(request.source.get_instance_id()),
 		"target_id": str(request.target.get_instance_id()),

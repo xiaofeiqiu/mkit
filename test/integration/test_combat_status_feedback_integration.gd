@@ -397,6 +397,52 @@ func test_scene_health_rejects_stale_target_bindings(
 	random.close()
 
 
+func test_damage_effect_rejects_target_queued_before_calculation(
+	queued_node = use_parameters(["target", "health", "ancestor"])
+) -> void:
+	_boot_with_database(_make_database(null))
+	var events := Mkit.events()
+	var source := _make_entity("Source", "entity.int.source", "player", false, false, false)
+	var target := _make_entity("Target", "entity.int.target", "enemy", false, false, false)
+	var source_stats := source.get_component("StatsComponent") as StatsComponent
+	source_stats.set_base_stat("crit_chance", 0.5)
+	var health := target.get_component("HealthComponent") as HealthComponent
+	var status := target.get_controller("StatusEffectController") as StatusEffectController
+	var hit_node := Node.new()
+	target.add_child(hit_node)
+	var combat := Mkit.combat()
+	var stream := combat._random.stream(combat._stream_id)
+	var initial_state := stream.state
+	var event_count := events.recent_events.size()
+	watch_signals(health)
+	watch_signals(events)
+
+	var expected_reason := "target_not_live"
+	match queued_node:
+		"target":
+			hit_node.queue_free()
+		"health":
+			health.queue_free()
+			expected_reason = "target_health_not_live"
+		"ancestor":
+			target.queue_free()
+	assert_same(EntityContract.get_component(hit_node, "HealthComponent"), health)
+
+	var damage := DealDamageEffect.new()
+	damage.effect_id = "fx.int.retiring_target"
+	damage.on_hit_statuses = [{"status_id": STATUS_ID, "chance": 1.0}]
+	var context := GameplayContext.new().with_source(source).with_target(hit_node)
+	var result := Mkit.effects().execute(damage, context)
+	assert_false(result.success)
+	assert_eq(result.failure_reason, expected_reason)
+	assert_eq(stream.state, initial_state, "rejection must precede the configured critical and status rolls")
+	assert_eq(health.current_hp, 40.0)
+	assert_false(status.has_status(STATUS_ID))
+	assert_eq(events.recent_events.size(), event_count)
+	assert_signal_not_emitted(health, "damaged")
+	assert_signal_not_emitted(events, "domain_event_emitted")
+
+
 func _boot_with_database(database: ResourceDatabase) -> GameBootstrap:
 	var bootstrap := IntTestHelpers.make_bootstrap(["combat", "quest"])  # QuestService turns entity_died into enemy_killed
 	bootstrap.resource_databases = [database]

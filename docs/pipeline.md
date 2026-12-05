@@ -500,7 +500,7 @@ sequenceDiagram
 
 组合根用 `DamagePipeline.new(policy, allowed_types)` 配置策略和允许的伤害类型，再用 `CombatService.new(pipeline, random, stream_id)` 绑定已创建的命名流。两个示例各自注册配置好的服务，入口分别为 `game/demo_bootstrap.gd` 与 `game/whispering_forest/scripts/bootstrap.gd`。
 
-场景伤害只能由计算时读取生命快照的 `HealthComponent` 应用。应用时目标和组件仍须有效，目标解析出的实体及组件的场景所有者须与计算时一致。组件替换、改挂或待销毁导致旧结果被拒绝时，应用操作保留当前 HP 和随机流游标，也不会施加状态或发布伤害事件。
+计算前，目标及已挂载的受击组件须在场景树中，且自身和祖先均未排队销毁。失效时在执行伤害策略和消耗随机数前拒绝，`DealDamageEffect` 返回失败。场景伤害只能由计算时读取生命快照的 `HealthComponent` 应用。应用时目标和组件仍须有效，目标解析出的实体及组件的场景所有者须与计算时一致。组件替换、改挂或待销毁导致旧结果被拒绝时，应用操作保留当前 HP 和随机流游标，也不会施加状态或发布伤害事件。
 
 无节点调用方可直接使用 `DamagePipeline.evaluate(snapshot, random, stream_id)`。策略收到深度只读的值快照和一次调用内有效的 `randf` 取样函数。成功只提交该流的新状态。拒绝保留原状态。HP、ID 和事件由调用方负责。
 

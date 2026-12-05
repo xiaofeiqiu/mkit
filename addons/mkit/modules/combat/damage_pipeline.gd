@@ -26,6 +26,14 @@ func _init(policy: Callable = Callable(), damage_types: PackedStringArray = Pack
 ## A successful standalone calculation commits only the named RNG cursor. Rejections leave
 ## the cursor unchanged. No operation here writes HP, allocates IDs or publishes events.
 func evaluate(request: Dictionary, random: RandomStreams, stream_id: String) -> Dictionary:
+	var result := _stage(request, random, stream_id)
+	if result.success:
+		random.stream(stream_id).state = result.next_state
+		result.erase("next_state")
+	return result
+
+
+func _stage(request: Dictionary, random: RandomStreams, stream_id: String) -> Dictionary:
 	if _evaluating:
 		return _reject("evaluation_in_progress")
 	if not _policy.is_valid():
@@ -58,7 +66,7 @@ func evaluate(request: Dictionary, random: RandomStreams, stream_id: String) -> 
 		return result
 	if random.is_closed or random.stream(stream_id) != authoritative or authoritative.seed != seed or authoritative.state != state:
 		return _reject("stream_changed")
-	authoritative.state = next_state
+	result.next_state = next_state
 	return result
 
 

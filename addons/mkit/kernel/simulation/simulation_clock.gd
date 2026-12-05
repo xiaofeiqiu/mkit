@@ -240,6 +240,11 @@ func is_advancing() -> bool:
 	return _advancing
 
 
+## True only inside the synchronous exit handoff of an admitted advance.
+func is_completing() -> bool:
+	return _completing
+
+
 ## Register one synchronous zero-argument exit callback (including valid bound Callables).
 ## Reject invalid, duplicate, busy or closed registration without changing connections.
 ## Each admitted outer advance/run_until emits once after its result is fixed, with
@@ -288,7 +293,8 @@ func _invalid_handle(reason: String) -> TaskHandle:
 	return TaskHandle.new()
 
 
-func _owns_active_scope(scope: TaskScope) -> bool:
+## True only for a registered live scope in this clock’s actual scope tree.
+func owns_active_scope(scope: TaskScope) -> bool:
 	if scope == null or scope._closed or scope._clock() != self:
 		return false
 	var cursor := scope
@@ -301,7 +307,7 @@ func _owns_active_scope(scope: TaskScope) -> bool:
 
 
 func _create_child(parent: TaskScope) -> TaskScope:
-	if _closed or _completing or is_faulted() or not _owns_active_scope(parent):
+	if _closed or _completing or is_faulted() or not owns_active_scope(parent):
 		push_error("SimulationClock: invalid or closed parent scope")
 		return null
 	var scope := TaskScope.new(self, parent)
@@ -320,7 +326,7 @@ func _schedule(due: int, period: int, callback: Callable, scope: TaskScope, orde
 		return _invalid_handle("task must be a valid zero-argument Callable")
 	if scope == null:
 		scope = _root_scope
-	if not _owns_active_scope(scope):
+	if not owns_active_scope(scope):
 		return _invalid_handle("invalid or closed task scope")
 	if _last_id == _MAX_INT or _last_seq == _MAX_INT:
 		return _invalid_handle("task id or queue sequence exhausted")
@@ -360,7 +366,7 @@ func _cancel_task(task_id: int) -> void:
 func _cancel_scope(scope: TaskScope) -> void:
 	if scope == null or scope._closed:
 		return
-	if not _owns_active_scope(scope):
+	if not owns_active_scope(scope):
 		push_error("SimulationClock: scope does not belong to this clock")
 		return
 	# Mark the entire subtree closed before releasing any callback references.

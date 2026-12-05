@@ -118,15 +118,19 @@ func remove_source(source_id: String) -> Dictionary:
 ## includes life (before/after HP, old_max/new_max, signed actual and reason=max_changed).
 ## Rejected batches leave all attributes, sources and HP unchanged.
 func apply_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictionary:
-	return _evaluate_batch(base_changes, source_changes, true)
+	var staged := {}
+	var result := _prepare_batch(base_changes, source_changes, staged)
+	if result.status == Status.SUCCESS:
+		_commit_prepared(staged, result)
+	return result
 
 
 ## Validate the identical complete candidate without mutating base, sources or cached values.
 func validate_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictionary:
-	return _evaluate_batch(base_changes, source_changes, false)
+	return _prepare_batch(base_changes, source_changes, {})
 
 
-func _evaluate_batch(base_changes: Dictionary, source_changes: Dictionary, commit: bool) -> Dictionary:
+func _prepare_batch(base_changes: Dictionary, source_changes: Dictionary, staged: Dictionary) -> Dictionary:
 	if not _initialized:
 		return _rejected("not_configured")
 	var next_base := _base.duplicate()
@@ -211,14 +215,19 @@ func _evaluate_batch(base_changes: Dictionary, source_changes: Dictionary, commi
 		if candidate.is_empty():
 			return _rejected("invalid_life_maximum")
 		result.life = candidate
-		if commit:
-			life._hp = candidate.after
-	# No caller code executes between validation and publication of the new authority.
-	if commit:
-		_base = next_base
-		_sources = next_sources
-		_values = next_values
+	staged.base = next_base
+	staged.sources = next_sources
+	staged.values = next_values
 	return result
+
+
+func _commit_prepared(staged: Dictionary, result: Dictionary) -> void:
+	if result.has("life"):
+		var life := _life.get_ref() as ActorLife
+		life._hp = result.life.after
+	_base = staged.base
+	_sources = staged.sources
+	_values = staged.values
 
 
 func _evaluate(definition: StatDefinition, base: float, sources: Dictionary) -> Dictionary:

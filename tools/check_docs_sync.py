@@ -25,7 +25,15 @@ SYNTHETIC_PUBLIC_EVENTS = {
     "item_acquired",
     "zone_entered",
 }
+SIM_HEAL_KEYS = ("operation_id", "requested_amount", "actual_amount", "before", "after", "max", "dead")
 EVENT_PAYLOAD_KEYS = {
+    "hit_resolved": (
+        "operation_id", "hit_id", "computed_amount", "actual_amount", "damage_type",
+        "critical", "before", "after", "max", "lethal", "dead", "entity_id", "killer_id",
+    ),
+    "heal_resolved": SIM_HEAL_KEYS,
+    "health_restored": SIM_HEAL_KEYS,
+    "health_changed": ("operation_id", "before", "after", "old_max", "new_max", "actual", "reason", "dead"),
     "damage_applied": (
         "base_amount",
         "final_amount",

@@ -3,6 +3,14 @@ extends RefCounted
 ## 战斗领域事件目录：集中提供事件类型常量和 DomainEvent 构造方法。
 ## 通过 kernel 事件总线发布：`Mkit.events().emit_domain_event(CombatEvents.entity_died(...))`。
 
+## Instance fact for every accepted hit, including zero actual damage.
+const HIT_RESOLVED := "hit_resolved"
+## Instance fact for every legal heal, including full health.
+const HEAL_RESOLVED := "heal_resolved"
+## Instance fact for positive actual healing.
+const HEALTH_RESTORED := "health_restored"
+## Instance fact for an effective maximum change and its HP reconciliation.
+const HEALTH_CHANGED := "health_changed"
 ## 稳定标识 `DAMAGE_APPLIED`；用于事件、命令、类型或存档字段，调用方应引用常量避免手写字符串。
 const DAMAGE_APPLIED := "damage_applied"
 ## 稳定标识 `ENTITY_DIED`；用于事件、命令、类型或存档字段，调用方应引用常量避免手写字符串。

@@ -1,0 +1,55 @@
+class_name CombatContext
+extends RefCounted
+## Owner-facing capability for one runtime child scope and named stream.
+## Only contexts issued by CombatRuntime.create_context admit operations.
+
+var _owner: WeakRef
+
+
+func _runtime() -> CombatRuntime:
+	return _owner.get_ref() as CombatRuntime if _owner != null else null
+
+
+## Read an independent snapshot of this context’s bound actor, including during publication.
+func read_actor(actor: CombatRuntime.Actor) -> Dictionary:
+	var runtime := _runtime()
+	if runtime == null or not runtime._live_context(self) or not runtime._bound(self, actor):
+		return {}
+	return runtime.read_actor(actor)
+
+
+## Start an occurrence producer lifetime. Retiring it invalidates its hits and retries.
+func begin_activation() -> RefCounted:
+	var runtime := _runtime()
+	return runtime._begin_activation(self) if runtime != null else null
+
+
+## Revoke the exact activation and discard its pending hits.
+func end_activation(activation: RefCounted) -> bool:
+	var runtime := _runtime()
+	return runtime != null and runtime._end_activation(self, activation)
+
+
+## Issue once per real occurrence for two living, bound actors. Params are copied.
+func issue_hit(activation: RefCounted, source: CombatRuntime.Actor, target: CombatRuntime.Actor, damage_type: String, params: Dictionary) -> CombatRuntime.Hit:
+	var runtime := _runtime()
+	return runtime._issue(self, activation, source, target, damage_type, params) if runtime != null else null
+
+
+## Consume a hit or return its historical result with an empty new receipt prefix.
+func submit(hit: CombatRuntime.Hit) -> Dictionary:
+	var runtime := _runtime()
+	return runtime._submit(self, hit) if runtime != null else CombatRuntime._reject("inactive_context")
+
+
+## Commit explicit nonnegative healing and deliver heal_resolved then any health_restored.
+func heal(source: CombatRuntime.Actor, target: CombatRuntime.Actor, amount: float) -> Dictionary:
+	var runtime := _runtime()
+	return runtime._heal(self, source, target, amount) if runtime != null else CombatRuntime._reject("inactive_context")
+
+
+## Atomically change bases and replace complete modifier sources on a bound actor.
+## A maximum change publishes health_changed after the attributes and HP commit.
+func apply_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary) -> Dictionary:
+	var runtime := _runtime()
+	return runtime._apply_stats(self, actor, bases, sources) if runtime != null else CombatRuntime._reject("inactive_context")

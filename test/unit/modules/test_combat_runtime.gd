@@ -1,0 +1,445 @@
+extends GutTest
+
+var sim: Simulation
+var runtime: CombatRuntime
+var context: CombatContext
+var activation: RefCounted
+var source: CombatRuntime.Actor
+var target: CombatRuntime.Actor
+var policy_probe: Callable
+
+
+func _policy(request: Dictionary, draw: Callable) -> Dictionary:
+	if policy_probe.is_valid():
+		policy_probe.call()
+	var critical: bool = request.params.p > 0 and draw.call() < request.params.p
+	return {"success": true, "computed_amount": (request.params.x + 5.0) * (2 if critical else 1), "critical": critical}
+
+
+func _actor(owner: CombatRuntime, lifetime: CombatContext, hp: float, maximum: float) -> CombatRuntime.Actor:
+	var cap := StatDefinition.new()
+	cap.stat_id = "capacity"
+	return owner.create_actor(lifetime, [cap], {"capacity": maximum}, "capacity", hp, ActorLife.MaxPolicy.KEEP_CURRENT, false)
+
+
+func _setup(hp := 100.0, maximum := 100.0, counters := {}) -> void:
+	sim = Simulation.new(12345)
+	sim.ids.from_save_data(counters)
+	sim.random.create_stream("hits", 777)
+	runtime = CombatRuntime.attach(sim, _policy, ["physical", "magic"])
+	context = runtime.create_context(sim.clock.root_scope, "hits")
+	activation = context.begin_activation()
+	source = _actor(runtime, context, maximum, maximum)
+	target = _actor(runtime, context, hp, maximum)
+	assert_true(runtime.bind_actors(context, [source, target]))
+
+
+func after_each() -> void:
+	policy_probe = Callable()
+	if runtime != null:
+		assert_true(runtime.close())
+	if sim != null:
+		sim.dispose()
+
+
+func _hit(x := 10.0, p := 0.0, type := "physical") -> CombatRuntime.Hit:
+	return context.issue_hit(activation, source, target, type, {"x": x, "p": p})
+
+
+func _state() -> Array:
+	return [runtime.read_actor(source), runtime.read_actor(target), sim.ids.to_save_data(),
+		sim.random.to_save_data(), sim.events.get_subscription_count(), sim.events.recent_events.size(),
+		sim.clock.root_scope.pending_count()]
+
+
+func _types(result: Dictionary) -> Array:
+	return result.receipts.map(func(r: Dictionary) -> String: return r.event_type)
+
+
+func _observe(event: DomainEvent, log: Array) -> void:
+	log.append({"event_id": event.event_id, "source_id": event.source_id, "target_id": event.target_id,
+		"event_type": event.event_type, "sim_time_ms": event.payload.sim_time_ms, "payload": event.payload})
+
+
+func test_mk_ac05_distinct_hits_and_retries() -> void:
+	_setup()
+	var cursor := sim.random.stream("hits").state
+	var observed := []
+	sim.events.subscribe("*", _observe.bind(observed))
+	var log := []
+	var h1 := _hit()
+	var first := context.submit(h1)
+	assert_eq(first.after, 85.0)
+	log.append_array(first.receipts)
+	var before := _state()
+	var retry := context.submit(h1)
+	assert_eq(retry.status, "DUPLICATE")
+	assert_eq(retry.event_ids, ["event_1", "event_2"])
+	assert_eq(retry.receipts, [])
+	assert_eq(_state(), before)
+	for hp: float in [70, 55]:
+		var independent := context.submit(_hit(10, 0, "magic"))
+		assert_eq(independent.after, hp)
+		assert_eq(_types(independent), ["hit_resolved", "damage_applied"])
+		log.append_array(independent.receipts)
+	var pending := _hit()
+	var last := context.submit(_hit(75))
+	assert_eq(last.actual_amount, 55.0)
+	assert_eq(_types(last), ["hit_resolved", "damage_applied", "entity_died"])
+	log.append_array(last.receipts)
+	assert_eq(log, observed)
+	assert_eq(log.size(), 9)
+	for index in log.size():
+		assert_eq(log[index].event_id, "event_%s" % (index + 1))
+		assert_eq(log[index].sim_time_ms, 0)
+	before = _state()
+	first.event_ids.clear()
+	first.receipts.clear()
+	first.after = 999
+	retry = context.submit(h1)
+	assert_eq(retry.status, "DUPLICATE")
+	assert_eq(retry.after, 85.0)
+	assert_eq(retry.event_ids, ["event_1", "event_2"])
+	assert_eq(context.submit(pending).status, "REJECTED")
+	assert_null(_hit())
+	assert_eq(context.heal(source, target, 1).status, "REJECTED")
+	assert_eq(_state(), before)
+	assert_eq(sim.random.stream("hits").state, cursor)
+
+
+func test_mk_ac05_stochastic_hits_consume_exactly_three_draws() -> void:
+	_setup(1000, 1000)
+	var reference := RandomNumberGenerator.new()
+	reference.seed = 777
+	var hp := 1000.0
+	for index in 3:
+		var hit := _hit(10, 0.5)
+		var critical := reference.randf() < 0.5
+		hp -= 30 if critical else 15
+		var result := context.submit(hit)
+		assert_eq(result.critical, critical)
+		assert_eq(result.after, hp)
+		assert_eq(runtime.read_actor(target).current_hp, hp)
+		assert_eq(sim.random.stream("hits").state, reference.state)
+		var before := _state()
+		assert_eq(context.submit(hit).receipts, [])
+		assert_eq(_state(), before)
+		assert_eq(sim.ids.to_save_data(), {"actor": 2, "hit": index + 1, "event": (index + 1) * 2})
+
+
+func test_mk_ac05_heal_and_zero_damage_and_max_change() -> void:
+	_setup()
+	var observed := []
+	var log := []
+	sim.events.subscribe("*", _observe.bind(observed))
+	var full := context.heal(source, target, 100)
+	assert_eq(_types(full), ["heal_resolved"])
+	assert_eq(full.requested_amount, 100.0)
+	assert_eq(full.actual_amount, 0.0)
+	log.append_array(full.receipts)
+	var zero := context.submit(_hit(-5))
+	assert_eq(_types(zero), ["hit_resolved"])
+	log.append_array(zero.receipts)
+	log.append_array(context.submit(_hit()).receipts)
+	var partial := context.heal(source, target, 100)
+	assert_eq(_types(partial), ["heal_resolved", "health_restored"])
+	for receipt: Dictionary in partial.receipts:
+		assert_eq(receipt.payload.requested_amount, 100.0)
+		assert_eq(receipt.payload.actual_amount, 15.0)
+		assert_eq(receipt.payload.after, 100.0)
+	log.append_array(partial.receipts)
+	var changed := context.apply_stats(target, {"capacity": 50}, {})
+	assert_eq(_types(changed), ["health_changed"])
+	assert_eq(changed.old_max, 100.0)
+	assert_eq(changed.after, 50.0)
+	log.append_array(changed.receipts)
+	assert_eq(observed, log)
+	var before := _state()
+	assert_eq(context.heal(source, target, NAN).status, "REJECTED")
+	assert_eq(context.apply_stats(target, {"capacity": 0}, {}).status, "REJECTED")
+	assert_null(context.issue_hit(activation, source, target, "other", {}))
+	assert_null(context.issue_hit(activation, source, target, "magic", {"x": INF}))
+	assert_eq(context.apply_stats(target, {"capacity": 50}, {}).status, "NO_CHANGE")
+	assert_eq(_state(), before)
+
+
+func test_mk_ac06_exact_lethal_receipts_with_and_without_observer(mode = use_parameters([0, 1, 2])) -> void:
+	_setup(70, 100)
+	var observed := []
+	if mode != 0:
+		sim.events.subscribe("*", _observe.bind(observed))
+	if mode == 2:
+		sim.events.max_recent_events = 0
+	var lethal := context.submit(_hit(75))
+	assert_eq(lethal.status, "COMMITTED")
+	assert_eq(_types(lethal), ["hit_resolved", "damage_applied", "entity_died"])
+	assert_eq(lethal.event_ids, ["event_1", "event_2", "event_3"])
+	for receipt: Dictionary in lethal.receipts:
+		assert_eq(receipt.source_id, "actor_1")
+		assert_eq(receipt.target_id, "actor_2")
+		assert_eq(receipt.sim_time_ms, 0)
+		assert_eq(receipt.payload.actual_amount, 70.0)
+		assert_true(receipt.payload.dead)
+	if mode != 0:
+		assert_eq(lethal.receipts, observed)
+	if mode == 2:
+		assert_true(sim.events.recent_events.is_empty())
+
+
+func test_mk_ac06_accepted_prefix_and_sticky_failure(mode = use_parameters(["exhaust", "dispose", "close_bus"])) -> void:
+	var exhausted: bool = mode == "exhaust"
+	_setup(70, 100, {"event": SaveData.MAX_SAFE_INT - 1} if exhausted else {})
+	sim.events.max_recent_events = 0
+	var bus := sim.events
+	if not exhausted:
+		bus.subscribe("hit_resolved", func(_e: DomainEvent) -> void:
+			if mode == "dispose":
+				sim.dispose()
+			else:
+				bus.close()
+			assert_false(runtime.close()))
+	var hit := _hit(75)
+	var result := context.submit(hit)
+	if exhausted:
+		assert_push_error("EventBus: local event ID allocation failed")
+	assert_eq(result.status, "ACCEPTED_FAILED")
+	assert_eq(_types(result), ["hit_resolved"])
+	assert_eq(result.receipts[0].event_id, "event_%d" % SaveData.MAX_SAFE_INT if exhausted else "event_1")
+	assert_eq(result.receipts[0].payload.actual_amount, 70.0)
+	assert_eq(runtime.read_actor(target).current_hp, 0.0)
+	assert_true(runtime.read_actor(target).dead)
+	assert_true(bus.recent_events.is_empty())
+	assert_eq(context.submit(hit).status, "REJECTED")
+	assert_null(context.begin_activation())
+	assert_true(runtime.close())
+	assert_eq(runtime.read_actor(target), {})
+
+
+func test_mk_ac06_one_guard_for_policy_and_first_fact() -> void:
+	_setup(70, 100)
+	var other := runtime.create_context(sim.clock.root_scope, "hits")
+	var spare := _actor(runtime, null, 100, 100)
+	var bound := _actor(runtime, other, 100, 100)
+	assert_true(runtime.bind_actors(other, [bound]))
+	var token := other.begin_activation()
+	var pending := other.issue_hit(token, bound, bound, "physical", {"x": 10, "p": 0})
+	var phases := []
+	var probe := func() -> void:
+		var before := _state()
+		assert_null(_actor(runtime, other, 100, 100))
+		assert_false(runtime.bind_actors(other, [spare]))
+		assert_false(runtime.unbind_actor(other, bound))
+		assert_false(runtime.retire_actor(bound))
+		assert_eq(other.submit(pending).status, "REJECTED")
+		assert_null(other.issue_hit(token, bound, bound, "physical", {}))
+		assert_false(other.end_activation(token))
+		assert_eq(other.heal(bound, bound, 100).status, "REJECTED")
+		assert_eq(other.apply_stats(bound, {"capacity": 3}, {}).status, "REJECTED")
+		assert_false(runtime.retire_context(other))
+		assert_false(runtime.close())
+		assert_eq(_state(), before)
+		phases.append(runtime.read_actor(target).current_hp)
+	policy_probe = probe
+	sim.events.subscribe("hit_resolved", func(_e: DomainEvent) -> void:
+		assert_true(runtime.read_actor(target).dead)
+		probe.call())
+	var lethal := context.submit(_hit(75))
+	assert_eq(phases, [70.0, 0.0])
+	assert_eq(lethal.event_ids, ["event_1", "event_2", "event_3"])
+	assert_eq(runtime.read_actor(bound).current_hp, 100.0)
+	assert_eq(sim.ids.to_save_data(), {"actor": 4, "hit": 2, "event": 3})
+
+
+func test_mk_ac06_actor_identity_across_contexts_and_simulations(observe = use_parameters([true, false])) -> void:
+	_setup()
+	var second := runtime.create_context(sim.clock.root_scope.child(), "hits")
+	var b1 := _actor(runtime, second, 100, 100)
+	var b2 := _actor(runtime, second, 100, 100)
+	assert_true(runtime.bind_actors(second, [b1, b2]))
+	var independent := Simulation.new(12345)
+	independent.random.create_stream("hits", 777)
+	var rc := CombatRuntime.attach(independent, _policy, ["physical"])
+	var c := rc.create_context(independent.clock.root_scope, "hits")
+	var c1 := _actor(rc, c, 100, 100)
+	var c2 := _actor(rc, c, 100, 100)
+	assert_true(rc.bind_actors(c, [c1, c2]))
+	var log := []
+	var observed := []
+	var c_observed := []
+	sim.events.max_recent_events = 0
+	independent.events.max_recent_events = 0
+	if observe:
+		sim.events.subscribe("*", _observe.bind(observed))
+		independent.events.subscribe("*", _observe.bind(c_observed))
+	var h1 := _hit()
+	var a_result := context.submit(h1)
+	log.append_array(a_result.receipts)
+	var params := {"x": 10, "p": 0}
+	var token := second.begin_activation()
+	var b_hit := second.issue_hit(token, b1, b2, "physical", params)
+	var c_hit := c.issue_hit(c.begin_activation(), c1, c2, "physical", params)
+	params.x = 900
+	var b_result := second.submit(b_hit)
+	log.append_array(b_result.receipts)
+	var c_result := c.submit(c_hit)
+	assert_eq(c_result, a_result)
+	assert_eq(b_result.after, 85.0)
+	for i in log.size():
+		assert_eq(log[i].event_id, "event_%d" % (i + 1))
+		assert_eq(log[i].source_id, "actor_1" if i < 2 else "actor_3")
+		assert_eq(log[i].target_id, "actor_2" if i < 2 else "actor_4")
+		assert_eq(log[i].sim_time_ms, 0)
+		assert_eq(log[i].payload.actual_amount, 15.0)
+	if observe:
+		assert_eq(log, observed)
+		assert_eq(c_result.receipts, c_observed)
+	var before := _state()
+	for batch: Array in [[source], [b1], [c1], ["actor_1"], [CombatRuntime.Actor.new()]]:
+		assert_false(runtime.bind_actors(second, batch))
+	assert_null(second.issue_hit(token, b1, c2, "physical", {}))
+	assert_eq(second.submit(c_hit).status, "REJECTED")
+	assert_eq(second.submit(CombatRuntime.Hit.new()).status, "REJECTED")
+	assert_eq(_state(), before)
+	assert_true(runtime.retire_context(context))
+	assert_eq(context.submit(h1).status, "REJECTED")
+	assert_false(runtime.bind_actors(second, [source]))
+	var next := runtime.create_context(sim.clock.root_scope, "hits")
+	var d1 := _actor(runtime, next, 100, 100)
+	var d2 := _actor(runtime, next, 100, 100)
+	var ids_before := sim.ids.to_save_data()
+	assert_false(runtime.bind_actors(next, [d1, d1]))
+	assert_false(runtime.bind_actors(next, [d1, c1]))
+	assert_eq(sim.ids.to_save_data(), ids_before)
+	assert_true(runtime.bind_actors(next, [d1, d2]))
+	var d_result := next.submit(next.issue_hit(next.begin_activation(), d1, d2, "physical", {"x": 10, "p": 0}))
+	assert_eq(d_result.receipts[0].source_id, "actor_5")
+	assert_eq(d_result.receipts[0].target_id, "actor_6")
+	assert_eq(d_result.after, 85.0)
+	assert_eq(runtime.read_actor(b2).current_hp, 85.0)
+	assert_eq(rc.read_actor(c2).current_hp, 85.0)
+	assert_eq(independent.ids.to_save_data(), {"actor": 2, "hit": 1, "event": 2})
+	assert_eq(a_result.receipts[0].target_id, "actor_2")
+	assert_true(rc.close())
+	independent.dispose()
+
+
+func test_mk_ac06_scoped_rebinding_and_teardown() -> void:
+	_setup()
+	var persistent := _actor(runtime, null, 100, 100)
+	assert_true(runtime.bind_actors(context, [persistent]))
+	var old := context.issue_hit(activation, source, persistent, "physical", {"x": 10, "p": 0})
+	assert_eq(context.submit(old).after, 85.0)
+	var external := sim.clock.root_scope.child()
+	var next := runtime.create_context(external, "hits")
+	assert_true(runtime.retire_context(context))
+	assert_eq(context.submit(old).status, "REJECTED")
+	assert_true(runtime.bind_actors(next, [persistent]))
+	assert_eq(runtime.read_actor(persistent).current_hp, 85.0)
+	var token := next.begin_activation()
+	var hit := next.issue_hit(token, persistent, persistent, "physical", {"x": 10, "p": 0})
+	var result := next.submit(hit)
+	assert_eq(result.after, 70.0)
+	assert_eq(result.receipts[0].target_id, "actor_3")
+	assert_true(next.end_activation(token))
+	assert_eq(next.submit(hit).status, "REJECTED")
+	assert_true(runtime.retire_actor(persistent))
+	assert_false(runtime.bind_actors(next, [persistent]))
+	var unbound := _actor(runtime, null, 100, 100)
+	var counters := sim.ids.to_save_data()
+	sim.clock.pause(&"menu")
+	assert_true(runtime.close())
+	assert_true(runtime.close())
+	assert_eq(runtime.read_actor(unbound), {})
+	assert_null(next.begin_activation())
+	assert_false(external.is_closed)
+	assert_false(sim.ids.is_closed)
+	assert_eq(sim.ids.to_save_data(), counters)
+	assert_null(CombatRuntime.attach(sim, _policy, ["physical"]))
+
+
+func test_mk_ac06_creation_and_exhaustion_gates() -> void:
+	sim = Simulation.new(12345)
+	sim.ids.from_save_data({"actor": SaveData.MAX_SAFE_INT})
+	var stream := sim.random.create_stream("hits", 777)
+	var initial := stream.state
+	assert_null(CombatRuntime.attach(sim, Callable(), ["physical"]))
+	assert_null(CombatRuntime.attach(sim, _policy, []))
+	runtime = CombatRuntime.attach(sim, _policy, ["physical"])
+	assert_not_null(runtime)
+	assert_null(CombatRuntime.attach(sim, _policy, ["physical"]))
+	var other := Simulation.new(1)
+	assert_null(runtime.create_context(other.clock.root_scope, "hits"))
+	assert_null(runtime.create_context(TaskScope.new(sim.clock), "hits"))
+	assert_null(runtime.create_context(sim.clock.root_scope, "missing"))
+	var fake := CombatRuntime.new()
+	assert_null(fake.create_context(sim.clock.root_scope, "hits"))
+	assert_null(_actor(fake, null, 100, 100))
+	assert_eq(CombatContext.new().submit(null).status, "REJECTED")
+	context = runtime.create_context(sim.clock.root_scope, "hits")
+	assert_not_null(context)
+	assert_null(_actor(runtime, context, 100, 100))
+	assert_eq(sim.ids.to_save_data(), {"actor": SaveData.MAX_SAFE_INT})
+	assert_eq(sim.clock.root_scope.pending_count(), 0)
+	assert_eq(stream.state, initial)
+	assert_eq(sim.events.get_subscription_count(), 0)
+	assert_true(sim.events.recent_events.is_empty())
+	other.dispose()
+
+
+func test_pending_occurrence_cannot_survive_unbind_or_cancel() -> void:
+	_setup()
+	var hit := _hit()
+	assert_true(runtime.unbind_actor(context, target))
+	assert_true(runtime.bind_actors(context, [target]))
+	assert_eq(context.submit(hit).status, "REJECTED")
+	var other := runtime.create_context(sim.clock.root_scope, "hits")
+	assert_eq(other.read_actor(target), {})
+	assert_eq(context.read_actor(target).current_hp, 100.0)
+	assert_true(runtime.unbind_actor(context, target))
+	assert_false(runtime.bind_actors(other, [target]))
+	assert_true(runtime.bind_actors(context, [target]))
+	hit = _hit()
+	assert_true(context.end_activation(activation))
+	assert_eq(context.submit(hit).status, "REJECTED")
+	assert_null(_hit())
+
+
+func test_invalid_computation_leaves_hit_pending_and_cursor_unchanged() -> void:
+	_setup()
+	var hit := _hit(-100, 0.5)
+	var before := _state()
+	for i in 2:
+		var result := context.submit(hit)
+		assert_eq(result.status, "REJECTED")
+		assert_eq(result.reason, "invalid_policy_output")
+		assert_eq(_state(), before)
+	var reference := RandomNumberGenerator.new()
+	reference.seed = 777
+	var result := context.submit(_hit(10, 0.5))
+	assert_eq(result.critical, reference.randf() < 0.5)
+	assert_eq(sim.random.stream("hits").state, reference.state)
+
+
+func test_policy_scope_cancel_discards_staged_draw_and_hp() -> void:
+	_setup()
+	var hit := _hit(10, 0.5)
+	var before := _state()
+	policy_probe = func() -> void: sim.clock.root_scope.cancel()
+	assert_eq(context.submit(hit).status, "REJECTED")
+	assert_eq(_state(), before)
+	assert_null(_hit())
+	assert_true(runtime.close())
+
+
+func test_scheduled_owner_submission_and_safe_exit_retirement() -> void:
+	_setup()
+	var results := []
+	sim.clock.at(7, func() -> void:
+		assert_false(runtime.retire_context(context))
+		results.append(context.submit(_hit())))
+	sim.clock.connect_advance_completed(func() -> void: assert_true(runtime.close()))
+	sim.clock.advance(10)
+	assert_eq(results.size(), 1)
+	assert_eq(results[0].after, 85.0)
+	assert_eq(results[0].receipts[0].sim_time_ms, 7)
+	assert_eq(runtime.read_actor(target), {})

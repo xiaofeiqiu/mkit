@@ -308,3 +308,44 @@ func test_simulation_listener_arity_and_bound_callback_use_shared_admission() ->
 
 func _record_bound_event(event: DomainEvent, log: Array[String]) -> void:
 	log.append(event.event_id)
+
+
+func test_runtime_domain_claims_require_an_idle_live_owner() -> void:
+	var sim := Simulation.new(1, 1)
+	var other := Simulation.new(1)
+	assert_false(sim.try_claim_runtime_domain(&""))
+	assert_true(sim.try_claim_runtime_domain(&"one"))
+	assert_false(sim.try_claim_runtime_domain(&"one"))
+	assert_true(other.try_claim_runtime_domain(&"one"))
+	sim.events.subscribe("probe", func(_event: DomainEvent) -> void:
+		assert_false(sim.try_claim_runtime_domain(&"busy")))
+	assert_true(sim.events.emit_event("probe"))
+	sim.clock.at(0, func() -> void: assert_false(sim.try_claim_runtime_domain(&"busy")))
+	sim.clock.advance(0)
+	assert_true(sim.try_claim_runtime_domain(&"busy"))
+	sim.clock.at(0, func() -> void: pass)
+	sim.clock.advance(0)
+	assert_push_error("SimulationClock: same-time task limit")
+	assert_true(sim.clock.is_faulted())
+	assert_false(sim.try_claim_runtime_domain(&"faulted"))
+	sim.dispose()
+	assert_false(sim.try_claim_runtime_domain(&"disposed"))
+	other.dispose()
+
+
+func test_receipt_survives_close_and_is_independent_of_observer_and_cache() -> void:
+	var sim := Simulation.new(1)
+	sim.events.max_recent_events = 0
+	sim.clock.advance(7)
+	var input := {"nested": [{"n": 4}]}
+	sim.events.subscribe("fact", func(event: DomainEvent) -> void:
+		event.payload.nested[0].n = 99
+		sim.events.close())
+	var receipt := sim.events.emit_event_with_receipt("fact", "s", "t", input)
+	assert_eq(receipt, {"event_id": "event_1", "event_type": "fact", "source_id": "s",
+		"target_id": "t", "sim_time_ms": 7, "payload": {"sim_time_ms": 7, "nested": [{"n": 4}]}})
+	receipt.payload.nested[0].n = 5
+	assert_eq(input.nested[0].n, 4)
+	assert_eq(sim.ids.to_save_data(), {"event": 1})
+	assert_true(sim.events.recent_events.is_empty())
+	sim.dispose()

@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M01-S05 / MK-D05 adds the Simulation-local CombatRuntime, scoped actor and activation handles, one-shot damage settlement, and direct ordered value receipts. CombatContext.heal distinguishes requested and actual healing. EventBus.emit_event_with_receipt returns accepted metadata even when a listener closes the bus.
+
 ### Breaking
 
 - WS1-M01-S04 / MK-D04: `ActorLife` binds explicit current HP and maximum-change policy to one `StatBlock` attribute. Attribute batches commit maximum and HP together. Damage and healing report the representable HP difference. Dead actors reject ordinary hits and heals. Scene health uses KEEP_CURRENT, emits change notifications only for actual changes, and exposes death as a derived reading. Scene damage results retain the policy's final_amount and add actual_amount for presentation. HealEffect returns the actual healed amount.

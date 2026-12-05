@@ -1,0 +1,404 @@
+class_name CombatRuntime
+extends RefCounted
+## Instance-local combat authority. The simulation owner holds the sole attached
+## runtime, delivers each returned receipts array once, and closes before disposal.
+## Commands return COMMITTED, DUPLICATE, NO_CHANGE, REJECTED or ACCEPTED_FAILED. After a
+## publication failure the owner receives the accepted prefix and must close.
+
+## Stable identity. The runtime checks exact issued handles for every mutation.
+class Actor:
+	var _id: String
+
+	## Simulation-local actor ID for correlation with receipts.
+	func id() -> String:
+		return _id
+
+## Opaque occurrence. Only its issuer can settle it. The producer retains it for retries.
+class Hit:
+	var _id: String
+	var _activation: RefCounted
+	var _source: Actor
+	var _target: Actor
+	var _source_binding: RefCounted
+	var _target_binding: RefCounted
+	var _type: String
+	var _params: Dictionary
+	var _result: Dictionary
+
+class ActorRecord:
+	var stats := StatBlock.new()
+	var life := ActorLife.new()
+	var lifetime: CombatContext
+	var context: CombatContext
+	var binding: RefCounted
+
+class ContextRecord:
+	var scope: TaskScope
+	var stream_id: String
+	var stream: RandomNumberGenerator
+	# Each live activation owns only its pending occurrences.
+	var activations: Dictionary = {}
+
+var _simulation: WeakRef
+var _clock: WeakRef
+var _events: WeakRef
+var _pipeline: DamagePipeline
+var _actors: Dictionary[Actor, ActorRecord] = {}
+var _contexts: Dictionary[CombatContext, ContextRecord] = {}
+var _busy := false
+var _faulted := false
+var _closed := false
+
+
+## Attach at an idle boundary. Invalid policy/types leave the simulation claim available.
+static func attach(sim: Simulation, policy: Callable, types: PackedStringArray) -> CombatRuntime:
+	if sim == null or not policy.is_valid() or policy.get_argument_count() != 2 or types.is_empty():
+		return null
+	for type in types:
+		if type.strip_edges().is_empty() or types.count(type) != 1:
+			return null
+	var runtime := CombatRuntime.new()
+	runtime._pipeline = DamagePipeline.new(policy, types)
+	if not sim.try_claim_runtime_domain(&"mkit.combat"):
+		return null
+	runtime._simulation = weakref(sim)
+	runtime._clock = weakref(sim.clock)
+	runtime._events = weakref(sim.events)
+	return runtime
+
+
+func _sim() -> Simulation:
+	return _simulation.get_ref() as Simulation if _simulation != null else null
+
+
+func _live() -> bool:
+	var sim := _sim()
+	return not _closed and not _faulted and sim != null and not sim.is_disposed and not (
+		sim.clock.is_closed or sim.clock.is_faulted() or sim.clock.root_scope.is_closed or
+		sim.random.is_closed or sim.events.is_closed or sim.ids.is_closed)
+
+
+func _writable() -> bool:
+	return not _busy and _live() and not _sim().events.is_publishing() and not _sim().clock.is_completing()
+
+
+func _live_context(context: CombatContext) -> bool:
+	var record := _contexts.get(context) as ContextRecord
+	return record != null and _live() and not record.scope.is_closed and _sim().random.stream(record.stream_id) == record.stream
+
+
+## Create a context under an actual live scope of this simulation. Borrow a precreated stream.
+func create_context(parent: TaskScope, stream_id: String) -> CombatContext:
+	if not _writable() or not _sim().clock.owns_active_scope(parent):
+		return null
+	var stream := _sim().random.stream(stream_id)
+	if stream == null:
+		return null
+	var record := ContextRecord.new()
+	record.scope = parent.child()
+	if record.scope == null:
+		return null
+	record.stream_id = stream_id
+	record.stream = stream
+	var context := CombatContext.new()
+	context._owner = weakref(self)
+	_contexts[context] = record
+	return context
+
+
+## Create an unbound actor with private copied stats and life. Pass null lifetime for
+## runtime scope, or its only permitted context. Bind explicitly before issuing hits.
+func create_actor(lifetime: CombatContext, definitions: Array[StatDefinition], bases: Dictionary, max_id: String,
+		hp: float, max_policy: Variant, allow_dead: bool) -> Actor:
+	if not _writable() or (lifetime != null and not _live_context(lifetime)):
+		return null
+	_busy = true
+	var record := ActorRecord.new()
+	var configured := record.stats.configure(definitions, bases)
+	var actor: Actor
+	if configured.status == StatBlock.Status.SUCCESS and record.life.configure(record.stats, max_id, hp, max_policy, allow_dead):
+		if _live() and (lifetime == null or _live_context(lifetime)):
+			var id := _sim().ids.next_id("actor")
+			if not id.is_empty():
+				actor = Actor.new()
+				actor._id = id
+				record.lifetime = lifetime
+				_actors[actor] = record
+	_busy = false
+	return actor
+
+
+## Read copied effective stats and committed life, including inside fact callbacks.
+func read_actor(actor: Actor) -> Dictionary:
+	var record := _actors.get(actor) as ActorRecord
+	if record == null:
+		return {}
+	return {"actor_id": actor.id(), "stats": record.stats.effective_snapshot(),
+		"current_hp": record.life.current_hp(), "max_hp": record.life.max_hp(), "dead": record.life.is_dead()}
+
+
+## Bind unbound, live handles atomically. A duplicate or foreign entry rejects the batch.
+func bind_actors(context: CombatContext, actors: Array) -> bool:
+	if not _writable() or not _live_context(context) or actors.is_empty():
+		return false
+	var seen := {}
+	for actor: Variant in actors:
+		if not actor is Actor or not _actors.has(actor) or seen.has(actor):
+			return false
+		var record := _actors[actor]
+		if record.context != null or (record.lifetime != null and record.lifetime != context):
+			return false
+		seen[actor] = true
+	for actor: Actor in actors:
+		_actors[actor].context = context
+		_actors[actor].binding = RefCounted.new()
+	return true
+
+
+func _bound(context: CombatContext, actor: Actor) -> bool:
+	return _actors.has(actor) and _actors[actor].context == context
+
+
+## Unbind one actor and revoke its pending hits and retry eligibility.
+func unbind_actor(context: CombatContext, actor: Actor) -> bool:
+	if not _writable() or not _live_context(context) or not _bound(context, actor):
+		return false
+	_unbind(actor)
+	return true
+
+
+func _unbind(actor: Actor) -> void:
+	var record := _actors[actor]
+	if record.context != null:
+		for pending: Dictionary in _contexts[record.context].activations.values():
+			for hit: Hit in pending.keys():
+				if hit._source == actor or hit._target == actor:
+					pending.erase(hit)
+	record.context = null
+	record.binding = null
+
+
+## Retire an active identity permanently, releasing any binding.
+func retire_actor(actor: Actor) -> bool:
+	if not _writable() or not _actors.has(actor):
+		return false
+	var record := _actors[actor]
+	if (record.context != null and not _live_context(record.context)) or (record.lifetime != null and not _live_context(record.lifetime)):
+		return false
+	_unbind(actor)
+	_actors.erase(actor)
+	return true
+
+
+func _begin_activation(context: CombatContext) -> RefCounted:
+	if not _writable() or not _live_context(context):
+		return null
+	var token := RefCounted.new()
+	_contexts[context].activations[token] = {}
+	return token
+
+
+func _end_activation(context: CombatContext, token: RefCounted) -> bool:
+	return _writable() and _live_context(context) and _contexts[context].activations.erase(token)
+
+
+func _issue(context: CombatContext, token: RefCounted, source: Actor, target: Actor, type: String, params: Dictionary) -> Hit:
+	if not _writable() or not _live_context(context) or not _contexts[context].activations.has(token):
+		return null
+	if not _bound(context, source) or not _bound(context, target) or not _pipeline._damage_types.has(type):
+		return null
+	if _actors[source].life.is_dead() or _actors[target].life.is_dead():
+		return null
+	var copied: Variant = ValueSnapshot.copy_dictionary(params)
+	if copied == null:
+		return null
+	var id := _sim().ids.next_id("hit")
+	if id.is_empty():
+		return null
+	var hit := Hit.new()
+	hit._id = id
+	hit._activation = token
+	hit._source = source
+	hit._target = target
+	hit._source_binding = _actors[source].binding
+	hit._target_binding = _actors[target].binding
+	hit._type = type
+	hit._params = copied
+	_contexts[context].activations[token][hit] = true
+	return hit
+
+
+func _submit(context: CombatContext, hit: Hit) -> Dictionary:
+	if not _writable() or not _live_context(context) or hit == null or not _contexts[context].activations.has(hit._activation):
+		return _reject("inactive_occurrence")
+	if not _bound(context, hit._source) or not _bound(context, hit._target):
+		return _reject("invalid_binding")
+	if _actors[hit._source].binding != hit._source_binding or _actors[hit._target].binding != hit._target_binding:
+		return _reject("expired_binding")
+	if not hit._result.is_empty():
+		var duplicate := hit._result.duplicate(true)
+		duplicate.status = "DUPLICATE"
+		return duplicate
+	if not _contexts[context].activations[hit._activation].has(hit):
+		return _reject("unknown_occurrence")
+	_busy = true
+	var result := _settle(context, hit)
+	_busy = false
+	return result
+
+
+func _life_reading(life: ActorLife) -> Dictionary:
+	return {"current_hp": life.current_hp(), "max_hp": life.max_hp()}
+
+
+func _settle(context: CombatContext, hit: Hit) -> Dictionary:
+	var source := _actors[hit._source]
+	var target := _actors[hit._target]
+	if target.life.is_dead() or source.life.is_dead():
+		return _reject("dead_actor")
+	var record := _contexts[context]
+	var request := {"source_id": hit._source.id(), "target_id": hit._target.id(), "damage_type": hit._type,
+		"source_stats": source.stats.effective_snapshot(), "target_stats": target.stats.effective_snapshot(),
+		"source_life": _life_reading(source.life), "target_life": _life_reading(target.life), "params": hit._params}
+	var evaluation := _pipeline._stage(request, _sim().random, record.stream_id)
+	if not evaluation.success:
+		return _reject(evaluation.reason)
+	if not _live_context(context):
+		return _reject("inactive_context")
+	var change := target.life.damage(evaluation.computed_amount)
+	if not change.success:
+		return _reject(change.reason)
+	record.stream.state = evaluation.next_state
+	record.activations[hit._activation].erase(hit)
+	var payload := {"hit_id": hit._id, "operation_id": hit._id, "damage_type": hit._type,
+		"critical": evaluation.critical, "computed_amount": change.computed, "actual_amount": change.actual,
+		"before": change.before, "after": change.after, "max": change.max, "lethal": change.lethal,
+		"dead": target.life.is_dead(), "entity_id": hit._target.id(), "killer_id": hit._source.id() if change.lethal else ""}
+	var types := [CombatEvents.HIT_RESOLVED]
+	if change.actual > 0:
+		types.append(CombatEvents.DAMAGE_APPLIED)
+	if change.lethal:
+		types.append(CombatEvents.ENTITY_DIED)
+	var result := _deliver(context, hit._source, hit._target, types, payload)
+	hit._result = result.duplicate(true)
+	hit._result.receipts = []
+	return result
+
+
+func _heal(context: CombatContext, source: Actor, target: Actor, amount: float) -> Dictionary:
+	if not _writable() or not _live_context(context) or not _bound(context, source) or not _bound(context, target):
+		return _reject("invalid_heal")
+	var life := _actors[target].life
+	var change := life._candidate(amount, true)
+	if not change.success or _actors[source].life.is_dead():
+		return _reject("invalid_heal")
+	var id := _sim().ids.next_id("operation")
+	if id.is_empty():
+		return _reject("operation_id_exhausted")
+	_busy = true
+	life._hp = change.after
+	var types := [CombatEvents.HEAL_RESOLVED]
+	if change.actual > 0:
+		types.append(CombatEvents.HEALTH_RESTORED)
+	var payload := {"operation_id": id, "requested_amount": amount, "actual_amount": change.actual,
+		"before": change.before, "after": change.after, "max": change.max, "dead": false}
+	var result := _deliver(context, source, target, types, payload)
+	_busy = false
+	return result
+
+
+func _apply_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary) -> Dictionary:
+	if not _writable() or not _live_context(context) or not _bound(context, actor):
+		return _reject("invalid_actor")
+	_busy = true
+	var result := _commit_stats(context, actor, bases, sources)
+	_busy = false
+	return result
+
+
+func _commit_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary) -> Dictionary:
+	var stats := _actors[actor].stats
+	var staged := {}
+	var candidate := stats._prepare_batch(bases, sources, staged)
+	if candidate.status == StatBlock.Status.REJECTED or not _live_context(context):
+		return _reject(candidate.reason if not candidate.reason.is_empty() else "inactive_context")
+	if candidate.status == StatBlock.Status.NO_CHANGE:
+		return {"status": "NO_CHANGE", "receipts": []}
+	var id := _sim().ids.next_id("operation")
+	if id.is_empty():
+		return _reject("operation_id_exhausted")
+	stats._commit_prepared(staged, candidate)
+	if candidate.has("life"):
+		var payload: Dictionary = candidate.life
+		payload.operation_id = id
+		payload.dead = _actors[actor].life.is_dead()
+		return _deliver(context, actor, actor, [CombatEvents.HEALTH_CHANGED], payload)
+	return {"status": "COMMITTED", "operation_id": id, "receipts": [], "changes": candidate.changes}
+
+
+func _deliver(context: CombatContext, source: Actor, target: Actor, types: Array, payload: Dictionary) -> Dictionary:
+	var result := payload.duplicate(true)
+	result.status = "COMMITTED"
+	result.receipts = []
+	result.event_ids = []
+	for type: String in types:
+		var receipt := _sim().events.emit_event_with_receipt(type, source.id(), target.id(), payload)
+		if not receipt.is_empty():
+			result.receipts.append(receipt)
+			result.event_ids.append(receipt.event_id)
+		if receipt.is_empty() or not _live_context(context):
+			_faulted = true
+			result.status = "ACCEPTED_FAILED"
+			result.reason = "publication_failed" if receipt.is_empty() else "owner_closed"
+			break
+	return result
+
+
+static func _reject(reason: String) -> Dictionary:
+	return {"status": "REJECTED", "reason": reason, "receipts": []}
+
+
+func _safe_retirement() -> bool:
+	var clock := _clock.get_ref() as SimulationClock if _clock != null else null
+	var events := _events.get_ref() as EventBus if _events != null else null
+	return not _busy and (events == null or not events.is_publishing()) and (
+		clock == null or not clock.is_advancing() or clock.is_completing())
+
+
+## At a safe boundary revoke this context, retire its actors and unbind survivors.
+func retire_context(context: CombatContext) -> bool:
+	if not _safe_retirement() or not _contexts.has(context):
+		return false
+	_retire_context(context)
+	return true
+
+
+func _retire_context(context: CombatContext) -> void:
+	var record := _contexts[context]
+	record.activations.clear()
+	for actor: Actor in _actors.keys():
+		if _actors[actor].context == context:
+			_unbind(actor)
+		if _actors[actor].lifetime == context:
+			_actors.erase(actor)
+	if not record.scope.is_closed:
+		record.scope.cancel()
+	_contexts.erase(context)
+	context._owner = null
+
+
+## Irreversibly release owned combat state at a safe boundary. Leaves the domain claimed.
+func close() -> bool:
+	if _closed:
+		return true
+	if _simulation == null or not _safe_retirement():
+		return false
+	_closed = true
+	for context: CombatContext in _contexts.keys():
+		_retire_context(context)
+	_actors.clear()
+	_pipeline = null
+	_simulation = null
+	_events = null
+	_clock = null
+	return true

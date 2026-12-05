@@ -4,7 +4,7 @@
 
 读取 payload 时仍应使用 `event.payload.get("key", default)`，因为部分 key 只在有对应上下文时出现。
 
-## 事件目录
+## 场景事件目录
 
 | 事件目录 / 来源 | event_type | source_id | target_id | payload keys |
 | --- | --- | --- | --- | --- |
@@ -31,6 +31,18 @@
 | `WorldEvents.RUN_FINISHED` | `run_finished` | run id | none | `result` |
 
 场景中的 `HealthComponent` 在应用成功且未闪避的伤害结果后，通过应用事件服务发布 `damage_applied`。常规场景发布的 `success` 为 `true`，`reason` 为空字符串。伤害计算被拒绝时，调用方从 `DamageResult.reason` 读取原因。原有 `blocked` 字段随旧伤害管线移除。`result` 为场景 `DamageResult` 引用。
+
+## Simulation 实例战斗事实
+
+在同一 Simulation 内，CombatContext 提交的命中和治疗使用实际参与者的 `source_id`、`target_id`；上限调整两者均为被调整的 Actor。每条回执包含 `event_id`、`event_type`、这两个 Actor ID、`sim_time_ms` 和独立的 `payload` 值快照。payload 也含逻辑时间和关联的 `operation_id`。
+
+| 提交 | 事实顺序 | payload |
+| --- | --- | --- |
+| 命中 | `hit_resolved`，实际扣血大于零时 `damage_applied`，首次致死时 `entity_died` | `operation_id`, `hit_id`, `computed_amount`, `actual_amount`, `damage_type`, `critical`, `before`, `after`, `max`, `lethal`, `dead`, `entity_id`, `killer_id`（非致死时为空） |
+| 治疗 | `heal_resolved`，实际恢复大于零时 `health_restored` | `operation_id`, `requested_amount`, `actual_amount`, `before`, `after`, `max`, `dead` |
+| 属性批次导致生命上限变化 | `health_changed` | `operation_id`, `before`, `after`, `old_max`, `new_max`, `actual`（有符号 HP 差值）, `reason`（max_changed）, `dead` |
+
+owner 在返回时将 `receipts` 依次追加到运行日志。重复提交同一有效命中返回首次结果的数值与 `event_ids`，本次 `receipts` 为空。发布中断时 `ACCEPTED_FAILED` 仍携带真实前缀，owner 交付后在安全边界关闭 Runtime。
 
 ## 使用边界
 

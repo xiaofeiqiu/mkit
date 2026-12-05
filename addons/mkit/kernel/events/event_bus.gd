@@ -80,31 +80,39 @@ func _init(clock: SimulationClock = null, ids: IdSequence = null, application_no
 ## True means the event was accepted; closing during dispatch can stop later listeners.
 ## Invalid input consumes no ID and changes neither cache nor subscriptions.
 func emit_event(event_type: String, source_id: String = "", target_id: String = "", payload: Dictionary = {}) -> bool:
+	return not emit_event_with_receipt(event_type, source_id, target_id, payload).is_empty()
+
+
+## Publish once and return the accepted metadata and independent value payload.
+## Empty on rejection. Acceptance survives synchronous close and disabled caching.
+func emit_event_with_receipt(event_type: String, source_id: String = "", target_id: String = "", payload: Dictionary = {}) -> Dictionary:
 	if not _require_open():
-		return false
+		return {}
 	if not _simulation_mode or _clock == null or _clock.is_closed or _ids == null or _ids.is_closed:
 		push_error("EventBus: no live simulation metadata owner")
-		return false
+		return {}
 	if event_type.is_empty() or event_type == ANY_EVENT:
 		push_error("EventBus: invalid simulation event type")
-		return false
+		return {}
 	for key: Variant in payload:
 		if (typeof(key) == TYPE_STRING or typeof(key) == TYPE_STRING_NAME) and String(key) == _SIM_TIME_KEY:
 			push_error("EventBus: sim_time_ms is reserved")
-			return false
+			return {}
 	var copied: Variant = ValueSnapshot.copy_dictionary(payload)
 	if copied == null:
 		push_error("EventBus: simulation payload must be finite acyclic value data")
-		return false
+		return {}
 	var now: int = _clock.now_ms
 	var id: String = _ids.next_id("event")
 	if id.is_empty():
 		push_error("EventBus: local event ID allocation failed")
-		return false
+		return {}
 	copied[_SIM_TIME_KEY] = now
 	var event := DomainEvent.create_at(event_type, source_id, target_id, copied, id, float(now) / 1000.0)
+	var receipt := {"event_type": event_type, "event_id": id, "source_id": source_id,
+		"target_id": target_id, "sim_time_ms": now, "payload": ValueSnapshot.copy_dictionary(copied)}
 	_dispatch_event(event)
-	return true
+	return receipt
 
 
 ## Subscribe a valid Callable with exactly one effective unbound event argument.

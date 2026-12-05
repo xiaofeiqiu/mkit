@@ -8,6 +8,7 @@ var _clock: SimulationClock
 var _random: RandomStreams
 var _events: EventBus
 var _ids: IdSequence
+var _claimed_domains: Dictionary = {}
 var _disposed: bool = false
 
 ## Instance-local logical time; null after disposal.
@@ -55,6 +56,19 @@ func _init(seed: int, max_tasks_per_time_ms: int = 10000) -> void:
 	_random = RandomStreams.new(seed)
 	_ids = IdSequence.new()
 	_events = EventBus.new(_clock, _ids)
+
+
+## Reserve a nonempty module domain once for the lifetime of this simulation.
+## Claims require a live owner at a safe boundary and never retain module objects.
+func try_claim_runtime_domain(key: StringName) -> bool:
+	if _disposed or String(key).strip_edges().is_empty() or _claimed_domains.has(key):
+		return false
+	if _clock.is_closed or _clock.is_advancing() or _clock.is_faulted() or _clock.root_scope.is_closed:
+		return false
+	if _events.is_closed or _events.is_publishing() or _ids.is_closed or _random.is_closed:
+		return false
+	_claimed_domains[key] = true
+	return true
 
 
 ## Revoke time authority, retire tasks, close all containers and release owned references.

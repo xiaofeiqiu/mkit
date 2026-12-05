@@ -102,6 +102,9 @@ func test_tc_me_07_damage_applied_carries_scene_payload() -> void:
 	result.trace = {"after_crit": 24.0}
 
 	var de := CombatEvents.damage_applied(result)
+	# Later uses of the scene result must not rewrite the published value fields.
+	result.trace["after_crit"] = 0.0
+	result.applied_status_effects.clear()
 	assert_eq(de.event_type, CombatEvents.DAMAGE_APPLIED)
 	assert_eq(de.source_id, "player_01")
 	assert_eq(de.target_id, "enemy_01")

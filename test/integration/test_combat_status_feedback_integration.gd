@@ -194,6 +194,59 @@ func test_tc_int_cmb_03_lethal_damage_emits_death_and_updates_feedback() -> void
 	assert_eq((events.recent_events[-1] as DomainEvent).event_type, QuestEvents.ENEMY_KILLED)
 
 
+func test_mk_ac04_reentrant_damage_preserves_each_event_and_display_amount() -> void:
+	_boot_with_database(_make_database(null))
+	var feedback := _make_feedback_system()
+	var numbers := feedback.get_node("DamageNumbers") as ProbeDamageNumberSystem
+	var source := _make_entity("Source", "source", "player", false, false, false)
+	var target := _make_entity("Target", "target", "enemy", false, false, false)
+	var health := target.get_component("HealthComponent") as HealthComponent
+	health.current_hp = 10.0
+	var random := RandomStreams.new(7)
+	random.create_stream("hits", 7)
+	var policy := func(_hit: Dictionary, _draw: Callable) -> Dictionary:
+		return {"success": true, "computed_amount": 7.0, "critical": false}
+	var combat := CombatService.new(DamagePipeline.new(policy, ["physical"]), random, "hits")
+	var request := DamageRequest.new()
+	request.source = source
+	request.target = target
+	health.damaged.connect(health.apply_damage, CONNECT_ONE_SHOT)
+	health.apply_damage(combat.resolve(request))
+
+	assert_true(health.dead)
+	var reports := []
+	for event: DomainEvent in Mkit.events().recent_events:
+		if event.event_type == CombatEvents.DAMAGE_APPLIED:
+			reports.append([event.payload.actual_amount, event.payload.lethal])
+	# The nested application publishes first.
+	assert_eq(reports, [[3.0, true], [7.0, false]])
+	assert_eq(numbers.calls.map(func(call_data): return call_data.amount), [3.0, 7.0])
+	random.close()
+
+
+func test_mk_ac04_repeated_ready_preserves_living_and_dead_readings() -> void:
+	_boot_with_database(_make_database(null))
+	var target := _make_entity("Target", "target", "enemy", false, false, false)
+	var health := target.get_component("HealthComponent") as HealthComponent
+	var parent := health.get_parent()
+	health.current_hp = 20.0
+	parent.remove_child(health)
+	health.request_ready()
+	parent.add_child(health)
+	assert_eq(health.current_hp, 20.0)
+	assert_false(health.dead)
+	assert_eq(health.heal(5).after, 25.0)
+	assert_eq(health.to_save_data(), {"current_hp": 25.0, "dead": false})
+	health.current_hp = 0.0
+	parent.remove_child(health)
+	health.request_ready()
+	parent.add_child(health)
+	assert_eq(health.current_hp, 0.0)
+	assert_true(health.dead)
+	assert_false(health.heal(5).success)
+	assert_eq(health.to_save_data(), {"current_hp": 0.0, "dead": true})
+
+
 func test_mk_ac04_zero_actual_hit_and_rounded_damage() -> void:
 	_boot_with_database(_make_database(null))
 	var source := _make_entity("Source", "entity.int.source", "player", false, false, false)

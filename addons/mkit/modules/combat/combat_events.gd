@@ -12,14 +12,15 @@ const ENTITY_DIED := "entity_died"
 ## Build the scene damage_applied event. Its payload contains base_amount, final_amount, actual_amount,
 ## damage_type, element_type, critical, evaded, success, reason, lethal,
 ## applied_status_effects, trace, and the original DamageResult as result.
-## HealthComponent publishes this event after applying an accepted, non-evaded result.
+## Value fields describe this application even when callbacks reuse the original result.
+## Read actual_amount, critical and lethal from the payload for presentation.
 ## A null result builds an event with empty IDs and payload.
 static func damage_applied(result: DamageResult) -> DomainEvent:
 	var data: Dictionary = {}
 	var source_id := ""
 	var target_id := ""
 	if result != null:
-		data = result.to_debug_dict()
+		data = result.to_debug_dict().duplicate(true)
 		data["result"] = result
 		source_id = entity_id_of(result.source)
 		target_id = entity_id_of(result.target)

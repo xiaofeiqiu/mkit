@@ -527,9 +527,9 @@ sequenceDiagram
 var events := Mkit.events()
 events.subscribe(CombatEvents.DAMAGE_APPLIED, func(event: DomainEvent) -> void:
     var result: DamageResult = event.payload.get("result")
-    if result.was_critical:
+    if event.payload.critical:
         spawn_crit_vfx(result.target)
-    update_damage_number_ui(result.actual_amount, result.target)
+    update_damage_number_ui(event.payload.actual_amount, result.target)
 )
 events.subscribe(CombatEvents.ENTITY_DIED, func(event: DomainEvent) -> void:
     # 推进击杀任务、触发掉落……
@@ -589,8 +589,7 @@ sequenceDiagram
 # 精确订阅：只关心伤害
 var events := Mkit.events()
 events.subscribe(CombatEvents.DAMAGE_APPLIED, func(event: DomainEvent) -> void:
-    var result: DamageResult = event.payload.get("result")
-    print("命中 %.0f（暴击=%s）" % [result.actual_amount, result.was_critical])
+    print("命中 %.0f（暴击=%s）" % [event.payload.actual_amount, event.payload.critical])
 )
 
 # 通用订阅：监听一切领域事件（调试 / 统计 / 任务）

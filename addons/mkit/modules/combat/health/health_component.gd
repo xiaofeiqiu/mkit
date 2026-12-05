@@ -43,6 +43,8 @@ var stats: StatsComponent:
 
 
 func _ready() -> void:
+	if _configured:
+		return
 	if stats == null and owner != null:
 		stats = EntityContract.get_component(owner, "StatsComponent") as StatsComponent
 	var block: StatBlock
@@ -82,13 +84,15 @@ func apply_damage(result: DamageResult) -> void:
 		return
 	_life._hp = applied.after
 	var killer := result.source
+	# Status and signal callbacks can synchronously apply this same result again.
+	var damage_event := CombatEvents.damage_applied(result) if applied.actual > 0.0 else null
 	_apply_on_hit_statuses(result)
-	if applied.actual > 0.0:
+	if damage_event != null:
 		damaged.emit(result)
 		health_changed.emit(current_hp, get_max_hp())
 		var events := Mkit.events()
 		if events != null:
-			events.emit_domain_event(CombatEvents.damage_applied(result))
+			events.emit_domain_event(damage_event)
 	if applied.lethal:
 		_notify_death(killer)
 

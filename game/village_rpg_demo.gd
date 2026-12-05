@@ -1199,7 +1199,7 @@ func _on_damage_applied(event: DomainEvent) -> void:
 		return
 	_log(
 		"[COMBAT] %.0f damage to %s"
-		% [result.actual_amount, _entity_display_name(result.target)]
+		% [event.payload.actual_amount, _entity_display_name(result.target)]
 	)
 	if _has_entity_tag(result.target, "field_beast"):
 		_spawn_hit_effect(result.target)

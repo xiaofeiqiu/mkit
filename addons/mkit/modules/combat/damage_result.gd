@@ -36,49 +36,33 @@ var status_applications: Array[Dictionary] = []
 ## 伤害结算追踪数据；key 由 CombatService 写入，用于调试公式和测试。
 var trace: Dictionary = {}
 
-# Only CombatService records acceptance, after the pipeline and status rolls finish.
-var _accepted_values: Dictionary = {}
+# Cache the ID for cleanup after Godot detaches the native instance.
+var _lifetime_id := get_instance_id():
+	set(_replacement):
+		pass
 
 
-func _record_scene_acceptance() -> void:
-	_accepted_values = ValueSnapshot.copy_dictionary(_scene_values())
-
-
-static func _can_apply_to(result: DamageResult, health: HealthComponent) -> bool:
-	if result._accepted_values.is_empty() or not result.success or result.was_evaded:
-		return false
-	if not is_instance_valid(result.source) or not is_instance_valid(result.target):
-		return false
-	if not ValueSnapshot._matches_dictionary(result._scene_values(), result._accepted_values):
-		return false
-	return EntityContract.get_component(result.target, "HealthComponent") == health
-
-
-func _record_scene_lethality(lethal: bool) -> void:
-	was_lethal = lethal
-	_accepted_values["lethal"] = lethal
-
-
-func _scene_values() -> Dictionary:
-	var values := to_debug_dict()
-	values["source"] = source.get_instance_id()
-	values["target"] = target.get_instance_id()
-	values["status_applications"] = status_applications
-	return values
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_PREDELETE:
+		CombatService._forget_scene_result(_lifetime_id)
 
 
 ## Export the result fields for debugging and the scene damage_applied event payload.
 func to_debug_dict() -> Dictionary:
+	return _debug_values(self)
+
+
+static func _debug_values(result: DamageResult) -> Dictionary:
 	return {
-		"base_amount": base_amount,
-		"final_amount": final_amount,
-		"damage_type": damage_type,
-		"element_type": element_type,
-		"critical": was_critical,
-		"evaded": was_evaded,
-		"success": success,
-		"reason": reason,
-		"lethal": was_lethal,
-		"applied_status_effects": applied_status_effects,
-		"trace": trace
+		"base_amount": result.base_amount,
+		"final_amount": result.final_amount,
+		"damage_type": result.damage_type,
+		"element_type": result.element_type,
+		"critical": result.was_critical,
+		"evaded": result.was_evaded,
+		"success": result.success,
+		"reason": result.reason,
+		"lethal": result.was_lethal,
+		"applied_status_effects": result.applied_status_effects,
+		"trace": result.trace
 	}

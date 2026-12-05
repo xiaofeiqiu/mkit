@@ -234,7 +234,7 @@ func _process(_delta: float) -> void:
 
 ### 步骤 5：将玩家实体加入游戏场景
 
-在 Bootstrap 的 `initial_scene_path` 指向的游戏场景中，实例化玩家实体，放置在可见位置。
+在游戏场景中实例化玩家实体，放置在可见位置，并保存场景（例如 `res://game/main.tscn`）。确认 Bootstrap 的 `modules` 包含 `scenes`，再将 `initial_scene_path` 设为该游戏场景的路径。运行 Bootstrap，看到 `[mkit] application ready: entered res://game/main.tscn` 后即可测试玩家。
 
 ## 运行验证
 

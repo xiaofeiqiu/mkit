@@ -11,6 +11,60 @@ var _random: RandomStreams
 var _stream_id: String
 var _resolving := false
 
+# The callables share a lexical ledger. Callers can ask the service to resolve
+# a request or check a result, but cannot access or replace the ledger.
+static var _scene_results := _make_scene_result_operations():
+	get:
+		return _scene_results
+	set(_replacement):
+		pass
+
+
+static func _make_scene_result_operations() -> Dictionary:
+	var issued: Dictionary[int, Dictionary] = {}
+	var operations := {
+		"resolve": func(service: CombatService, request: DamageRequest) -> DamageResult:
+			var result := _calculate_scene(service, request)
+			if result.success and not result.was_evaded:
+				issued[result.get_instance_id()] = ValueSnapshot.copy_dictionary(_scene_values(result))
+			return result,
+		"accept": func(result: DamageResult, health: HealthComponent) -> bool:
+			var id := result.get_instance_id()
+			if not issued.has(id):
+				return false
+			if not is_instance_valid(result.source) or not is_instance_valid(result.target):
+				return false
+			if EntityContract.get_component(result.target, "HealthComponent") != health:
+				return false
+			var snapshot := issued[id]
+			if not ValueSnapshot._matches_dictionary(_scene_values(result), snapshot):
+				return false
+			# Lethality is set by the application, after validating the caller's fields.
+			result.was_lethal = health.current_hp <= result.final_amount
+			snapshot["lethal"] = result.was_lethal
+			return true,
+		"forget": func(id: int) -> void:
+			issued.erase(id),
+	}
+	operations.make_read_only()
+	return operations
+
+
+static func _scene_values(result: DamageResult) -> Dictionary:
+	var values := DamageResult._debug_values(result)
+	values["source"] = result.source.get_instance_id()
+	values["target"] = result.target.get_instance_id()
+	values["status_applications"] = result.status_applications
+	return values
+
+
+static func _accept_scene_result(result: DamageResult, health: HealthComponent) -> bool:
+	return _scene_results["accept"].call(result, health)
+
+
+static func _forget_scene_result(id: int) -> void:
+	_scene_results["forget"].call(id)
+
 
 ## Bind the scene calculation to a pipeline and an existing named stream.
 ## An unconfigured service rejects resolve calls.
@@ -26,12 +80,16 @@ func _init(pipeline: DamagePipeline = null, random: RandomStreams = null, stream
 ## non-evaded calculation. Pass the original, unmodified result to the target's HealthComponent
 ## to apply damage and publish scene events.
 func resolve(request: DamageRequest) -> DamageResult:
+	return _scene_results["resolve"].call(self, request)
+
+
+static func _calculate_scene(service: CombatService, request: DamageRequest) -> DamageResult:
 	var result := DamageResult.new()
-	if _resolving:
+	if service._resolving:
 		return _reject(result, "evaluation_in_progress")
 	if request == null or not is_instance_valid(request.source) or not is_instance_valid(request.target):
 		return _reject(result, "missing_source_or_target")
-	if _pipeline == null:
+	if service._pipeline == null:
 		return _reject(result, "missing_policy")
 
 	result.source = request.source
@@ -65,9 +123,9 @@ func resolve(request: DamageRequest) -> DamageResult:
 			"payload": request.payload,
 		},
 	}
-	_resolving = true
-	var computed := _pipeline.evaluate(hit, _random, _stream_id)
-	_resolving = false
+	service._resolving = true
+	var computed := service._pipeline.evaluate(hit, service._random, service._stream_id)
+	service._resolving = false
 	if not computed.success:
 		return _reject(result, computed.reason)
 	result.success = true
@@ -76,12 +134,11 @@ func resolve(request: DamageRequest) -> DamageResult:
 	result.trace = computed.trace
 	result.was_evaded = is_same(result.trace.get("evaded"), true)
 	if not result.was_evaded and not statuses.is_empty():
-		_resolve_statuses(statuses, result, _random.stream(_stream_id))
-	result._record_scene_acceptance()
+		_resolve_statuses(statuses, result, service._random.stream(service._stream_id))
 	return result
 
 
-func _status_candidates(entries: Array[Dictionary]) -> Variant:
+static func _status_candidates(entries: Array[Dictionary]) -> Variant:
 	var statuses: Array[Dictionary] = []
 	for entry in entries:
 		var id: Variant = entry.get("status_id", "")
@@ -99,7 +156,7 @@ func _status_candidates(entries: Array[Dictionary]) -> Variant:
 	return statuses
 
 
-func _resolve_statuses(statuses: Array[Dictionary], result: DamageResult, stream: RandomNumberGenerator) -> void:
+static func _resolve_statuses(statuses: Array[Dictionary], result: DamageResult, stream: RandomNumberGenerator) -> void:
 	for status in statuses:
 		if not stream.randf() < status.chance:
 			continue
@@ -112,21 +169,21 @@ func _resolve_statuses(statuses: Array[Dictionary], result: DamageResult, stream
 	result.trace["applied_status_effects"] = result.applied_status_effects.duplicate()
 
 
-func _stats(entity: Node) -> Dictionary:
+static func _stats(entity: Node) -> Dictionary:
 	var stats := EntityContract.get_component(entity, "StatsComponent") as StatsComponent
 	if stats == null:
 		return {"status": StatBlock.Status.SUCCESS, "values": {}}
 	return stats.effective_snapshot()
 
 
-func _life(entity: Node) -> Dictionary:
+static func _life(entity: Node) -> Dictionary:
 	var health := EntityContract.get_component(entity, "HealthComponent") as HealthComponent
 	if health == null:
 		return {}
 	return {"current_hp": health.current_hp, "max_hp": health.get_max_hp()}
 
 
-func _reject(result: DamageResult, reason: String) -> DamageResult:
+static func _reject(result: DamageResult, reason: String) -> DamageResult:
 	result.reason = reason
 	result.trace["failure"] = reason
 	return result

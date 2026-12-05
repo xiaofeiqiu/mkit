@@ -268,6 +268,13 @@ func test_scene_health_rejects_forged_and_modified_damage_results() -> void:
 	watch_signals(health)
 	watch_signals(status)
 
+	# Exercise the old self-registration entry point if it is reintroduced.
+	if forged.has_method("_record_scene_acceptance"):
+		forged.call("_record_scene_acceptance")
+	var operations := CombatService._scene_results
+	assert_true(operations.is_read_only())
+	CombatService._scene_results = {"accept": func(_result, _health): return true}
+	assert_true(is_same(CombatService._scene_results, operations))
 	health.apply_damage(forged)
 	assert_eq(health.current_hp, 40.0, "unissued result")
 	assert_eq(stream.state, initial_state)
@@ -277,18 +284,23 @@ func test_scene_health_rejects_forged_and_modified_damage_results() -> void:
 	assert_true(modified_amount.success)
 	assert_ne(stream.state, initial_state, "the configured policy sampled the named stream")
 	modified_amount.final_amount = 20.0
+	if modified_amount.has_method("_record_scene_acceptance"):
+		modified_amount.call("_record_scene_acceptance")
 	var modified_trace := combat.resolve(request)
 	assert_true(modified_trace.success)
 	modified_trace.trace.steps[0].amount = 99.0
 	var modified_status := combat.resolve(request)
 	assert_true(modified_status.success)
 	modified_status.status_applications.append({"status_id": STATUS_ID, "stacks": 1, "duration": 1.0})
+	var modified_lethality := combat.resolve(request)
+	assert_true(modified_lethality.success)
+	modified_lethality.was_lethal = true
 	request.target = source
 	var different_target := combat.resolve(request)
 	assert_true(different_target.success)
 	request.target = target
 	var resolved_state := stream.state
-	for result: DamageResult in [modified_amount, modified_trace, modified_status, different_target]:
+	for result: DamageResult in [modified_amount, modified_trace, modified_status, modified_lethality, different_target]:
 		health.apply_damage(result)
 		assert_eq(health.current_hp, 40.0)
 		assert_eq(stream.state, resolved_state, "applying a rejected result does not alter the cursor")

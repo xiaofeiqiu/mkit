@@ -119,7 +119,9 @@ func _register_modules(catalog: ModuleCatalog) -> void:
     catalog.replace(MkitModule.define("combat", ["effects"], {CombatService.SERVICE_ID: RecipeCombat}))
 ```
 
-在 Inspector 中将 `modules` 设为 `["combat"]`，按方式 A 配置 `resource_databases`，暂留空 `initial_scene_path`。运行后，服务列表应包含 `combat` 和 `effects`。继续按 [Recipe 03](03_health_and_stats.md) 执行 `DealDamageEffect`，基础伤害为 10 时应扣除 10 HP，暴击时扣除 20 HP（最多扣到 0 HP）。
+在 Inspector 中将 `modules` 设为 `["scenes", "combat"]`，按方式 A 配置 `resource_databases`。`combat` 会自动带上 `effects`。只验证服务时可留空 `initial_scene_path`。
+
+按 [Recipe 02](02_player_entity.md) 创建玩家后，将玩家实例放进单独保存的游戏场景（例如 `res://game/main.tscn`），并在 Bootstrap 的 `initial_scene_path` 填入该路径。运行 Bootstrap，控制台应显示 `[mkit] application ready: entered res://game/main.tscn`。再按 [Recipe 03](03_health_and_stats.md) 用 `DealDamageEffect` 测试伤害，基础伤害为 10 时应扣除 10 HP，暴击时扣除 20 HP（最多扣到 0 HP）。
 
 ### 步骤 3：添加启动验证代码
 

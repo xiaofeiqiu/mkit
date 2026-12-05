@@ -12,6 +12,7 @@ signal equipment_changed(slot_id: String, item: ItemInstance)
 @export var allowed_slots: Array[String] = ["weapon", "helmet", "armor", "ring", "amulet"]
 ## 已装备物品表；key 为槽位 id，value 为 ItemInstance。
 var equipped: Dictionary = {}
+var _attribute_restore_busy := false
 
 
 ## 用 GameplayContext 和当前运行时状态判断是否允许 `equip`；失败原因由对应查询 API 提供。
@@ -26,26 +27,41 @@ func can_equip(item: ItemInstance, slot_id: String) -> bool:
 	return definition.equipment_slot == slot_id
 
 
-## 执行 `equip` API；读取当前运行时状态，并通过返回值、signal 或事件报告结果。
+## Equip one item only after its complete modifier source and the displaced source validate together.
+## Publish stat_changed and equipment_changed only after the slot and sources are committed.
 func equip(item: ItemInstance, slot_id: String) -> bool:
-	if not can_equip(item, slot_id):
+	if _attribute_restore_busy or not can_equip(item, slot_id) or item.instance_id.strip_edges().is_empty():
 		return false
+	for other_slot in equipped:
+		if other_slot != slot_id and (equipped[other_slot] as ItemInstance).instance_id == item.instance_id:
+			return false
+	var modifiers: Variant = _item_modifiers(item)
+	if modifiers == null:
+		return false
+	var removed: Dictionary = {}
 	if equipped.has(slot_id):
-		unequip(slot_id)
-	equipped[slot_id] = item
-	_apply_item_modifiers(item)
-	equipment_changed.emit(slot_id, item)
-	return true
+		var previous: ItemInstance = equipped[slot_id]
+		removed[previous.instance_id] = true
+	var next := equipped.duplicate()
+	next[slot_id] = item
+	return StatsComponent._apply_owned_attribute_plan(self, {
+		"state": next, "remove": removed, "sources": {item.instance_id: modifiers},
+		"notifications": {slot_id: item}
+	})
 
 
-## 执行 `unequip` API；读取当前运行时状态，并通过返回值、signal 或事件报告结果。
+## Remove an item's complete source before clearing its slot; reject if the new attributes are invalid.
 func unequip(slot_id: String) -> ItemInstance:
-	if not equipped.has(slot_id):
+	if _attribute_restore_busy or not equipped.has(slot_id):
 		return null
 	var item := equipped[slot_id] as ItemInstance
-	_remove_item_modifiers(item)
-	equipped.erase(slot_id)
-	equipment_changed.emit(slot_id, null)
+	var next := equipped.duplicate()
+	next.erase(slot_id)
+	if not StatsComponent._apply_owned_attribute_plan(self, {
+		"state": next, "remove": {item.instance_id: true}, "sources": {},
+		"notifications": {slot_id: null}
+	}):
+		return null
 	return item
 
 
@@ -72,53 +88,113 @@ func to_save_data() -> Dictionary:
 	return {"slots": slots}
 
 
-## 从 SaveService 读出的 payload 恢复运行时字段；缺失字段保留当前默认值。
+## Restore slots and their complete sources, or leave both unchanged on rejection.
 func from_save_data(data: Dictionary) -> void:
+	var members := StatsComponent._attribute_members_for(self)
+	var error := StatsComponent._restore_attribute_group(members, {self: data}, false)
+	if not error.is_empty():
+		push_warning("EquipmentController load rejected: " + error)
+
+
+func _entity_restore_group() -> String:
+	return StatsComponent._ATTRIBUTE_GROUP
+
+
+func _entity_restore_role() -> String:
+	return StatsComponent._LEGACY_ATTRIBUTE_ROLES["EquipmentController"]
+
+
+func _entity_restore_legacy_roles() -> Dictionary:
+	return StatsComponent._LEGACY_ATTRIBUTE_ROLES.duplicate()
+
+
+func _entity_restore_busy() -> bool:
+	return _attribute_restore_busy
+
+
+func _restore_entity_group(members: Array, payloads: Dictionary, validate_only: bool) -> String:
+	return StatsComponent._restore_attribute_group(members, payloads, validate_only)
+
+
+func _attribute_restore_plan(data: Dictionary) -> Dictionary:
+	var slots: Variant = data.get("slots", {})
+	if not slots is Dictionary:
+		return {"error": "invalid saved slots"}
+	var restored: Dictionary = {}
+	var removed: Dictionary = {}
+	var sources: Dictionary = {}
 	for item in equipped.values():
 		if item is ItemInstance:
-			_remove_item_modifiers(item)
-	equipped.clear()
-	var slots: Dictionary = data.get("slots", {})
-	_remove_saved_slot_modifiers(slots)
-	for slot_id in slots.keys():
-		var key := str(slot_id)
-		if not allowed_slots.has(key):
-			continue
-		var raw: Variant = slots[slot_id]
-		if raw is Dictionary:
-			var item := ItemInstance.from_save_data(raw)
-			equipped[key] = item
-			_apply_item_modifiers(item)
-			equipment_changed.emit(key, item)
+			removed[item.instance_id] = true
+	for slot_id in slots:
+		if typeof(slot_id) != TYPE_STRING or not allowed_slots.has(slot_id) or not slots[slot_id] is Dictionary:
+			return {"error": "invalid saved slot"}
+		var raw: Dictionary = slots[slot_id]
+		if not _valid_saved_item(raw):
+			return {"error": "invalid saved item data"}
+		var item := ItemInstance.from_save_data(raw.duplicate(true))
+		if not can_equip(item, slot_id) or item.instance_id.strip_edges().is_empty() or sources.has(item.instance_id):
+			return {"error": "invalid or duplicate saved item"}
+		var modifiers: Variant = _item_modifiers(item)
+		if modifiers == null:
+			return {"error": "invalid saved modifiers"}
+		restored[slot_id] = item
+		sources[item.instance_id] = modifiers
+	var notifications: Dictionary = {}
+	for slot_id in equipped:
+		if not restored.has(slot_id):
+			notifications[slot_id] = null
+	for slot_id in restored:
+		if not equipped.has(slot_id) or equipped[slot_id].to_save_data() != restored[slot_id].to_save_data():
+			notifications[slot_id] = restored[slot_id]
+	return {"state": restored, "remove": removed, "sources": sources, "notifications": notifications, "legacy_mirrors": sources}
 
 
-func _apply_item_modifiers(item: ItemInstance) -> void:
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats == null:
-		return
+func _valid_saved_item(raw: Dictionary) -> bool:
+	for key in ["instance_id", "definition_id"]:
+		if typeof(raw.get(key, "")) != TYPE_STRING:
+			return false
+	if SaveData.read_int(raw.get("quantity", 1), 1) == null or SaveData.read_int(raw.get("upgrade_level", 0), 0) == null:
+		return false
+	var durability: Variant = raw.get("durability", 1.0)
+	if typeof(durability) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(durability)):
+		return false
+	if not raw.get("metadata", {}) is Dictionary or not raw.get("rolled_affixes", []) is Array:
+		return false
+	for affix in raw.get("rolled_affixes", []):
+		if not affix is Dictionary:
+			return false
+	return true
+
+
+func _commit_attribute_plan(plan: Dictionary) -> void:
+	equipped = plan.state
+
+
+func _notify_attribute_plan(plan: Dictionary) -> void:
+	var slots: Array = plan.notifications.keys()
+	slots.sort()
+	for slot_id in slots:
+		equipment_changed.emit(slot_id, plan.notifications[slot_id])
+
+
+func _item_modifiers(item: ItemInstance) -> Variant:
 	var definition := get_item_definition(item.definition_id)
 	if definition == null:
-		return
+		return null
+	var modifiers: Array[StatModifier] = []
 	for mod_def in definition.stat_modifiers:
-		stats.add_modifier(StatModifier.from_definition(mod_def, item.instance_id))
+		if mod_def == null:
+			return null
+		var modifier := StatModifier.from_definition(mod_def, item.instance_id)
+		modifier.restored_by_owner = true
+		modifiers.append(modifier)
 	for rolled in item.rolled_affixes:
-		rolled.source_id = item.instance_id
-		stats.add_modifier(rolled)
+		if rolled == null:
+			return null
+		var modifier := rolled.copy()
+		modifier.source_id = item.instance_id
+		modifier.restored_by_owner = true
+		modifiers.append(modifier)
+	return modifiers
 
-
-func _remove_item_modifiers(item: ItemInstance) -> void:
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats != null:
-		stats.remove_modifiers_from_source(item.instance_id)
-
-
-func _remove_saved_slot_modifiers(slots: Dictionary) -> void:
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats == null:
-		return
-	for raw in slots.values():
-		if not (raw is Dictionary):
-			continue
-		var source_id := str(raw.get("instance_id", ""))
-		if source_id != "":
-			stats.remove_modifiers_from_source(source_id)

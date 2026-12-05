@@ -16,8 +16,11 @@ var source_id: String = ""
 var source: Node = null
 ## 本次行为或结果作用的目标节点；为空表示尚未选定目标。
 var target: Node = null
-## 剩余持续时间，单位为秒；负数通常表示永久效果。
+## Remaining scene lifetime in seconds; nonpositive means expired and awaiting source cleanup.
 var remaining_duration: float = 0.0
+## Whether automatic expiry has reported a rejected source removal for this retained instance.
+## This diagnostic is local to the instance; restoration retries from remaining_duration.
+var expiration_blocked: bool = false
 ## 距离下一次状态 tick 的剩余秒数。
 var tick_timer: float = 0.0
 ## 状态或效果层数；应大于 0，并受定义的最大层数限制。
@@ -41,4 +44,5 @@ func setup(
 	target = target_entity
 	stacks = initial_stacks
 	remaining_duration = duration_override if duration_override > 0 else definition.duration
+	expiration_blocked = false
 	tick_timer = definition.tick_interval

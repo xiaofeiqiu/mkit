@@ -90,7 +90,7 @@ func _on_choosing_reward(options: Array[RewardOption]) -> void:
 
 再做两个让玩家有得选（reward 默认抽 3 个，池至少要有 3 个不同 id）：
 
-- `reward.attack_up`（`ApplyStatModifierEffect`：`stat_id="attack_power"`, `operation=FLAT_ADD`, `value=5`, `apply_to_source=true`, `duration=-1` 永久）
+- `reward.attack_up`（`ApplyStatModifierEffect`：`effect_id="reward.attack_up.effect"`, `stat_id="attack_power"`, `operation=FLAT_ADD`, `value=5`, `apply_to_source=true`, `duration=-1` 永久）
 - `reward.gold`（`AddCurrencyEffect`：`currency_id="gold"`, `amount=25`）
 
 > `AddCurrencyEffect` / `SpendCurrencyEffect` 的 `currency_id` / `amount` 是普通 `var`（非 `@export`），无法在 Inspector 直接填。要在编辑器里配奖励，优先用带 `@export` 的 effect（`HealEffect`、`ApplyStatModifierEffect`、`GrantItemEffect`）；货币奖励可改为在代码里构造，或在 [Recipe 11](11_progression_and_save.md) 用 `ProgressionService` 直接加。

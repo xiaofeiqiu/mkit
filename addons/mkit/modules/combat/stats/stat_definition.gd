@@ -1,25 +1,84 @@
 class_name StatDefinition
 extends ContentDefinition
-## 说明：`StatDefinition` 是 属性系统 的静态内容定义，负责描述可被 ContentService 注册和查找的资源数据。
-## 上游：通常由 ResourceDatabase、ContentService 和编辑器资源配置创建或调用。
-## 下游：会连接领域服务、controller、effect 或生成器，不直接依赖具体游戏内容。
-## 使用：当项目需要用资源配置可复用内容，而不是把具体数值写死在代码里时使用它。
-## 示例：在 ResourceDatabase 中加入 `StatDefinition` 资源，再通过 ContentService 按 id 查询。
+## Declares a stat's identity, required initial value and effective domain.
+## StatBlock copies the definition at configuration; edits to a Resource are not runtime mutations.
+## Only optional definitions may supply a default instead of an explicit initial value.
 
-## ContentService 注册属性定义时使用的稳定 id；StatsComponent 的 base_stats 按它取值。
+## Policy for an effective value outside a bounded endpoint.
+enum BoundaryPolicy { REJECT, CLAMP }
+
+## Stable, non-empty content and attribute identifier.
 @export var stat_id: String = ""
-## UI 和编辑器中显示的名称；不参与内容 id 注册，留空时调用方可回退到稳定 id。
+## Optional display label, not part of the calculation.
 @export var display_name: String = ""
-## 该属性未被组件显式配置时使用的基础值。
-@export var default_value: float = 0.0
-## 属性计算后的最小允许值；使用 -INF 表示不限制下界。
+## Required attributes must have an explicit initial value.
+@export var required: bool = true
+## Optional default; NAN denotes no supplied default and is invalid for optional definitions.
+@export var default_value: float = NAN
+## Finite lower bound; -INF denotes no lower bound.
 @export var min_value: float = -INF
-## 属性计算后的最大允许值；使用 INF 表示不限制上界。
+## Finite upper bound; INF denotes no upper bound.
 @export var max_value: float = INF
-## 该属性是否按百分比展示；只影响显示约定，不改变内部数值单位。
+## Whether a finite lower endpoint is included.
+@export var min_inclusive: bool = true
+## Whether a finite upper endpoint is included.
+@export var max_inclusive: bool = true
+## Closed lower endpoints may clamp; open endpoints must reject.
+@export var min_policy: BoundaryPolicy = BoundaryPolicy.REJECT
+## Closed upper endpoints may clamp; open endpoints must reject.
+@export var max_policy: BoundaryPolicy = BoundaryPolicy.REJECT
+## Display metadata only.
 @export var is_percent: bool = false
 
 
-## 返回 ContentService 注册和查找使用的稳定 content id；id 为空时按该资源定义的备用字段处理。
+## Return the stable identifier registered with ContentService.
 func get_content_id() -> String:
 	return stat_id
+
+
+## Return an empty string for a valid definition, otherwise a rejection reason.
+func validate_domain() -> String:
+	if stat_id.strip_edges().is_empty():
+		return "empty_stat_id"
+	if is_nan(min_value) or is_nan(max_value) or min_value == INF or max_value == -INF:
+		return "invalid_domain"
+	if min_value > max_value or (min_value == max_value and not (min_inclusive and max_inclusive)):
+		return "empty_domain"
+	if min_policy not in [BoundaryPolicy.REJECT, BoundaryPolicy.CLAMP] or max_policy not in [BoundaryPolicy.REJECT, BoundaryPolicy.CLAMP]:
+		return "invalid_boundary_policy"
+	if (min_policy == BoundaryPolicy.CLAMP and (not min_inclusive or not is_finite(min_value))) or (max_policy == BoundaryPolicy.CLAMP and (not max_inclusive or not is_finite(max_value))):
+		return "clamp_requires_closed_finite_endpoint"
+	if not required and not is_finite(default_value):
+		return "missing_or_invalid_default"
+	if not is_nan(default_value) and not contains(default_value):
+		return "invalid_default"
+	return ""
+
+
+## Test an already-declared domain without clamping or accepting non-finite values.
+func contains(value: float) -> bool:
+	return is_finite(value) and not _below(value) and not _above(value)
+
+
+## Resolve an effective value using the declared endpoint policies; null means rejected.
+## Base and default values must use contains() instead and are never clamped.
+func resolve_effective(value: float) -> Variant:
+	if not is_finite(value):
+		return null
+	if _below(value):
+		if min_policy != BoundaryPolicy.CLAMP:
+			return null
+		value = min_value
+	if _above(value):
+		if max_policy != BoundaryPolicy.CLAMP:
+			return null
+		value = max_value
+	return value if contains(value) else null
+
+
+func _below(value: float) -> bool:
+	return value < min_value or (value == min_value and not min_inclusive)
+
+
+func _above(value: float) -> bool:
+	return value > max_value or (value == max_value and not max_inclusive)

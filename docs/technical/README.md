@@ -1,6 +1,6 @@
 # Technical Design Workflow
 
-本目录是 MKit 上游独立技术设计的唯一维护入口。它记录**尚待实现的技术契约**，不是当前 API reference，也不是另一个框架架构规范。[AGENTS.md](../../AGENTS.md) 规定门禁和角色权限；当前已实现架构、公开契约与兼容性仍分别以 [Architecture](../architecture.md)、源码 Godot `##` doc comment 与由其生成的 API reference（见[文档入口](../readme.md)）、[Compatibility](../compatibility.md) 为准。
+本目录是 MKit 上游独立技术设计的唯一维护入口。它记录**尚待实现的技术契约**，不是当前 API reference，也不是另一个框架架构规范。[AGENTS.md](https://github.com/xiaofeiqiu/mkit/blob/main/AGENTS.md) 规定门禁和角色权限；当前已实现架构、公开契约与兼容性仍分别以 [Architecture](../architecture.md)、源码 Godot `##` doc comment 与由其生成的 API reference（见[文档入口](../readme.md)）、[Compatibility](../compatibility.md) 为准。
 
 ## 何时需要独立设计
 

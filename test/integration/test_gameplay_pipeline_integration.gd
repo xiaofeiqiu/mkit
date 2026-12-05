@@ -530,7 +530,6 @@ func _make_player(ability_ids: Array[String]) -> EntityRoot:
 		"damage_multiplier": 1.0,
 		"healing_multiplier": 1.0
 	}
-	stats.mark_save_baseline()
 
 	var receiver := player.get_node("CommandReceiver") as CommandReceiver
 	receiver.receiver_id = "player.int"

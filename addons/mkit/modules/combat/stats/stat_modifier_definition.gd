@@ -8,19 +8,15 @@ extends Resource
 
 ## 公开枚举 `Operation`，限定 `StatModifierDefinition` 可接受的配置或运行时状态取值。
 enum Operation { FLAT_ADD, PERCENT_ADD, PERCENT_MULTIPLY, OVERRIDE, CLAMP_MIN, CLAMP_MAX }
-## 公开枚举 `StackingRule`，限定 `StatModifierDefinition` 可接受的配置或运行时状态取值。
-enum StackingRule { STACK, REPLACE_SAME_SOURCE, HIGHEST_ONLY, LOWEST_ONLY, UNIQUE }
-## 属性修饰定义的稳定 id；生成 StatModifier 时用于来源追踪和重复叠加判断。
+## Stable non-empty modifier id, unique within its source and stat.
 @export var modifier_id: String = ""
 ## 引用的 StatDefinition id；为空字符串表示未绑定，使用前应由调用方处理缺失情况。
 @export var stat_id: String = ""
 ## 属性修饰运算类型；决定 value 是加法、倍率还是覆盖等规则。
 @export var operation: Operation = Operation.FLAT_ADD
-## 属性或修饰器数值；具体含义由 operation 或所在定义决定。
+## Finite raw value; PERCENT_MULTIPLY is a nonnegative factor (1.2, not 0.2).
 @export var value: float = 0.0
 ## 属性修饰应用优先级；数值越小越早参与计算。
 @export var priority: int = 0
-## 同源或同类修饰叠加规则；决定重复应用时覆盖、刷新还是累加。
-@export var stacking_rule: StackingRule = StackingRule.STACK
 ## 标签集合，用于条件筛选、事件追踪和 UI 分组；建议使用短小稳定的 String 标识。
 @export var tags: Array[String] = []

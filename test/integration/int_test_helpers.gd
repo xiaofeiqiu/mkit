@@ -405,7 +405,7 @@ static func add_stats_component(entity: Node, base_stats: Dictionary = {}) -> St
 	var components := ensure_child(entity, "Components")
 	var existing := components.get_node_or_null("StatsComponent") as StatsComponent
 	if existing != null:
-		existing.base_stats = base_stats.duplicate(true)
+		existing.set_base_batch(base_stats)
 		return existing
 	var stats := StatsComponent.new()
 	stats.name = "StatsComponent"

@@ -383,3 +383,43 @@ func test_invalid_last_entity_leaves_earlier_root_untouched() -> void:
 	assert_false(service.load_game(scene))
 	assert_eq(provider.value, 99)
 	assert_false(service.save_game(scene))
+
+
+func test_unknown_ordinary_component_remains_nonfatal_and_saveable() -> void:
+	var scene := Node.new()
+	add_child_autofree(scene)
+	var parts := _add_entity(scene, "player")
+	var component := parts.component as ProbeComponent
+	var agent := parts.agent as EntitySaveAgent
+	var save := _make_save_service()
+	component.value = 17
+	assert_true(save.save_game(scene))
+	var envelope := _read_json(_save_path)
+	assert_eq(envelope.entities.player.restore_groups, {})
+	envelope.entities.player.components.RemovedAbility = {"value": 99}
+	_write_json(_save_path, envelope)
+	component.value = 5
+	watch_signals(save)
+	assert_eq(agent.validate_entity_record(envelope.entities.player), "")
+	assert_true(save.load_game(scene))
+	assert_eq(component.value, 17)
+	assert_eq(save.last_load_status, "primary")
+	assert_true(save.load_errors.is_empty())
+	assert_true(agent.has_save_errors(), "preserve the diagnostic for the missing ordinary component")
+	assert_string_contains(agent.get_save_errors()[0], "RemovedAbility")
+	assert_signal_emit_count(save, "load_completed", 1)
+	assert_signal_not_emitted(save, "load_failed")
+	assert_true(save.save_game(scene), "ordinary unknown keys must not block future saves")
+	assert_false(_read_json(_save_path).entities.player.components.has("RemovedAbility"))
+	# Truly legacy ordinary records remain nonfatal too.
+	envelope.entities.player.erase("restore_groups")
+	_write_json(_save_path, envelope)
+	component.value = 0
+	assert_true(save.load_game(scene))
+	assert_eq(component.value, 17)
+	assert_eq(save.last_load_status, "primary")
+	assert_true(agent.has_save_errors())
+	assert_string_contains(agent.get_save_errors()[0], "RemovedAbility")
+	assert_signal_emit_count(save, "load_completed", 2)
+	assert_signal_not_emitted(save, "load_failed")
+	assert_true(save.save_game(scene))

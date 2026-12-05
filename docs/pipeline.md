@@ -620,7 +620,7 @@ sequenceDiagram
     Note over SP,E: [mkit 内部] 注入阶段
     SP->>E: _initialize_identity()  (faction/tags/definition_id/entity_id)
     SP->>E: _initialize_command_receiver()  (configure_receiver_id)
-    SP->>E: _initialize_stats()  (用 base_stats 覆盖 + mark_save_baseline)
+    SP->>E: _initialize_stats()  (装配时 initialize(base_stats)，验证并建立 baseline)
     SP->>E: parent.add_child(entity) + 设 global_position
     SP->>E: _initialize_abilities()  (register_ability × N)
     SP-->>Caller: entity（并发 entity_spawned 信号）
@@ -1105,7 +1105,7 @@ flowchart TB
     C -->|是| D["_tick_status：跑 effects_on_tick<br/>重置 tick_timer"]:::mkitCore
     C -->|否| E{"remaining_duration <= 0?"}:::mkitCore
     D --> E
-    E -->|是| F["remove_status：跑 effects_on_remove<br/>+ 卸下 stat_modifiers"]:::mkitCore
+    E -->|是| F["remove_status：验证并卸下完整来源<br/>成功后跑 effects_on_remove"]:::mkitCore
 
     classDef mkitCore fill:#4A90D9,color:#fff,stroke:#2C6FAC
 ```

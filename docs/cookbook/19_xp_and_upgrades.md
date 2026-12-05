@@ -116,8 +116,11 @@ xp_thresholds = [50, 80, 120, 200, 300]
 xp.level_up.connect(func(old_level: int, new_level: int):
     var stats := EntityContract.get_component(self, "StatsComponent") as StatsComponent
     if stats != null:
-        # source_id 用等级标记，存档恢复后不重复叠加由 StatsComponent baseline 机制保证
-        stats.add_modifier(StatModifier.from_definition(_level_hp_bonus, "level_%d" % new_level))
+        # 每级一个完整来源，重放同一等级只替换该来源。
+        var source_id := "level_%d" % new_level
+        var result := stats.replace_source(source_id, [StatModifier.from_definition(_level_hp_bonus, source_id)])
+        if result.status == StatBlock.Status.REJECTED:
+            return
     var health := EntityContract.get_component(self, "HealthComponent") as HealthComponent
     if health != null:
         health.current_hp = health.get_max_hp()   # 升级回满
@@ -125,7 +128,7 @@ xp.level_up.connect(func(old_level: int, new_level: int):
 )
 ```
 
-`_level_hp_bonus` 是一个 `StatModifierDefinition`（`stat_id="max_hp"`, `operation=FLAT_ADD`, `value=10`）。
+`_level_hp_bonus` 是一个 `StatModifierDefinition`（`modifier_id="level.hp_bonus"`, `stat_id="max_hp"`, `operation=FLAT_ADD`, `value=10`）。
 
 ### 步骤 3：创建升级树的 UpgradeDefinition
 
@@ -175,7 +178,7 @@ func try_buy_upgrade(upgrade_id: String, player: Node) -> bool:
 
 `unlock_or_level_up()` 一次完成：扣货币 → 升级等级 +1 → 记录 `unlock_content_ids` 解锁 → 用传入 context 执行 `effects` → 发 `currency_changed` / `upgrade_level_changed` / `content_unlocked`。
 
-> 传 context 很重要：`ApplyStatModifierEffect` 要靠 `source` 找到玩家的 `StatsComponent`。不传则属性类效果落不到人身上。
+> 传 context 很重要：`ApplyStatModifierEffect` 需要稳定非空 `effect_id`（重复叠加使用 `stack_each_application=true`，固定来源替换使用 false），并靠 `source` 找到玩家的 `StatsComponent`。不传则属性类效果落不到人身上。
 
 ### 步骤 5：升级树 UI 渲染与门禁
 

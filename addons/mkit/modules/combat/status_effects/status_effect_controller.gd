@@ -12,61 +12,110 @@ signal status_applied(status_id: String, stacks: int)
 signal status_removed(status_id: String)
 ## 当 `StatusEffectController` 发生 `status ticked` 事件时发出，供 UI、音频、VFX、任务或测试订阅。
 signal status_ticked(status_id: String)
-## 当前生效的状态实例表；key 通常为 status id 或实例 id。
+## 持有属性来源的状态实例表，含到期后等待合法清理的实例；key 为 status id。
 var active_statuses: Dictionary = {}
+var _attribute_restore_busy := false
 
 
 func _process(delta: float) -> void:
-	for status_id in active_statuses.keys().duplicate():
-		var instance := active_statuses[status_id] as StatusEffectInstance
+	if active_statuses.is_empty() or StatsComponent._attribute_members_busy(StatsComponent._attribute_members_for(self)):
+		return
+	for status_id in active_statuses.keys():
+		var instance := active_statuses.get(status_id) as StatusEffectInstance
+		if instance == null:
+			continue
+		# An expired instance only owns a pending source cleanup. Never tick it again.
+		if instance.remaining_duration <= 0.0:
+			_expire_status(status_id, instance)
+			continue
 		var definition := get_definition(status_id)
 		if definition == null:
 			continue
-		instance.remaining_duration -= delta
-		instance.tick_timer -= delta
-		if definition.tick_interval > 0 and instance.tick_timer <= 0:
+		# Preserve the existing single-tick-per-frame policy, including a tick due
+		# exactly at expiry, but never advance a timer past the status lifetime.
+		var elapsed := minf(delta, instance.remaining_duration)
+		instance.remaining_duration -= elapsed
+		instance.tick_timer -= elapsed
+		if definition.tick_interval > 0 and instance.tick_timer <= 0.0:
 			_tick_status(instance, definition)
+			# Effects/observers may remove or replace an instance synchronously.
+			if active_statuses.get(status_id) != instance:
+				continue
 			instance.tick_timer = definition.tick_interval
-		if instance.remaining_duration <= 0:
-			remove_status(status_id)
+		if instance.remaining_duration <= 0.0:
+			_expire_status(status_id, instance)
 
 
-## 将传入 payload 或 effect 应用到目标对象；返回值、signal 或 event 表示实际结果。
+func _expire_status(status_id: String, instance: StatusEffectInstance) -> void:
+	instance.remaining_duration = 0.0
+	if remove_status(status_id):
+		return
+	# A rejected attribute mutation keeps its source and instance intact.
+	# Report once per retained instance, and retry cleanup without ticking.
+	if not instance.expiration_blocked:
+		instance.expiration_blocked = true
+		push_warning("StatusEffectController: expired status '%s' source removal rejected; cleanup pending" % status_id)
+
+
+## Apply or refresh a status; an expired instance awaiting source cleanup rejects reapplication.
+## A rejection does not publish status_applied or change the retained instance.
+## A new instance and its sources are committed before stat_changed; gameplay
+## apply effects and status_applied follow that commit.
 func apply_status(
 	status_id: String, source: Node, stacks: int = 1, duration_override: float = -1.0
 ) -> bool:
+	if StatsComponent._attribute_members_busy(StatsComponent._attribute_members_for(self)):
+		return false
 	var definition := get_definition(status_id)
 	if definition == null:
 		return false
 	if active_statuses.has(status_id):
 		var existing := active_statuses[status_id] as StatusEffectInstance
+		if existing.remaining_duration <= 0.0:
+			return false
 		_apply_stack_rule(existing, definition, stacks, duration_override)
 		status_applied.emit(status_id, existing.stacks)
 		return true
 	var instance := StatusEffectInstance.new()
 	instance.setup(definition, source, owner, stacks, duration_override)
 	instance.source_id = _get_source_id(source)
-	active_statuses[status_id] = instance
-	_apply_stat_modifiers(instance, definition)
+	var modifiers: Variant = _build_stat_modifiers(instance, definition)
+	if modifiers == null:
+		return false
+	var next := active_statuses.duplicate()
+	next[status_id] = instance
+	if not StatsComponent._apply_owned_attribute_plan(self, {
+		"state": next, "remove": {}, "sources": {instance.instance_id: modifiers}
+	}):
+		return false
 	_execute_effects(definition.effects_on_apply, instance)
 	status_applied.emit(status_id, instance.stacks)
 	return true
 
 
-## 从当前集合或状态移除传入数据；目标不存在时安全返回。
-func remove_status(status_id: String) -> void:
+## Remove the status instance and source together before any notifications or removal effects; a rejected source
+## removal retains the instance and source. An expired instance only retries cleanup.
+## Missing statuses are a no-op.
+func remove_status(status_id: String) -> bool:
+	if StatsComponent._attribute_members_busy(StatsComponent._attribute_members_for(self)):
+		return false
 	if not active_statuses.has(status_id):
-		return
+		return true
 	var instance := active_statuses[status_id] as StatusEffectInstance
+	var next := active_statuses.duplicate()
+	next.erase(status_id)
+	if not StatsComponent._apply_owned_attribute_plan(self, {
+		"state": next, "remove": {instance.instance_id: true}, "sources": {}
+	}):
+		return false
 	var definition := get_definition(status_id)
 	if definition != null:
 		_execute_effects(definition.effects_on_remove, instance)
-		_remove_stat_modifiers(instance)
-	active_statuses.erase(status_id)
 	status_removed.emit(status_id)
+	return true
 
 
-## 检查当前集合或对象是否包含 `status`；缺失或空值时返回 false。
+## Whether the controller still owns the status, including an expired pending source cleanup.
 func has_status(status_id: String) -> bool:
 	return active_statuses.has(status_id)
 
@@ -80,6 +129,7 @@ func to_save_data() -> Dictionary:
 			active.append(
 				{
 					"status_id": instance.definition_id,
+					"instance_id": instance.instance_id,
 					"stacks": instance.stacks,
 					"remaining_duration": instance.remaining_duration,
 					"source_id": instance.source_id
@@ -88,12 +138,84 @@ func to_save_data() -> Dictionary:
 	return {"active": active}
 
 
-## 从 SaveService 读出的 payload 恢复运行时字段；缺失字段保留当前默认值。
+## Restore status instances and sources without replaying apply/remove effects.
+## Nonpositive remaining duration resumes pending cleanup, never ticking again.
 func from_save_data(data: Dictionary) -> void:
-	_clear_statuses_for_load()
-	for raw in data.get("active", []):
-		if raw is Dictionary:
-			_restore_status_entry(raw)
+	var members := StatsComponent._attribute_members_for(self)
+	var error := StatsComponent._restore_attribute_group(members, {self: data}, false)
+	if not error.is_empty():
+		push_warning("StatusEffectController load rejected: " + error)
+
+
+func _entity_restore_group() -> String:
+	return StatsComponent._ATTRIBUTE_GROUP
+
+
+func _entity_restore_role() -> String:
+	return StatsComponent._LEGACY_ATTRIBUTE_ROLES["StatusEffectController"]
+
+
+func _entity_restore_legacy_roles() -> Dictionary:
+	return StatsComponent._LEGACY_ATTRIBUTE_ROLES.duplicate()
+
+
+func _entity_restore_busy() -> bool:
+	return _attribute_restore_busy
+
+
+func _restore_entity_group(members: Array, payloads: Dictionary, validate_only: bool) -> String:
+	return StatsComponent._restore_attribute_group(members, payloads, validate_only)
+
+
+func _attribute_restore_plan(data: Dictionary) -> Dictionary:
+	var entries: Variant = data.get("active", [])
+	if not entries is Array:
+		return {"error": "invalid saved status entries"}
+	var restored: Dictionary = {}
+	var removed: Dictionary = {}
+	var sources: Dictionary = {}
+	for instance: StatusEffectInstance in active_statuses.values():
+		removed[instance.instance_id] = true
+	for raw in entries:
+		if not raw is Dictionary:
+			return {"error": "invalid saved status"}
+		for key in ["status_id", "source_id", "instance_id"]:
+			if typeof(raw.get(key, "")) != TYPE_STRING:
+				return {"error": "invalid saved status identity"}
+		var status_id: String = raw.get("status_id", "")
+		var definition := get_definition(status_id)
+		if definition == null or restored.has(status_id):
+			return {"error": "unknown or duplicate saved status"}
+		var stacks: Variant = SaveData.read_int(raw.get("stacks", 1), 1)
+		var duration: Variant = raw.get("remaining_duration", definition.duration)
+		if stacks == null or typeof(duration) not in [TYPE_INT, TYPE_FLOAT] or not is_finite(float(duration)):
+			return {"error": "invalid saved status fields"}
+		var instance := StatusEffectInstance.new()
+		var source_id: String = raw.get("source_id", "")
+		instance.setup(definition, _resolve_source(source_id), owner, stacks, float(duration))
+		instance.source_id = source_id
+		instance.remaining_duration = float(duration)
+		if raw.has("instance_id"):
+			instance.instance_id = raw.instance_id
+		elif active_statuses.has(status_id):
+			instance.instance_id = active_statuses[status_id].instance_id
+		if instance.instance_id.strip_edges().is_empty() or sources.has(instance.instance_id):
+			return {"error": "invalid or duplicate status source identity"}
+		var modifiers: Variant = _build_stat_modifiers(instance, definition)
+		if modifiers == null:
+			return {"error": "invalid saved modifier source"}
+		sources[instance.instance_id] = modifiers
+		restored[status_id] = instance
+	return {"state": restored, "remove": removed, "sources": sources}
+
+
+func _commit_attribute_plan(plan: Dictionary) -> void:
+	active_statuses = plan.state
+
+
+func _notify_attribute_plan(_plan: Dictionary) -> void:
+	# Restoration intentionally does not replay gameplay status notifications.
+	pass
 
 
 ## 读取当前对象中的 `definition`；未找到时返回 null、空集合或该 API 的默认值。
@@ -143,46 +265,17 @@ func _apply_stack_rule(
 			pass
 
 
-func _apply_stat_modifiers(
-	instance: StatusEffectInstance, definition: StatusEffectDefinition
-) -> void:
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats == null:
-		return
+func _build_stat_modifiers(instance: StatusEffectInstance, definition: StatusEffectDefinition) -> Variant:
+	var modifiers: Array[StatModifier] = []
 	for mod_def in definition.stat_modifiers:
-		var modifier := StatModifier.from_definition(
-			mod_def, instance.instance_id, instance.remaining_duration
-		)
-		stats.add_modifier(modifier)
+		if mod_def == null:
+			return null
+		var modifier := StatModifier.from_definition(mod_def, instance.instance_id, instance.remaining_duration)
+		# The controller restores this source from its status record, even at expiry.
+		modifier.restored_by_owner = true
+		modifiers.append(modifier)
 		instance.applied_modifier_ids.append(modifier.modifier_id)
-
-
-func _remove_stat_modifiers(instance: StatusEffectInstance) -> void:
-	var stats := EntityContract.get_component(owner, "StatsComponent") as StatsComponent
-	if stats != null:
-		stats.remove_modifiers_from_source(instance.instance_id)
-
-
-func _clear_statuses_for_load() -> void:
-	for status_id in active_statuses.keys():
-		var instance := active_statuses[status_id] as StatusEffectInstance
-		if instance != null:
-			_remove_stat_modifiers(instance)
-	active_statuses.clear()
-
-
-func _restore_status_entry(data: Dictionary) -> void:
-	var status_id := str(data.get("status_id", ""))
-	var definition := get_definition(status_id)
-	if definition == null:
-		return
-	var instance := StatusEffectInstance.new()
-	var source_id := str(data.get("source_id", ""))
-	instance.setup(definition, _resolve_source(source_id), owner, int(data.get("stacks", 1)), float(data.get("remaining_duration", definition.duration)))
-	instance.source_id = source_id
-	instance.remaining_duration = float(data.get("remaining_duration", instance.remaining_duration))
-	active_statuses[status_id] = instance
-	_apply_stat_modifiers(instance, definition)
+	return modifiers
 
 
 func _get_source_id(source: Node) -> String:

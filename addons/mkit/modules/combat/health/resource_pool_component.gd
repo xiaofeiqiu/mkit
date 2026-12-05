@@ -38,7 +38,8 @@ func get_current(resource_id: String) -> float:
 func get_max_resource(resource_id: String) -> float:
 	if stats == null:
 		return 0.0
-	return stats.get_stat_value("max_%s" % resource_id, 0.0)
+	var stat_id := "max_%s" % resource_id
+	return stats.get_stat_value(stat_id) if stats.has_stat(stat_id) else 0.0
 
 
 ## 检查当前集合或对象是否包含 `resource`；缺失或空值时返回 false。

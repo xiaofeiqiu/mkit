@@ -32,17 +32,20 @@ const CURRENT_SCHEMA_VERSION: int = 2
 @export var profile_id: String = "profile_001"
 ## Number of preceding validated snapshots to retain, up to two.
 @export_range(0, 2) var backup_count := 0
-## Origin of the latest restore, or blocked if all existing files failed preflight.
+## Origin of the latest restore, or blocked if no valid copy could be restored.
 var last_load_status := "new"
-## Diagnostics for candidates that failed preflight.
+## Diagnostics for rejected candidates or failed restoration.
 var load_errors: Array[String] = []
 var _blocked_paths: Dictionary = {}
 var _registered_scopes: Dictionary = {}
+var _loading := false
 
 
 ## 从 root 下收集 Saveable roots、EntitySaveAgent entities 和 scope providers，
 ## 写出 schema_version、roots、entities、scopes 到 `save_path`；重复 id、文件打开或临时文件替换失败时发 `save_failed` 并返回 false。
 ## 写入成功后发 `save_completed` 并返回 true。
+## Saving a committed attribute notification is allowed; an entity still
+## restoring its participants cannot be written back as a complete save.
 func save_game(root: Node) -> bool:
 	if _blocked_paths.has(save_path):
 		save_failed.emit(save_path, "Restore a valid copy before saving")
@@ -65,6 +68,9 @@ func save_game(root: Node) -> bool:
 			scope_data[normalized_scope] = scoped_data
 	var entities: Dictionary = {}
 	for agent in _collect_entity_agents(root):
+		if agent._is_restoring():
+			save_failed.emit(save_path, "Entity restore in progress: %s" % agent.get_entity_id())
+			return false
 		var entity_id := agent.get_entity_id()
 		if entity_id == "":
 			push_warning("SaveService.save_game: skipping EntitySaveAgent with empty entity id")
@@ -114,7 +120,22 @@ func save_game(root: Node) -> bool:
 
 ## 从 `save_path` 读取 JSON envelope，校验 schema_version、roots、entities、scopes 后恢复 root saveables 和 entity agents。
 ## 文件缺失、JSON 无效、重复 id 或 restore 错误会发 `load_failed` 并返回 false；全部恢复成功时发 `load_completed`。
+## Reentrant admission rejects with false and a warning without changing the active load's result or publishing a second completion/failure signal.
 func load_game(root: Node) -> bool:
+	if _loading:
+		push_warning("SaveService.load_game: restore already in progress")
+		return false
+	for agent in _collect_entity_agents(root):
+		if agent._restore_is_busy():
+			push_warning("SaveService.load_game: entity restore in progress")
+			return false
+	_loading = true
+	var result := _load_game_impl(root)
+	_loading = false
+	return result
+
+
+func _load_game_impl(root: Node) -> bool:
 	load_errors.clear()
 	last_load_status = "new"
 	for index in range(clampi(backup_count, 0, 2) + 1):
@@ -126,8 +147,12 @@ func load_game(root: Node) -> bool:
 			load_errors.append(result.error)
 			continue
 		var data: Dictionary = result.data
-		_restore_saveables(root, data.roots, data.scopes)
-		_restore_entities(root, data.entities)
+		var restore_error := _restore_saveables(root, data.roots, data.scopes)
+		if restore_error.is_empty():
+			restore_error = _restore_entities(root, data.entities)
+		if not restore_error.is_empty():
+			load_errors.append(restore_error)
+			break
 		_blocked_paths.erase(save_path)
 		last_load_status = "primary" if index == 0 else "backup_%d" % index
 		load_completed.emit(save_path)
@@ -332,10 +357,11 @@ func _restore_entities(root: Node, entities: Dictionary) -> String:
 			record = entity_record
 			has_record = true
 		if has_record:
-			agent.apply_entity_save_record(record)
-			if agent.has_save_errors():
-				for error in agent.get_save_errors():
-					push_warning("SaveService.load_game: %s" % error)
+			var error := agent.apply_entity_save_record(record)
+			if not error.is_empty():
+				return error
+			for diagnostic in agent.get_save_errors():
+				push_warning("SaveService.load_game: %s" % diagnostic)
 	return ""
 
 

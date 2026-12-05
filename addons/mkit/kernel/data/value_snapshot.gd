@@ -57,3 +57,30 @@ static func copy_dictionary(payload: Dictionary, read_only: bool = false) -> Var
 		if nested:
 			stack.append(_frame(value, copied))
 	return result
+
+
+# Compare live data against an acyclic snapshot previously produced by copy_dictionary().
+# Traversal follows the snapshot, so even cyclic live data cannot recurse indefinitely.
+static func _matches_dictionary(payload: Dictionary, snapshot: Dictionary) -> bool:
+	var pending: Array[Array] = [[payload, snapshot]]
+	while not pending.is_empty():
+		var pair: Array = pending.pop_back()
+		var live: Variant = pair[0]
+		var saved: Variant = pair[1]
+		if typeof(live) != typeof(saved):
+			return false
+		if saved is Dictionary:
+			if live.size() != saved.size():
+				return false
+			for key: Variant in saved:
+				if not live.has(key):
+					return false
+				pending.append([live[key], saved[key]])
+		elif saved is Array:
+			if live.size() != saved.size():
+				return false
+			for index in range(saved.size()):
+				pending.append([live[index], saved[index]])
+		elif not is_same(live, saved):
+			return false
+	return true

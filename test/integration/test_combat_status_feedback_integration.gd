@@ -234,6 +234,83 @@ func test_tc_int_cmb_05_debug_overlay_registers_debug_service_and_reads_target()
 	assert_true(text.contains("Recent events: debug_probe"))
 
 
+func test_scene_health_rejects_forged_and_modified_damage_results() -> void:
+	_boot_with_database(_make_database(null))
+	var events := Mkit.events()
+	var source := _make_entity("Source", "entity.int.source", "player", false, false, false)
+	var target := _make_entity("Target", "entity.int.target", "enemy", false, false, false)
+	var health := EntityContract.get_component(target, "HealthComponent") as HealthComponent
+	var status := EntityContract.get_controller(target, "StatusEffectController") as StatusEffectController
+	var random := RandomStreams.new(12345)
+	var stream := random.create_stream("scene_damage", 777)
+	var policy := func(_hit: Dictionary, draw: Callable) -> Dictionary:
+		var critical: bool = draw.call() < 0.5
+		return {
+			"success": true,
+			"computed_amount": 10.0,
+			"critical": critical,
+			"trace": {"steps": [{"amount": 10.0}]},
+		}
+	var combat := CombatService.new(DamagePipeline.new(policy, ["physical"]), random, "scene_damage")
+	var request := DamageRequest.new()
+	request.source = source
+	request.target = target
+	request.base_amount = 10.0
+
+	var forged := DamageResult.new()
+	forged.success = true
+	forged.source = source
+	forged.target = target
+	forged.final_amount = 10.0
+	var initial_state := stream.state
+	var event_count := events.recent_events.size()
+	watch_signals(events)
+	watch_signals(health)
+	watch_signals(status)
+
+	health.apply_damage(forged)
+	assert_eq(health.current_hp, 40.0, "unissued result")
+	assert_eq(stream.state, initial_state)
+	assert_eq(events.recent_events.size(), event_count)
+
+	var modified_amount := combat.resolve(request)
+	assert_true(modified_amount.success)
+	assert_ne(stream.state, initial_state, "the configured policy sampled the named stream")
+	modified_amount.final_amount = 20.0
+	var modified_trace := combat.resolve(request)
+	assert_true(modified_trace.success)
+	modified_trace.trace.steps[0].amount = 99.0
+	var modified_status := combat.resolve(request)
+	assert_true(modified_status.success)
+	modified_status.status_applications.append({"status_id": STATUS_ID, "stacks": 1, "duration": 1.0})
+	request.target = source
+	var different_target := combat.resolve(request)
+	assert_true(different_target.success)
+	request.target = target
+	var resolved_state := stream.state
+	for result: DamageResult in [modified_amount, modified_trace, modified_status, different_target]:
+		health.apply_damage(result)
+		assert_eq(health.current_hp, 40.0)
+		assert_eq(stream.state, resolved_state, "applying a rejected result does not alter the cursor")
+		assert_eq(events.recent_events.size(), event_count)
+	assert_signal_not_emitted(events, "domain_event_emitted")
+	assert_signal_not_emitted(health, "damaged")
+	assert_signal_not_emitted(health, "health_changed")
+	assert_signal_not_emitted(health, "died")
+	assert_signal_not_emitted(status, "status_applied")
+
+	var accepted := combat.resolve(request)
+	assert_true(accepted.success)
+	var accepted_state := stream.state
+	health.apply_damage(accepted)
+	assert_eq(health.current_hp, 30.0)
+	assert_eq(stream.state, accepted_state)
+	assert_signal_emit_count(health, "damaged", 1)
+	assert_eq(events.recent_events.size(), event_count + 1)
+	assert_not_null(DomainEventAsserts.last_event(events, CombatEvents.DAMAGE_APPLIED))
+	random.close()
+
+
 func _boot_with_database(database: ResourceDatabase) -> GameBootstrap:
 	var bootstrap := IntTestHelpers.make_bootstrap(["combat", "quest"])  # QuestService turns entity_died into enemy_killed
 	bootstrap.resource_databases = [database]

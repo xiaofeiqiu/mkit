@@ -39,14 +39,13 @@ func get_max_hp() -> float:
 	return 100.0
 
 
-## Apply an accepted scene damage result. Rejected or evaded hits produce no changes or facts.
+## Apply the unmodified, non-evaded result accepted by CombatService for this target.
+## Invalid results leave HP, RNG and events unchanged.
 func apply_damage(result: DamageResult) -> void:
-	if dead:
-		return
-	if result == null or not result.success or result.was_evaded:
+	if dead or result == null or not DamageResult._can_apply_to(result, self):
 		return
 	current_hp = max(0.0, current_hp - result.final_amount)
-	result.was_lethal = current_hp <= 0.0
+	result._record_scene_lethality(current_hp <= 0.0)
 	_apply_on_hit_statuses(result)
 	damaged.emit(result)
 	health_changed.emit(current_hp, get_max_hp())

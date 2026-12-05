@@ -24,7 +24,7 @@
 ### Minimal path：只启动服务和内容
 
 1. 先在文件系统里创建 `res://data/main_database.tres`，类型选 `ResourceDatabase`，`database_id` 填 `"main"`。
-2. 新建 `res://game/bootstrap.tscn`，根节点用 `Node`，脚本选择 `GameBootstrap`；`modules` 先留空（只组合 core）。如果本项目马上要用 combat / quest / shop 等模块，按步骤 2 方式 B 写一个登记 `MkitModules` 的小子类，并在 `modules` 中列出它们。
+2. 新建 `res://game/bootstrap.tscn`，根节点用 `Node`，脚本选择 `GameBootstrap`，`modules` 先留空（只组合 core）。要继续做 Recipe 03 的伤害结算，按步骤 2 方式 B 配置 `combat`。
 3. 在 Inspector 里把 `resource_databases` 增加一项，拖入 `res://data/main_database.tres`；`initial_scene_path` 暂时留空。
 4. 给 bootstrap 根节点临时加验证脚本，运行后打印注册服务：
 
@@ -74,25 +74,58 @@ func _ready() -> void:
 
 **方式 B：继承 GameBootstrap（内置 gameplay 模块或自定义服务）**
 
+以 `combat` 为例，先将下面的服务脚本保存到 `res://game/bootstrap/recipe_combat.gd`。本教程的策略使用请求的基础伤害，允许暴击时用命名流抽样，25% 概率造成双倍伤害。固定 seed 便于重复验证。游戏可在这个脚本中替换规则。
+
+```gdscript
+# res://game/bootstrap/recipe_combat.gd
+extends CombatService
+
+const STREAM_ID := "recipe_damage"
+var _streams := RandomStreams.new(12345)
+
+
+func _init() -> void:
+    super(DamagePipeline.new(_calculate, ["physical"]), _streams, STREAM_ID)
+    _streams.create_stream(STREAM_ID, 777)
+
+
+func _on_services_shutdown() -> void:
+    _streams.close()
+
+
+static func _calculate(hit: Dictionary, draw: Callable) -> Dictionary:
+    var base: float = hit.params.base_amount
+    if base < 0.0:
+        return {"success": false, "reason": "negative_base_amount"}
+    var critical: bool = hit.params.can_crit and draw.call() < 0.25
+    return {
+        "success": true,
+        "computed_amount": base * (2.0 if critical else 1.0),
+        "critical": critical,
+    }
+```
+
+再把下面的脚本保存到 `res://game/bootstrap/my_bootstrap.gd`，挂在 Bootstrap 场景根节点。组合根在创建服务之前用已配置的服务替换 `combat` 模块，保留它对 `effects` 的依赖。
+
 ```gdscript
 # res://game/bootstrap/my_bootstrap.gd
 extends GameBootstrap
 
+const RecipeCombat := preload("res://game/bootstrap/recipe_combat.gd")
+
+
 func _register_modules(catalog: ModuleCatalog) -> void:
-    MkitModules.register(catalog)                       # combat、quest、shop……
-    catalog.add(MkitModule.define("my_game", ["combat"], {"my_svc": MyCustomService}))
+    MkitModules.register(catalog)
+    catalog.replace(MkitModule.define("combat", ["effects"], {CombatService.SERVICE_ID: RecipeCombat}))
 ```
 
-然后在 Inspector 中设 `modules = ["my_game", "quest"]`，依赖（combat、effects…）自动补齐。
+在 Inspector 中将 `modules` 设为 `["combat"]`，按方式 A 配置 `resource_databases`，暂留空 `initial_scene_path`。运行后，服务列表应包含 `combat` 和 `effects`。继续按 [Recipe 03](03_health_and_stats.md) 执行 `DealDamageEffect`，基础伤害为 10 时应扣除 10 HP，暴击时扣除 20 HP（最多扣到 0 HP）。
 
 ### 步骤 3：添加启动验证代码
 
-在场景根节点（或继承类）添加以下验证，确认服务就绪：
+在 Bootstrap 脚本中添加以下方法，确认服务就绪。方式 A 可新建一个继承 `GameBootstrap` 的根节点脚本。方式 B 直接把方法加到 `my_bootstrap.gd`。
 
 ```gdscript
-# res://game/bootstrap/my_bootstrap.gd
-extends GameBootstrap
-
 func _ready() -> void:
     super._ready()     # 触发 boot()
     _verify_services()

@@ -7,7 +7,7 @@
 ## 前置
 
 - 需完成：[Recipe 02](02_player_entity.md)（玩家实体场景树已建好）
-- 组合 `combat` 模块时配置游戏的伤害策略、允许的伤害类型及命名随机流。参见 [伤害计算](../pipeline.md#p1-7damage-resolution)。
+- 通过 [Recipe 01 方式 B](01_bootstrap.md#步骤-2创建-bootstrap-场景) 组合 `combat`，显式绑定伤害策略、伤害类型及命名随机流。参见 [伤害计算](../pipeline.md#p1-7damage-resolution)。
 - 用到的概念：[concepts.md — 模型 1：标准管线](../concepts.md#模型-1标准管线时序图)（Effect → CombatService 段）
 
 ## 你负责 / mkit 负责
@@ -18,7 +18,7 @@
 | 在 `Components/` 下添加 `HealthComponent` 节点，设 `current_hp` | 从 `StatsComponent.get_stat_value("max_hp")` 读上限；死亡后 `die()` |
 | 创建 `DealDamageEffect` 资源，配置 `base_amount` | 通过 `EntityContract` 查找 `HealthComponent`，调用 `CombatService.resolve()` 计算最终伤害 |
 | 用 `EffectService.execute(effect, ctx)` 触发伤害 | 将有效属性交给游戏的伤害策略，应用成功结果并广播 `damage_applied` 事件 |
-| 订阅 `EventService.entity_died` 信号，处理死亡逻辑 | 广播 `entity_died` 事件 |
+| 通过 `EventService.domain_event_emitted` 监听 `entity_died`，处理死亡逻辑 | 广播 `entity_died` 事件 |
 
 ## 本篇路径
 
@@ -121,13 +121,8 @@ func _ready() -> void:
     _effect_svc = Mkit.effects()
     _event_svc = Mkit.events()
 
-    # 订阅死亡事件
     if _event_svc != null:
-        _event_svc.entity_died.connect(_on_entity_died)
-
-    # 订阅伤害事件（可选，用于调试）
-    if _event_svc != null:
-        _event_svc.damage_applied.connect(_on_damage_applied)
+        _event_svc.domain_event_emitted.connect(_on_domain_event)
 
     # 拿到玩家节点（按实际场景结构调整）
     _player = get_tree().get_first_node_in_group("player")
@@ -149,12 +144,12 @@ func _deal_test_damage() -> void:
         print("Damage failed: %s" % result.failure_reason)
 
 
-func _on_damage_applied(result: DamageResult) -> void:
-    print("Damage applied: final=%.1f crit=%s" % [result.final_amount, result.was_critical])
-
-
-func _on_entity_died(entity_id: String, _entity_ref: Node) -> void:
-    print("Entity died: %s" % entity_id)
+func _on_domain_event(event: DomainEvent) -> void:
+    match event.event_type:
+        CombatEvents.DAMAGE_APPLIED:
+            print("Damage applied: final=%.1f crit=%s" % [event.payload.final_amount, event.payload.critical])
+        CombatEvents.ENTITY_DIED:
+            print("Entity died: %s" % event.source_id)
 ```
 
 将 `DamageTester` 挂到主场景并将 `damage_effect` 属性拖入资源文件。
@@ -184,14 +179,13 @@ func _on_player_died(_entity: Node) -> void:
 
 ## 运行验证
 
-按 Space 键触发伤害：
+使用 Recipe 01 的策略，按 Space 键触发伤害。每次结算的伤害值为 10，暴击时为 20，HP 归零时打印死亡事件。下面是可能的输出：
 
 ```
-Damage applied: final=9.3 crit=false
-Damage applied: final=9.3 crit=false
+Damage applied: final=10.0 crit=false
+Damage applied: final=20.0 crit=true
 ...
-Damage applied: final=8.1 crit=true     ← 暴击时 final 更高
-Entity died: player_12345               ← 10次后 HP 归零
+Entity died: player_12345
 ```
 
 在 Remote 调试器可查看 `HealthComponent.current_hp` 的实时变化。

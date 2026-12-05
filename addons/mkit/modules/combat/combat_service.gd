@@ -23,7 +23,8 @@ func _init(pipeline: DamagePipeline = null, random: RandomStreams = null, stream
 ## Snapshot scene stats and life, then resolve through the injected policy.
 ## Policies for this adapter may report evasion using the boolean trace key "evaded".
 ## Existing on-hit status rolls use the same explicitly configured stream after a successful
-## non-evaded calculation. The caller owns HP changes and event publication.
+## non-evaded calculation. Pass the original, unmodified result to the target's HealthComponent
+## to apply damage and publish scene events.
 func resolve(request: DamageRequest) -> DamageResult:
 	var result := DamageResult.new()
 	if _resolving:
@@ -76,6 +77,7 @@ func resolve(request: DamageRequest) -> DamageResult:
 	result.was_evaded = is_same(result.trace.get("evaded"), true)
 	if not result.was_evaded and not statuses.is_empty():
 		_resolve_statuses(statuses, result, _random.stream(_stream_id))
+	result._record_scene_acceptance()
 	return result
 
 

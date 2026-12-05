@@ -4,9 +4,10 @@ extends RefCounted
 ## 上游：通常由同领域服务、controller、组件或内容资源创建或调用。
 ## 下游：会连接 mkit 的服务、组件、资源或事件管线，不直接依赖具体游戏内容。
 ## 使用：当项目需要在战斗系统中复用这段契约或状态时使用它。
-## 示例：`var instance := DamageResult.new()`
+## Read scene calculation fields from CombatService.resolve(). HealthComponent requires
+## the original accepted result, with its fields intact, for the resolved target.
 
-## True only when CombatService accepts the calculation. A successful hit may deal zero.
+## Reports that CombatService accepted the calculation. Changing this flag does not authorize damage.
 var success: bool = false
 ## Rejection reason when success is false.
 var reason: String = ""
@@ -34,6 +35,36 @@ var applied_status_effects: Array[String] = []
 var status_applications: Array[Dictionary] = []
 ## 伤害结算追踪数据；key 由 CombatService 写入，用于调试公式和测试。
 var trace: Dictionary = {}
+
+# Only CombatService records acceptance, after the pipeline and status rolls finish.
+var _accepted_values: Dictionary = {}
+
+
+func _record_scene_acceptance() -> void:
+	_accepted_values = ValueSnapshot.copy_dictionary(_scene_values())
+
+
+static func _can_apply_to(result: DamageResult, health: HealthComponent) -> bool:
+	if result._accepted_values.is_empty() or not result.success or result.was_evaded:
+		return false
+	if not is_instance_valid(result.source) or not is_instance_valid(result.target):
+		return false
+	if not ValueSnapshot._matches_dictionary(result._scene_values(), result._accepted_values):
+		return false
+	return EntityContract.get_component(result.target, "HealthComponent") == health
+
+
+func _record_scene_lethality(lethal: bool) -> void:
+	was_lethal = lethal
+	_accepted_values["lethal"] = lethal
+
+
+func _scene_values() -> Dictionary:
+	var values := to_debug_dict()
+	values["source"] = source.get_instance_id()
+	values["target"] = target.get_instance_id()
+	values["status_applications"] = status_applications
+	return values
 
 
 ## Export the result fields for debugging and the scene damage_applied event payload.

@@ -58,8 +58,18 @@ class Observer:
 
 	func _forward(event: DomainEvent) -> void:
 		var runtime := context._runtime()
-		if runtime != null and runtime._live_context(context) and listener.is_valid():
+		if runtime == null:
+			return
+		if not listener.is_valid():
+			_unsubscribe(runtime._events.get_ref() as EventBus)
+			runtime._contexts[context].observers.erase(listener)
+		elif runtime._live_context(context):
 			listener.call(event)
+
+	func _unsubscribe(events: EventBus) -> void:
+		if events != null and not events.is_closed:
+			for type in types:
+				events.unsubscribe(type, _forward)
 
 class ContextRecord:
 	var scope: TaskScope
@@ -454,10 +464,8 @@ func _retire_context(context: CombatContext) -> void:
 	_contexts.erase(context)
 	context._owner = null
 	var events := _events.get_ref() as EventBus
-	if events != null and not events.is_closed:
-		for observer: Observer in record.observers.values():
-			for type in observer.types:
-				events.unsubscribe(type, observer._forward)
+	for observer: Observer in record.observers.values():
+		observer._unsubscribe(events)
 	record.observers.clear()
 	record.activations.clear()
 	for actor: Actor in _actors.keys():

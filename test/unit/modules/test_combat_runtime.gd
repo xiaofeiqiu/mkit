@@ -1,5 +1,11 @@
 extends GutTest
 
+class EventListener extends Node:
+	var received: Array[String] = []
+
+	func record(event: DomainEvent) -> void:
+		received.append(event.event_id)
+
 var sim: Simulation
 var runtime: CombatRuntime
 var context: CombatContext
@@ -640,6 +646,55 @@ func test_mk_ac06_paused_retirement_releases_only_owned_work(mode = use_paramete
 		assert_eq(context.submit(pending).status, "REJECTED")
 		assert_false(runtime.bind_actors(context, [persistent]))
 		assert_eq(runtime.read_actor(spare).current_hp, 100.0)
+
+
+func test_mk_ac06_subtree_retirement_preserves_outside_context_subscription() -> void:
+	_setup()
+	var parent := sim.clock.root_scope.child()
+	var a := runtime.create_context(parent, "hits")
+	var b := runtime.create_context(parent.child(), "hits")
+	var received := []
+	assert_true(a.subscribe("probe", func(_e: DomainEvent): received.append("a")))
+	assert_true(b.subscribe("probe", func(_e: DomainEvent): received.append("b")))
+	assert_true(context.subscribe("probe", func(_e: DomainEvent): received.append("outside")))
+	sim.clock.pause(&"menu")
+	assert_eq(sim.events.get_subscription_count(), 3)
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(received, ["a", "b", "outside"])
+	received.clear()
+	assert_true(runtime.retire_scope_contexts(parent))
+	assert_eq(sim.events.get_subscription_count(), 1)
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(received, ["outside"])
+	received.clear()
+	parent.cancel()
+	assert_eq(sim.events.get_subscription_count(), 1)
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(received, ["outside"])
+
+
+func test_freed_context_listener_releases_all_registrations_on_matching_dispatch() -> void:
+	_setup()
+	var node := EventListener.new()
+	var listener := node.record
+	var observed := []
+	assert_true(context.subscribe("probe", listener))
+	assert_true(context.subscribe("*", listener))
+	assert_true(context.subscribe("other", listener))
+	assert_true(context.subscribe("probe", _observe.bind(observed)))
+	assert_eq(sim.events.get_subscription_count(), 4)
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(node.received, ["event_1"])
+	observed.clear()
+	node.free()
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(observed.size(), 1)
+	assert_eq(sim.events.get_subscription_count(), 1)
+	assert_eq(runtime._contexts[context].observers.size(), 1)
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(observed.size(), 2)
+	assert_true(runtime.retire_context(context))
+	assert_eq(sim.events.get_subscription_count(), 0)
 
 
 func test_mk_ac06_faulted_owner_cleanup(mode = use_parameters(["dispose", "bus", "clock", "ids", "random"])) -> void:

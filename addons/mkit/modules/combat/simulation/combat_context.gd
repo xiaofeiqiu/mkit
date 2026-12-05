@@ -19,7 +19,8 @@ func read_actor(actor: CombatRuntime.Actor) -> Dictionary:
 
 
 ## Listen on the simulation bus until this context retires. Accepts the EventBus
-## event type or wildcard and a single-event listener. A closed scope stops delivery
+## event type or wildcard and a single-event listener. The next matching event removes
+## all of this context’s registrations for a freed listener. A closed scope stops delivery
 ## immediately, including before the owner completes exceptional cleanup.
 func subscribe(event_type: String, listener: Callable) -> bool:
 	var runtime := _runtime()

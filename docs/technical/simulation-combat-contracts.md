@@ -139,14 +139,16 @@ git archive 3f7f387fa66de22d0485b41b49cc2259504428b4 | tar -x -C "$repro"
 **Petbound owner 负责发现，MKit Runtime 负责撤销。** owner 已有按创建顺序登记的 encounter 及精确 Context。在受权的 `advance_completed`（clock 仍 advancing 且 completing）和外层命令的首个安全返回边界（含暂停时显式协调）执行同一检查。普通定时回调、policy、事件发布及结算栈内只允许既有 fail-closed 检查。到期输入在调用业务 Callable 前仍须验证其准入能力。没有 owner 交接时，自行裸取消不会同步通知 owner。
 
 1. 当前结算先返回，owner 在其写门禁内按顺序把本次新接受的 receipts 值副本各记一次。若在普通推进回调内，保留诊断，推迟破坏性清理到受权完成回调。若 owner 的运行根 Scope 被取消、clock 关闭/故障、events/ids/random 已关闭、Simulation 已 dispose 或结算返回 `ACCEPTED_FAILED`，按整实例故障收尾；单个查询为 false 本身不足以判定整实例故障。
-2. 实例健康时，owner 在防重入门禁内遍历自己登记的 encounter 快照，检查业务 Scope 和上述查询，包括没有 Actor、没有到期任务的 encounter。对已撤销者先禁止新输入，按登记的精确身份调用既有 `retire_context`，Runtime 释放受控订阅、activation/命中资格、绑定、context-scoped Actor 和剩余 child 工作。成功后 owner 移除对应 encounter，取消其独占业务 Scope 或所属输入句柄。仅在显式退休整个活动业务子树时使用 `retire_scope_contexts(parent)` 后取消 parent。已裸取消的 child/parent 无法通过 `owns_active_scope` 重建原子树，须逐个按身份处理；不能为清除一笔输入而连带取消仍有合法 encounter 的其他分支。遍历跳过本轮已清理的记录。退休遭门禁拒绝时保留待清理记录，在首个合法交接完成，不把拒绝当作清理成功。
+2. owner 持有同一防重入门禁直至本次交接结束，期间禁止新增 encounter。每轮先复查第 1 步的实例健康条件；若已故障，直接转第 3 步。实例健康时，从头按创建顺序检查仍登记的 encounter 的业务 Scope 和 Context 活性，包括没有 Actor 或到期任务的 encounter。
+   - 发现首个已撤销者，禁止其新输入，按精确身份调用 `retire_context`。Runtime 释放受控订阅、activation/命中资格、绑定、context-scoped Actor 和剩余 child 工作。成功后 owner 移除对应 encounter，取消其独占业务 Scope 或所属输入句柄。显式结束整个活动子树时，先用 `retire_scope_contexts(parent)` 退休其 Context 再取消 parent；已经裸取消的 child/parent 无法通过 `owns_active_scope` 重建原子树，按身份清理，保留其他合法分支。
+   - 每次实际退休及相关引用释放完毕，都在**同一次交接**重新开始一轮。显式单项或子树退休的外层命令也须在释放后执行此检查。释放订阅或任务能同步触发绑定对象的 `NOTIFICATION_PREDELETE`；即使 owner 拒绝重入，该对象仍可直接 `cancel()` 已检查过的业务 Scope。只有实例健康且完整一轮未发现撤销项，才能结束正常交接。设门禁开始时登记了 N 个 encounter，每个有进展的轮次至少移除一个，因此最多 N 个退休轮次加一次完整检查。若退休遭拒，保留待清理记录和失败诊断，不计作进展或成功，不在同一门禁内空转；遇到整实例故障按第 3 步收尾。
 3. 正常退出或整实例故障时，owner 先完成最后回执交付，在安全边界调用并确认 `Runtime.close()`，再释放业务资源、解绑 driver，最后对尚存的 Simulation 调用 `dispose()`。已裸 dispose 时，Runtime 仅清理残存登记和仍开放的资源，随后 owner 完成剩余本地退出，不再写已关闭的容器。生命周期通知在逻辑退休之后。释放订阅/任务引用引起的同步回调也受 owner 门禁约束。
 
 此方案在 combat module 增加一个布尔读取，既有 0.x 调用签名及正常退休路径继续使用。公开 child 或私有表会将取消权交给消费方；仅让 Runtime 自动扫除失效项也无法处理 Petbound 的业务队列。无需新增 kernel 监听、战斗依赖、长驻轮询或第二份 Scope 树。
 
 #### MK-AC06 / PB-V06 实施验收
 
-每行独立建立 fixture。MKit 使用真实 attach 的 R 与 Context，白盒访问仅限测试注入 raw 故障；通过公开查询、运行结果、队列与订阅计数断言。Petbound 使用真实 run/encounter/driver 交接。A 为受影响者，B 在同实例被撤销子树外，C 为独立 Simulation。计数均比较所属项或剩余合法基线。
+每行独立建立 fixture。MKit 使用真实 attach 的 R 与 Context，白盒访问仅限测试注入 raw 故障；通过公开查询、运行结果、队列与订阅计数断言。Petbound 使用真实 run/encounter/driver 交接。除释放回调向量另行指定外，A 为受影响者，B 在同实例被撤销子树外，C 为独立 Simulation。计数均比较所属项或剩余合法基线。
 
 | 归属与边界 | 输入与检查点 | 必须观察到的结果 |
 | --- | --- | --- |
@@ -154,6 +156,7 @@ git archive 3f7f387fa66de22d0485b41b49cc2259504428b4 | tar -x -C "$repro"
 | MK-AC06 / PB-V06 正常局部退休 | 暂停且不再推进。分别结束单 A、结束包含多个 Context 的活动 parent。每个分支保留待执行任务、受控订阅、旧命中，另有 runtime-scoped Actor。 | 返回前所属 pending=0、订阅数降至合法余量，旧 Context 查询 false、旧 activation 无法签发、旧命中提交 REJECTED、旧监听不再交付、context-scoped Actor 的 Runtime 读为空。runtime-scoped Actor 可携原 ID/HP 换绑；owner 仅在 Runtime 退休完成后取消自己的业务 Scope。时钟不动。 |
 | MK-AC06 / PB-V06 raw child、raw parent | 分别裸取消单个框架 child 或含多个 encounter 的业务 parent。交接前尝试旧命中与新订阅，并发出测试事件。另以暂停状态调用显式 owner 交接，以及由 policy 在提交前撤销、外层命令返回的场景验证同步清理。 | 当即查询 false，旧写入拒绝，旧 listener 不执行。交接前允许尚有登记。首个安全交接返回时达成上一行的清理结果；重复交接无重复释放/日志。另在首次交接前让旧输入到期：其业务 Callable 执行次数为 0，完成回调仍负责清理。普通业务拒绝不撤销仍活的 Context。 |
 | PB-V06 原 P0 | 分有/无 Actor 两组；A 各挂一个 H 订阅、一个 90 ms 输入；只取消框架 child，业务 Scope 保持活跃。从 0 推进至 1 ms，无到期输入、无显式提示 revoked。在 advance 返回即检查，再暂停且不推进。 | 两个检查点均为 A 的 pending=0、订阅回到基线；有 Actor 时旧局部 Actor 读为空。之后恢复并越过 90 ms 无旧回调。B 仍可订阅和提交，同条件夹具 HP 100→85，首 H 为 event_1。 |
+| PB-V06 释放回调撤销先前检查过的 A | 同一 run 按 A、B、S 顺序创建三个独立业务分支，各绑定局部 Actor、登记一个 H 订阅、排入 90 ms 输入。沿用 `test_v06_retirement_blocks_close_from_subscription_release` 的 ReleaseWitness：B 的订阅独占该对象，析构时记录次数并直接取消 A 的业务父 Scope。初始仅裸取消 B 的框架 child，随后 `advance(1)`。 | 首次 advance 返回、pause 或任何显式协调之前：析构执行一次，A/B 所属 pending 均为 0，Runtime 对两名旧 Actor 的读取均为空，H 订阅只余 S。S 的输入仍 pending、Actor 快照与交接前一致；经 S 提交合法命中可收到 H，推进到 90 ms 时仅 S 输入执行一次。单次从头到尾的扫描会留下 A 的订阅和 Actor，须在本用例失败。 |
 | MK-AC06 / PB-V06 隔离 | 上述局部或子树退休时保留 B 的合法队列、订阅和绑定；C 采用独立 seed、可有同名 Actor ID，与同 seed 的单独对照交错执行。 | B 的输入到期恰执行一次、监听仍收到事实、Actor 可读可用；C 的 HP、ID 序列、RNG、回执/日志、生命周期与对照一致，跨 Runtime 句柄拒绝。整实例关闭只影响本实例。 |
 | MK-AC06 / PB-V06 最后回执及退出 | 正常退出时在业务任务释放和 Simulation.dispose 入口取样；另在首 H 监听中 raw dispose 或令第二事实分配失败，分别由外层命令及定时命令结算，cache=0。保留旧命中、任务、订阅并尝试重入/重复提交。 | 正常路径在业务释放前已记录最后 receipts 并撤销 Actor，dispose 入口 R 已关闭。故障路径只交付真实首 H 一次，致死夹具 HP0/dead 已提交，返回 ACCEPTED_FAILED，无后续 D/死亡事实、重发、重抽或玩法结局；安全退出后登记、所属任务及旧 Actor 清空。对已关闭容器无写入，退出通知一次；释放时重入遭拒。 |
 

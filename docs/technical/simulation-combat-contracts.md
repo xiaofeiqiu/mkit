@@ -1,6 +1,8 @@
 # Simulation Combat Contracts — Candidate Technical Design
 
-> 候选技术设计，负责人已确认架构方向，待当前修订版独立 Design Review、完整契约批准及正式合入；未实现。真实消费方：Petbound WS1-M01-S01，覆盖 S02–S06。依 [Technical Design Workflow](README.md) 独立评审、负责人批准并合入 main 后才可实施；本文不替代当前源码 API。
+> **WS1-M01-S06 本轮评审范围**为 §7.1 的增量修订。原 MK-D06 / MK-AC06 已进入正式基线。§1–10 其余内容保留原设计及当时验证记录。本轮采用基线 AGENTS.md 的 ForgeRelay 普通技术设计流程。
+
+> 原设计提交时状态：候选技术设计，负责人已确认架构方向，待当前修订版独立 Design Review、完整契约批准及正式合入；未实现。真实消费方：Petbound WS1-M01-S01，覆盖 S02–S06。依 [Technical Design Workflow](README.md) 独立评审、负责人批准并合入 main 后才可实施；本文不替代当前源码 API。
 
 ## 1. 调查范围与证据
 
@@ -102,6 +104,60 @@ Simulation owner 按 §2 在安全边界一次 attach CombatRuntime，保持强�
 **防御性处理**：未经约定的 raw child/parent cancel 或意外 sim/bus/clock/ids/random 关闭/故障后，Runtime 依据精确 sim、容器、scope 活性使相应写入口和旧受控回调立即 fail closed；跨 context Runtime guard 保持到当前合法操作及事实交付结束。若发布过程中 raw dispose，已接受 receipt 前缀仍按 §6 返回给 Simulation owner，不因容器已关闭而丢失；由 Simulation owner 在当前外层命令/推进返回或 advance_completed 的安全交接调用 Runtime 退休受影响 context 或 close（整个 sim/核心容器故障时关闭全部）。异常清理不得再调用已关闭 EventBus/clock/ids/random 的写入口；已关闭的资源视为已解绑/取消，未关闭的由 Runtime 显式释放；不需要活的 IdSequence 才能废止旧句柄。非所属 Scope 不受影响；不依赖下一次战斗写入。越权 raw cancel/dispose 若无任何 owner 交接，当前 kernel 不提供自动通知，不声称瞬时解除订阅；发现即技术故障，Simulation owner 必须显式完成 Runtime 清理，不能创建有效新 Runtime 或使用旧引用。正常生命周期不新增 kernel 取消监听机制或反向依赖，裸 RNG 不可撤销、禁止向观察者/旧 activation 暴露。
 
 验收需测试由 Runtime 同步退休单一 child 与 parent 子树（Simulation 保持活跃）、runtime-scoped Actor 换绑/显式退休、Runtime close 与正常 Simulation dispose 顺序、重复 attach/close、异常 dispose 后清理；包含暂停不再推进、所属订阅计数回归、pending=0、旧凭据/句柄/回调失效、其他 Scope 独立，见 MK-AC06。不依赖 GC 或 EventBus recent cache。
+
+### 7.1 S06 修订：在安全交接识别失效 Context
+
+| 任务字段 | 本轮定义 |
+| --- | --- |
+| Task ID / Objective | WS1-M01-S06。在第一个安全交接识别已失效的 Context，使 owner 能在下一笔输入到期前完成所属资源清理。 |
+| Scope / Dependencies | 修订 MK-D06 和 MK-AC06 对 PB-T03 / PB-V06 的交接约定。沿用既有 owner、时钟、运行时及退休入口。依赖 S05 直接回执交付和 S06 已交付的按身份、按子树退休能力。 |
+| Complexity / Recommended Model / Recommended Reasoning Effort | 中等；Codex Sol / High。风险集中在任务与订阅释放可同步重入，以及局部撤销和整实例故障的区分。 |
+| Technical Design Required / Design Requirement Rationale | Yes。为既有生命周期判定增加受支持的只读公共接口，需绑定调用时序与所有权。 |
+| Acceptance Criteria / Validation Plan | 下表沿用 MK-AC06、PB-V06，分别由上游模块测试和下游真实 owner 集成测试验收。Manual Acceptance Required: No。 |
+
+#### 已复现的调用链
+
+MKit 正式基线为 `bc17b883477f24299a22fd5a9116093c99fdbce6`。Petbound 正式基线为 `73ae4545752257ff531dde6fa9f2a8876c195840`，其 [S01 技术设计](https://github.com/xiaofeiqiu/petbound-idle-rpg/blob/73ae4545752257ff531dde6fa9f2a8876c195840/docs/v2/project-management/ws1-systems-engineering/technical/WS1_M01_S01_Technical_Design.md) 的 PB-T03、PB-V06 规定 owner 交接及最后回执顺序。受阻运行 `f486444a-7e08-4576-a86e-96e1b2d8f5da` 的本地候选为 `cez/f486444a` / `3f7f387fa66de22d0485b41b49cc2259504428b4`。两版的 `petbound/mkit.lock` 均指向上述 MKit SHA。
+
+1. Petbound 的 `EncounterCombat.RuntimeEncounter.open` 创建业务 Scope，再由 `CombatRuntime.create_context` 在其下创建私有 child。`PetboundCombatRun.schedule_input` 在业务 Scope 上排队。裸取消框架 child 会阻止旧 Context 写入及回调交付，但业务 Scope 仍活跃，EventBus 仍可持有受控订阅。
+2. `AdventureRuntime._on_pb_advance_completed` 调用 `_check_pb_advance_health`，战斗子类进入 `_reconcile_combat`。候选只检查业务 Scope 关闭或 encounter 的撤销标记。在无人尝试新写入、输入尚未到期时，两项都未触发。`CombatContext.read_actor` 需要绑定的 Actor；`CombatRuntime.read_actor` 读取仍登记的记录；尝试 `begin_activation` 会在成功时创建状态。三者均不能作任意 Context 的只读探针。
+3. 在只读导出的候选上运行以下命令（从持有该候选的 Petbound 仓库运行，需锁定 Godot 及锁定上游可访问）。归档不含本地导入缓存，项目验证入口自行隔离存档、验证 vendor 和 GUT 沙箱。
+
+```sh
+set -e
+repro=$(mktemp -d)
+git archive 3f7f387fa66de22d0485b41b49cc2259504428b4 | tar -x -C "$repro"
+(cd "$repro" && make check GODOT=/Applications/Godot.app/Contents/MacOS/Godot)
+```
+
+本轮复跑 Godot `4.7.dev5.official.a8643700c`，unit 129/129，integration 63/64，`make check` 退出 2。唯一失败用例在 `petbound/tests/integration/test_petbound_combat_lifecycle.gd` 的 `test_v06_raw_child_retires_at_handoff_before_next_due_input`。取消 child、推进到 1 ms 后暂停，321、322 行在有 Actor 和无 Actor 两组均读到 pending=1、订阅数=1（预期均为 0），324 行在有 Actor 组仍读到 actor_1（预期空快照）。共五个失败断言。上游既有 `test_mk_ac06_paused_retirement_releases_only_owned_work` 在注入后直接指定已知的 A/B 调用退休，覆盖清理效果，未覆盖 owner 如何发现失效者。
+
+#### 候选接口与交接协议
+
+**仅新增 `CombatRuntime.is_context_live(context: CombatContext) -> bool`。** 接收 owner 持有的精确对象，直接复用 `combat_runtime.gd` 的 `_live_context`，内外共用一个判定。返回 true 要求该 Runtime 仍登记同一个 Context，Runtime 和 Simulation 及所需核心容器健康（含 clock、root Scope），专属 child 未关闭，命名流仍解析为原对象。null、手工构造、其他 Runtime 签发、已退休、流丢失或被替换、整体关闭或故障均返回 false。结果与 Actor 数量无关。健康 Context 在暂停、发布、推进及完成回调中仍可读取真实活性；读取不进入写门禁，不分配 activation/ID、不抽样、不发布、不改变队列或订阅。结果仅描述读取当下，后续写入及退休仍执行各自原有校验。
+
+**Petbound owner 负责发现，MKit Runtime 负责撤销。** owner 已有按创建顺序登记的 encounter 及精确 Context。在受权的 `advance_completed`（clock 仍 advancing 且 completing）和外层命令的首个安全返回边界（含暂停时显式协调）执行同一检查。普通定时回调、policy、事件发布及结算栈内只允许既有 fail-closed 检查。到期输入在调用业务 Callable 前仍须验证其准入能力。没有 owner 交接时，自行裸取消不会同步通知 owner。
+
+1. 当前结算先返回，owner 在其写门禁内按顺序把本次新接受的 receipts 值副本各记一次。若在普通推进回调内，保留诊断，推迟破坏性清理到受权完成回调。若 owner 的运行根 Scope 被取消、clock 关闭/故障、events/ids/random 已关闭、Simulation 已 dispose 或结算返回 `ACCEPTED_FAILED`，按整实例故障收尾；单个查询为 false 本身不足以判定整实例故障。
+2. 实例健康时，owner 在防重入门禁内遍历自己登记的 encounter 快照，检查业务 Scope 和上述查询，包括没有 Actor、没有到期任务的 encounter。对已撤销者先禁止新输入，按登记的精确身份调用既有 `retire_context`，Runtime 释放受控订阅、activation/命中资格、绑定、context-scoped Actor 和剩余 child 工作。成功后 owner 移除对应 encounter，取消其独占业务 Scope 或所属输入句柄。仅在显式退休整个活动业务子树时使用 `retire_scope_contexts(parent)` 后取消 parent。已裸取消的 child/parent 无法通过 `owns_active_scope` 重建原子树，须逐个按身份处理；不能为清除一笔输入而连带取消仍有合法 encounter 的其他分支。遍历跳过本轮已清理的记录。退休遭门禁拒绝时保留待清理记录，在首个合法交接完成，不把拒绝当作清理成功。
+3. 正常退出或整实例故障时，owner 先完成最后回执交付，在安全边界调用并确认 `Runtime.close()`，再释放业务资源、解绑 driver，最后对尚存的 Simulation 调用 `dispose()`。已裸 dispose 时，Runtime 仅清理残存登记和仍开放的资源，随后 owner 完成剩余本地退出，不再写已关闭的容器。生命周期通知在逻辑退休之后。释放订阅/任务引用引起的同步回调也受 owner 门禁约束。
+
+此方案在 combat module 增加一个布尔读取，既有 0.x 调用签名及正常退休路径继续使用。公开 child 或私有表会将取消权交给消费方；仅让 Runtime 自动扫除失效项也无法处理 Petbound 的业务队列。无需新增 kernel 监听、战斗依赖、长驻轮询或第二份 Scope 树。
+
+#### MK-AC06 / PB-V06 实施验收
+
+每行独立建立 fixture。MKit 使用真实 attach 的 R 与 Context，白盒访问仅限测试注入 raw 故障；通过公开查询、运行结果、队列与订阅计数断言。Petbound 使用真实 run/encounter/driver 交接。A 为受影响者，B 在同实例被撤销子树外，C 为独立 Simulation。计数均比较所属项或剩余合法基线。
+
+| 归属与边界 | 输入与检查点 | 必须观察到的结果 |
+| --- | --- | --- |
+| MK-AC06 查询 | 创建空 A 与有 Actor 的 B；对同一对象在 idle、暂停、健康发布/推进/完成回调内重复读。分别传 null、新构造对象、C 的合法 Context。分组撤销 A 的 child、替换同名流、退休 A、关闭 R 或核心容器。 | 活的本地对象为 true，非法或失效对象为 false；C 的 Context 在自己的 Runtime 仍为 true。查询前后比较 HP、ID、RNG、激活/待处理数、订阅及事实，不产生副作用。写门禁保持原有拒绝。 |
+| MK-AC06 / PB-V06 正常局部退休 | 暂停且不再推进。分别结束单 A、结束包含多个 Context 的活动 parent。每个分支保留待执行任务、受控订阅、旧命中，另有 runtime-scoped Actor。 | 返回前所属 pending=0、订阅数降至合法余量，旧 Context 查询 false、旧 activation 无法签发、旧命中提交 REJECTED、旧监听不再交付、context-scoped Actor 的 Runtime 读为空。runtime-scoped Actor 可携原 ID/HP 换绑；owner 仅在 Runtime 退休完成后取消自己的业务 Scope。时钟不动。 |
+| MK-AC06 / PB-V06 raw child、raw parent | 分别裸取消单个框架 child 或含多个 encounter 的业务 parent。交接前尝试旧命中与新订阅，并发出测试事件。另以暂停状态调用显式 owner 交接，以及由 policy 在提交前撤销、外层命令返回的场景验证同步清理。 | 当即查询 false，旧写入拒绝，旧 listener 不执行。交接前允许尚有登记。首个安全交接返回时达成上一行的清理结果；重复交接无重复释放/日志。另在首次交接前让旧输入到期：其业务 Callable 执行次数为 0，完成回调仍负责清理。普通业务拒绝不撤销仍活的 Context。 |
+| PB-V06 原 P0 | 分有/无 Actor 两组；A 各挂一个 H 订阅、一个 90 ms 输入；只取消框架 child，业务 Scope 保持活跃。从 0 推进至 1 ms，无到期输入、无显式提示 revoked。在 advance 返回即检查，再暂停且不推进。 | 两个检查点均为 A 的 pending=0、订阅回到基线；有 Actor 时旧局部 Actor 读为空。之后恢复并越过 90 ms 无旧回调。B 仍可订阅和提交，同条件夹具 HP 100→85，首 H 为 event_1。 |
+| MK-AC06 / PB-V06 隔离 | 上述局部或子树退休时保留 B 的合法队列、订阅和绑定；C 采用独立 seed、可有同名 Actor ID，与同 seed 的单独对照交错执行。 | B 的输入到期恰执行一次、监听仍收到事实、Actor 可读可用；C 的 HP、ID 序列、RNG、回执/日志、生命周期与对照一致，跨 Runtime 句柄拒绝。整实例关闭只影响本实例。 |
+| MK-AC06 / PB-V06 最后回执及退出 | 正常退出时在业务任务释放和 Simulation.dispose 入口取样；另在首 H 监听中 raw dispose 或令第二事实分配失败，分别由外层命令及定时命令结算，cache=0。保留旧命中、任务、订阅并尝试重入/重复提交。 | 正常路径在业务释放前已记录最后 receipts 并撤销 Actor，dispose 入口 R 已关闭。故障路径只交付真实首 H 一次，致死夹具 HP0/dead 已提交，返回 ACCEPTED_FAILED，无后续 D/死亡事实、重发、重抽或玩法结局；安全退出后登记、所属任务及旧 Actor 清空。对已关闭容器无写入，退出通知一次；释放时重入遭拒。 |
+
+**跨仓交付顺序。** 先按基线 AGENTS.md 由独立只读 Design Reviewer 核对此修订与复现，ForgeRelay 交付设计并核实远端。随后 MKit 独立实现唯一查询、补上述模块回归，更新源码 `##`、CHANGELOG、架构生命周期说明并运行 `make docs-api`、锁定引擎的 `make check` 与 `make forest-test`。独立 Code Review、交付及远端验证通过后，Petbound 才同步该确切实现 SHA 与 lock，在现有 S06 修正 owner 交接，复跑原失败用例及 PB-V06、既有跨驱动 V07 和项目 `make check` / 适用 CI。本轮交付物仅为设计修订和复现证据；实现、锁更新与 P0 的最终关闭以各仓实际验证为准。
 
 ## 8. 实施依赖及 0.x 迁移（候选）
 

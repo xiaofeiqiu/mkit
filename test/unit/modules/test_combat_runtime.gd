@@ -1343,3 +1343,447 @@ func test_s02_v6_reopen_releases_only_first_world() -> void:
 	assert_eq(events2.size(), 1)
 	assert_eq(sim.clock.root_scope.pending_count(), 1)
 	assert_eq(sim.clock.next_due_ms(), 30)
+
+
+const MOTION_MAP := Rect2(0, 0, 32, 32)
+const THIN_WALL := {"id": "thin", "rect": Rect2(8, 0, 0.125, 20)}
+const CENTER := Vector2(4, 4)
+
+
+func _motion_row(member: CombatWorld.Member, delta: Vector2, facing := Vector2.ZERO) -> Dictionary:
+	return {"member": member, "delta": delta, "facing": facing}
+
+
+func _motion_member(world: CombatWorld, actor: CombatRuntime.Actor, pos := CENTER, radius := 0.5) -> CombatWorld.Member:
+	return world.register(actor, "party", pos, Vector2.RIGHT, Vector2.ONE, radius)
+
+
+func _fraction(n_hex: String, d_hex: String) -> Dictionary:
+	return {"numerator": n_hex.hex_decode(), "denominator": d_hex.hex_decode()}
+
+
+# Replay one member's command tape using the actual order -1 dispatch. Expected
+# columns: delta, facing input, committed position, committed facing, blocked, n/d.
+func _motion_tape(world: CombatWorld, member: CombatWorld.Member, steps: Array) -> Array:
+	var receipts := []
+	var actor_id: String = context.read_actor(source).actor_id
+	assert_true(world.install_tick(10, 10, func():
+		var i := receipts.size()
+		var start: Vector2 = world.snapshot().members[0].position
+		var step: Array = steps[i]
+		var before := _state()
+		var result := world.commit_motion([_motion_row(member, step[0], step[1])])
+		receipts.append(result)
+		assert_eq(result, {"step_ms": (i + 1) * 10, "members": [{
+			"actor_id": actor_id, "start": start, "position": step[2],
+			"facing": step[3], "blocked": step[4], "fraction": step[5]}]})
+		var stored: Dictionary = world.snapshot().members[0]
+		assert_eq([stored.position, stored.facing], [step[2], step[3]])
+		assert_eq(_state(), before)))
+	sim.clock.advance(steps.size() * 10)
+	assert_eq(receipts.size(), steps.size())
+	return receipts
+
+
+func test_s03_v1_translation_turn_and_stop(diagonal = use_parameters([false, true])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(MOTION_MAP, [])
+	var member := _motion_member(world, source)
+	var full := _fraction("01", "01")
+	if diagonal:
+		var unit := Vector2.ONE.normalized()
+		var delta := unit * 5
+		_motion_tape(world, member, [[delta, Vector2.ONE, CENTER + delta, unit, false, full]])
+		assert_almost_eq(CENTER.distance_to(world.snapshot().members[0].position), 5.0, 0.00001)
+	else:
+		_motion_tape(world, member, [
+			[Vector2(5, 0), Vector2.RIGHT, Vector2(9, 4), Vector2.RIGHT, false, full],
+			[Vector2(0, 5), Vector2.DOWN, Vector2(9, 9), Vector2.DOWN, false, full],
+			[Vector2.ZERO, Vector2.ZERO, Vector2(9, 9), Vector2.DOWN, false, full],
+			[Vector2.ZERO, Vector2.LEFT, Vector2(9, 9), Vector2.LEFT, false, full]])
+
+
+func test_s03_v2_v4_sweep_and_hurt_radius(radius = use_parameters([0.5, 2.0])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(MOTION_MAP, [THIN_WALL])
+	var member := _motion_member(world, source, CENTER, radius)
+	var full := _fraction("01", "01")
+	_motion_tape(world, member, [
+		[Vector2(12, 6), Vector2.ZERO, Vector2(7, 5.5), Vector2.RIGHT, true, _fraction("01", "04")],
+		[Vector2(2, 1), Vector2.ZERO, Vector2(7, 5.5), Vector2.RIGHT, true, _fraction("00", "01")],
+		[Vector2(0, 2), Vector2.ZERO, Vector2(7, 7.5), Vector2.RIGHT, false, full],
+		[Vector2(-2, 0), Vector2.ZERO, Vector2(5, 7.5), Vector2.RIGHT, false, full]])
+	assert_eq(world.snapshot().members[0].hurt_radius, radius)
+
+
+func test_s03_v4_boundary_uses_box_only(radius = use_parameters([0.5, 2.0])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(MOTION_MAP, [])
+	var member := _motion_member(world, source, CENTER, radius)
+	_motion_tape(world, member, [
+		[Vector2(-5, 0), Vector2.LEFT, Vector2(1, 4), Vector2.LEFT, true, _fraction("03", "05")]])
+	assert_eq(world.snapshot().members[0].hurt_radius, radius)
+
+
+func test_s03_v3_simultaneous_faces(mode = use_parameters(["map", "walls", "reversed", "endpoint"])) -> void:
+	_setup(10, 10)
+	var walls := [{"id": "x", "rect": Rect2(8, 0, 1, 20)}, {"id": "y", "rect": Rect2(0, 8, 20, 1)}]
+	if mode == "reversed":
+		walls.reverse()
+	var world := context.open_world(MOTION_MAP, [] if mode == "map" else walls)
+	var member := _motion_member(world, source)
+	var half := _fraction("01", "02")
+	var full := _fraction("01", "01")
+	if mode == "map":
+		_motion_tape(world, member, [
+			[Vector2(-6, -6), Vector2.ZERO, Vector2.ONE, Vector2.RIGHT, true, half],
+			[Vector2(0, 2), Vector2.ZERO, Vector2(1, 3), Vector2.RIGHT, false, full]])
+	elif mode == "endpoint":
+		_motion_tape(world, member, [[Vector2(3, 0), Vector2.ZERO, Vector2(7, 4), Vector2.RIGHT, true, full]])
+	else:
+		_motion_tape(world, member, [[Vector2(6, 6), Vector2.ZERO, Vector2(7, 7), Vector2.RIGHT, true, half]])
+
+
+func test_s03_v4_members_pass_through_each_other() -> void:
+	_setup(10, 10)
+	var world := context.open_world(MOTION_MAP, [])
+	var a := _motion_member(world, source)
+	var b := _motion_member(world, target, Vector2(6, 4))
+	var observed := []
+	assert_true(world.install_tick(10, 10, func():
+		var result := world.commit_motion([_motion_row(b, Vector2.ZERO), _motion_row(a, Vector2(2, 0))])
+		var positions := []
+		for row: Dictionary in result.members:
+			assert_eq(row.blocked, false)
+			assert_eq(row.fraction, _fraction("01", "01"))
+			positions.append(row.position)
+		var snapshot := world.snapshot()
+		assert_eq(positions, [snapshot.members[0].position, snapshot.members[1].position])
+		observed.append(positions)))
+	sim.clock.advance(20)
+	assert_eq(observed, [[Vector2(6, 4), Vector2(6, 4)], [Vector2(8, 4), Vector2(6, 4)]])
+	assert_eq([context.read_actor(source).current_hp, context.read_actor(target).current_hp], [10.0, 10.0])
+	assert_eq(sim.events.recent_events.size(), 0)
+
+
+func test_s03_v5_exact_face_and_grazing(grazing = use_parameters([false, true])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(Rect2(-8, -8, 16, 16), [{"id": "face", "rect": Rect2(1, -2, 1, 4)}])
+	var member := _motion_member(world, source, Vector2(-1, 2) if grazing else Vector2.ZERO)
+	var full := _fraction("01", "01")
+	if grazing:
+		_motion_tape(world, member, [[Vector2(2, 2), Vector2.ZERO, Vector2(1, 4), Vector2.RIGHT, false, full]])
+	else:
+		var tiny := Vector2(pow(2.0, -60), 0)
+		_motion_tape(world, member, [
+			[tiny, Vector2.ZERO, Vector2.ZERO, Vector2.RIGHT, true, _fraction("00", "01")],
+			[-tiny, Vector2.ZERO, -tiny, Vector2.RIGHT, false, full],
+			[2 * tiny, Vector2.ZERO, Vector2.ZERO, Vector2.RIGHT, true, _fraction("01", "02")]])
+
+
+func test_s03_v5b_sub_ulp_stop_times(exponent = use_parameters([0, 60, 100])) -> void:
+	_setup(10, 10)
+	var start := Vector2.ZERO if exponent == 0 else Vector2(pow(2.0, -exponent), 0)
+	var world := context.open_world(Rect2(-8, -8, 16, 16), [{"id": "face", "rect": Rect2(2, -2, 1, 4)}])
+	var member := _motion_member(world, source, start)
+	var expected := _fraction("01", "01")
+	if exponent == 60:
+		expected = _fraction("0fffffffffffffff", "1000000000000000")
+	elif exponent == 100:
+		expected = _fraction("0fffffffffffffffffffffffff", "10000000000000000000000000")
+	var receipts := _motion_tape(world, member, [[Vector2.RIGHT, Vector2.ZERO, Vector2.RIGHT, Vector2.RIGHT, true, expected]])
+	if exponent != 100:
+		var fraction: Dictionary = receipts[0].members[0].fraction
+		var n := fraction.numerator.hex_encode().hex_to_int() as int
+		var d := fraction.denominator.hex_encode().hex_to_int() as int
+		# Both denominators divide 2^61. Compare q to the returned stop time
+		# in that common integer unit, including the positive stationary tail.
+		@warning_ignore("integer_division")
+		var stop := n * ((1 << 61) / d)
+		assert_eq(((1 << 61) - 1) > stop, exponent == 60)
+		assert_eq((1 << 61) - stop, 2 if exponent == 60 else 0)
+
+
+func test_s03_v6_failed_batches_leave_one_commit_and_no_side_effects() -> void:
+	_setup(10, 10)
+	var world := context.open_world(MOTION_MAP, [])
+	var a := _motion_member(world, source)
+	var stale := _motion_member(world, target)
+	assert_true(runtime.unbind_actor(context, target))
+	assert_true(runtime.bind_actors(context, [target]))
+	var dead_member := _motion_member(world, target)
+	assert_eq(_types(context.submit(_hit(5))), ["hit_resolved", "damage_applied", "entity_died"])
+	var third := _actor(runtime, context, 10, 10)
+	assert_true(runtime.bind_actors(context, [third]))
+	var living := _motion_member(world, third)
+	var sibling := runtime.create_context(sim.clock.root_scope, "hits")
+	var other := sibling.open_world(MOTION_MAP, [])
+	var foreign_actor := _actor(runtime, sibling, 10, 10)
+	assert_true(runtime.bind_actors(sibling, [foreign_actor]))
+	var foreign := _motion_member(other, foreign_actor)
+	var good := _motion_row(a, Vector2.RIGHT, Vector2.DOWN)
+	var extra_key := _motion_row(living, Vector2.ONE)
+	extra_key.extra = 1
+	var notifications := []
+	assert_true(world.subscribe("probe", func(_e): notifications.append(true), a))
+	var invalid := [
+		null, {}, extra_key, {"member": living, "delta": 1, "facing": Vector2.ZERO},
+		_motion_row(a, Vector2.ONE), _motion_row(CombatWorld.Member.new(), Vector2.ONE),
+		_motion_row(foreign, Vector2.ONE), _motion_row(stale, Vector2.ONE), _motion_row(dead_member, Vector2.ONE),
+		_motion_row(living, Vector2(NAN, 0)), _motion_row(living, Vector2(0, INF)),
+		_motion_row(living, Vector2(1e38, 0)), _motion_row(living, Vector2.ZERO, Vector2(INF, 0)),
+		_motion_row(living, Vector2.ZERO, Vector2(1e-40, 0))]
+	var ticks := []
+	assert_true(world.install_tick(10, 10, func():
+		ticks.append(sim.clock.now_ms)
+		var snapshot := world.snapshot()
+		var before := _state()
+		var facts := _recent_facts()
+		for bad: Variant in invalid:
+			for batch: Array in [[good, bad], [bad, good]]:
+				assert_eq(world.commit_motion(batch), {})
+				assert_eq(world.snapshot(), snapshot)
+				assert_eq(_state(), before)
+				assert_eq(_recent_facts(), facts)
+		var result := world.commit_motion([good])
+		assert_eq(result.get("step_ms"), 10)
+		assert_eq(world.commit_motion([]), {})
+		assert_eq(world.snapshot().members[0].position, CENTER + Vector2.RIGHT)
+		assert_eq(world.snapshot().members[0].facing, Vector2.DOWN)
+		assert_eq(world.snapshot().members[1], snapshot.members[1])
+		assert_eq(world.snapshot().members[2], snapshot.members[2])
+		assert_eq(_state(), before)
+		assert_eq(_recent_facts(), facts)))
+	sim.clock.advance(10)
+	assert_eq(ticks, [10])
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(notifications, [true])
+
+
+func test_s03_v6_empty_commit_only_inside_own_dispatch() -> void:
+	_setup(10, 10)
+	var world := context.open_world(MOTION_MAP, [], func(_world): return true)
+	var a := _motion_member(world, source)
+	var batch := [_motion_row(a, Vector2.ONE)]
+	var sibling := runtime.create_context(sim.clock.root_scope, "hits")
+	var other := sibling.open_world(MOTION_MAP, [])
+	var observations := []
+	assert_eq(world.commit_motion(batch), {})
+	assert_true(other.install_tick(100, 2, func(): observations.append(["sibling", world.commit_motion(batch)])))
+	sim.clock.at(3, func(): observations.append(["input", world.commit_motion(batch)]))
+	var completion := func(): observations.append(["completion", world.commit_motion(batch)])
+	assert_true(sim.clock.connect_advance_completed(completion))
+	assert_true(world.subscribe("probe", func(_e): observations.append(["publication", world.commit_motion(batch)])))
+	assert_true(world.install_tick(10, 10, func():
+		assert_true(sim.events.emit_event("probe"))
+		var empty := world.commit_motion([])
+		observations.append(["tick", empty])
+		assert_eq(world.commit_motion(batch), {})))
+	sim.clock.advance(10)
+	assert_true(sim.clock.disconnect_advance_completed(completion))
+	assert_eq(observations, [["sibling", {}], ["input", {}], ["publication", {}],
+		["tick", {"step_ms": 10, "members": []}], ["completion", {}]])
+	assert_eq(world.snapshot().members[0].position, CENTER)
+
+
+func test_s03_v6_numeric_order_and_copy_ownership() -> void:
+	_setup(10, 10)
+	var tenth: CombatRuntime.Actor
+	for i in 8:
+		tenth = _actor(runtime, context, 10, 10)
+	assert_true(runtime.bind_actors(context, [tenth]))
+	var world := context.open_world(MOTION_MAP, [])
+	var a10 := _motion_member(world, tenth)
+	var a2 := _motion_member(world, target)
+	var steps := []
+	assert_true(world.install_tick(10, 10, func():
+		var result := world.commit_motion([_motion_row(a10, Vector2.DOWN), _motion_row(a2, Vector2.RIGHT)])
+		var members: Array = result.members
+		steps.append([members[0].actor_id, members[1].actor_id])
+		var snapshot := world.snapshot()
+		members[0].position = Vector2.ZERO
+		members[0].fraction.numerator[0] = 0
+		assert_eq(members[1].fraction, _fraction("01", "01"))
+		members.clear()
+		snapshot.members[1].facing = Vector2.LEFT
+		var stored := world.snapshot()
+		assert_eq([stored.members[0].position, stored.members[1].position, stored.members[1].facing],
+			[CENTER + Vector2.RIGHT, CENTER + Vector2.DOWN, Vector2.RIGHT])))
+	sim.clock.advance(10)
+	assert_eq(steps, [["actor_2", "actor_10"]])
+
+
+func test_s03_rounded_segment_cannot_cut_a_grazed_corner() -> void:
+	_setup(10, 10)
+	# With h=1/8, expanded corner (3/4,1/4) lies on y=x/3.
+	# At x=1 the nearest Vector2 stores y just ABOVE 1/3. Its chord
+	# would enter the corner obstacle even though both endpoints are legal.
+	var obstacles := [{"id": "corner", "rect": Rect2(0, 0.375, 0.625, 1)},
+		{"id": "stop", "rect": Rect2(1.125, -1, 1, 3)}]
+	var world := context.open_world(Rect2(-8, -8, 16, 16), obstacles)
+	var a := _motion_member(world, source, Vector2(-4, -4))
+	var b := world.register(target, "party", Vector2.ZERO, Vector2.RIGHT, Vector2(0.125, 0.125), 0.5)
+	assert_not_null(b)
+	var observations := []
+	assert_true(world.install_tick(10, 10, func():
+		var before := world.snapshot()
+		var valid := _motion_row(a, Vector2.RIGHT, Vector2.LEFT)
+		observations.append(world.commit_motion([valid, _motion_row(b, Vector2(3, 1))]))
+		assert_eq(world.snapshot(), before)
+		assert_eq(world.commit_motion([valid]).get("step_ms"), 10)))
+	sim.clock.advance(10)
+	assert_eq(observations, [{}])
+
+
+func test_s03_v7_grid_order_and_paused_tail(mode = use_parameters(["whole", "unit", "irregular"])) -> void:
+	var parts := [[15], [10], [15]]
+	if mode == "irregular":
+		parts = [[7, 8], [3, 7], [7, 8]]
+	elif mode == "unit":
+		for interval: Array in parts:
+			interval.resize(interval[0])
+			interval.fill(1)
+	_setup(10, 10)
+	var world := context.open_world(MOTION_MAP, [])
+	var member := _motion_member(world, source)
+	var expected := [Vector2(5, 4), Vector2(6, 4), Vector2(6, 5), Vector2(6, 6)]
+	var rows := []
+	var ordinary := []
+	# Supply the previous segment's displacement directly at the upstream seam.
+	assert_true(world.install_tick(10, 10, func():
+		var direction := Vector2.RIGHT if rows.size() < 2 else Vector2.DOWN
+		var result := world.commit_motion([_motion_row(member, direction, direction)])
+		var row: Dictionary = result.members[0]
+		rows.append([result.step_ms, row.actor_id, row.position, row.facing, row.blocked, row.fraction])))
+	for time: int in [10, 20, 30, 40]:
+		sim.clock.at(time, func(): ordinary.append(world.snapshot().members[0].position))
+	for interval: Array in parts:
+		for duration: int in interval:
+			sim.clock.advance(duration)
+		if sim.clock.now_ms == 15:
+			assert_eq(world.snapshot().members[0].position, expected[0])
+		if sim.clock.now_ms == 25:
+			sim.clock.pause(&"menu")
+			assert_eq(sim.clock.advance(1000), 0)
+			assert_eq(world.commit_motion([_motion_row(member, Vector2.LEFT)]), {})
+			assert_eq(sim.clock.now_ms, 25)
+			assert_eq(rows.size(), 2)
+			assert_eq(world.snapshot().members[0].position, expected[1])
+			sim.clock.resume(&"menu")
+	assert_eq(rows.size(), 4)
+	for i in 4:
+		assert_eq(rows[i], [(i + 1) * 10, "actor_1", expected[i], Vector2.RIGHT if i < 2 else Vector2.DOWN,
+			false, _fraction("01", "01")])
+	assert_eq(ordinary, expected)
+	assert_eq(context.read_actor(source).current_hp, 10.0)
+	assert_eq(sim.events.recent_events.size(), 0)
+
+
+func test_s03_v7b_blocked_grid_replay(parts = use_parameters([[30], [5, 5, 5, 5, 5, 5], [3, 16, 11]])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(MOTION_MAP, [THIN_WALL])
+	var member := _motion_member(world, source)
+	var trace := []
+	assert_true(world.install_tick(10, 10, func():
+		var result := world.commit_motion([_motion_row(member, Vector2(12, 0))])
+		var r: Dictionary = result.members[0]
+		trace.append([result.step_ms, r.actor_id, r.start, r.position, r.facing, r.blocked, r.fraction,
+			world.snapshot().members[0].position, context.read_actor(source).current_hp, sim.events.recent_events.size()])))
+	for duration: int in parts:
+		sim.clock.advance(duration)
+	var stop := Vector2(7, 4)
+	assert_eq(trace.size(), 3)
+	for i in 3:
+		assert_eq(trace[i], [(i + 1) * 10, "actor_1", CENTER if i == 0 else stop, stop, Vector2.RIGHT, true,
+			_fraction("01", "04") if i == 0 else _fraction("00", "01"), stop, 10.0, 0])
+
+
+func test_s03_contact_rounds_to_feasible_side() -> void:
+	_setup(10, 10)
+	var world := context.open_world(Rect2(-8, -8, 16, 16), [{"id": "face", "rect": Rect2(4, -2, 1, 4)}])
+	var half := Vector2(1.0 + pow(2.0, -23), 1)
+	var member := world.register(source, "party", Vector2.ZERO, Vector2.RIGHT, half, 0.5)
+	# Exact contact is 3 - 2^-23. The nearest-even 3 penetrates.
+	var stop := Vector2(3.0 - pow(2.0, -22), 0)
+	_motion_tape(world, member, [[Vector2(4, 0), Vector2.ZERO, stop, Vector2.RIGHT, true,
+		_fraction("017fffff", "02000000")]])
+
+
+func _peer_motion_trace(close_neighbor: Callable) -> Array:
+	var peer := Simulation.new(12345)
+	peer.random.create_stream("hits", 777)
+	var owner := CombatRuntime.attach(peer, _policy, ["physical"])
+	var encounter := owner.create_context(peer.clock.root_scope, "hits")
+	var actor := _actor(owner, encounter, 10, 10)
+	assert_true(owner.bind_actors(encounter, [actor]))
+	var world := encounter.open_world(MOTION_MAP, [])
+	var member := _motion_member(world, actor)
+	var trace := []
+	assert_true(world.install_tick(10, 10, func():
+		var result := world.commit_motion([_motion_row(member, Vector2.RIGHT)])
+		var stored: Dictionary = world.snapshot().members[0]
+		trace.append([result, stored.position, encounter.read_actor(actor).current_hp, peer.events.recent_events.size()])))
+	peer.clock.advance(10)
+	if close_neighbor.is_valid():
+		close_neighbor.call(member)
+	peer.clock.advance(10)
+	assert_true(owner.close())
+	peer.dispose()
+	return trace
+
+
+func test_s03_v8_reopened_world_rejects_old_commands_and_preserves_peer_trace() -> void:
+	_setup(10, 10)
+	var solo := _peer_motion_trace(Callable())
+	var old := context.open_world(MOTION_MAP, [])
+	var original := _motion_member(old, source)
+	var stale_calls := []
+	assert_true(old.install_tick(10, 10, func(): stale_calls.append("tick")))
+	assert_true(old.subscribe("probe", func(_e): stale_calls.append("event")))
+	var interleaved := _peer_motion_trace(func(peer_member: CombatWorld.Member):
+		sim.clock.advance(5)
+		assert_true(old.remove(original))
+		var replacement := _motion_member(old, source)
+		assert_true(old.eligible(replacement))
+		sim.clock.pause(&"menu")
+		assert_true(old.close())
+		assert_eq(old.snapshot(), {})
+		assert_eq(sim.clock.root_scope.pending_count(), 0)
+		assert_eq(sim.events.get_subscription_count(), 0)
+		sim.clock.resume(&"menu")
+		var reopened := context.open_world(MOTION_MAP, [])
+		var fresh := _motion_member(reopened, source)
+		var receipts := []
+		assert_true(reopened.install_tick(10, 5, func():
+			for revoked: CombatWorld.Member in [original, replacement, peer_member]:
+				assert_eq(reopened.commit_motion([_motion_row(revoked, Vector2.LEFT)]), {})
+			assert_eq(old.commit_motion([_motion_row(replacement, Vector2.LEFT)]), {})
+			receipts.append(reopened.commit_motion([_motion_row(fresh, Vector2.DOWN)]))))
+		assert_true(old.close())
+		assert_eq(sim.events.recent_events.size(), 0)
+		assert_true(sim.events.emit_event("probe"))
+		sim.clock.advance(5)
+		assert_eq(receipts.size(), 1)
+		assert_eq(receipts[0].members[0].actor_id, "actor_1")
+		assert_eq(reopened.snapshot().members[0].position, CENTER + Vector2.DOWN)
+		assert_eq(stale_calls, []))
+	assert_eq(interleaved, solo)
+	assert_eq(interleaved.size(), 2)
+	for i in 2:
+		var position := CENTER + (i + 1) * Vector2.RIGHT
+		var expected := {"step_ms": (i + 1) * 10, "members": [{"actor_id": "actor_1", "start": CENTER + i * Vector2.RIGHT,
+			"position": position, "facing": Vector2.RIGHT, "blocked": false, "fraction": _fraction("01", "01")}]}
+		assert_eq(interleaved[i], [expected, position, 10.0, 0])
+
+
+func test_s03_sub_ulp_competing_faces(reverse = use_parameters([false, true])) -> void:
+	_setup(10, 10)
+	var walls := [{"id": "a-later", "rect": Rect2(-2, 2, 8, 1)}, {"id": "z-earlier", "rect": Rect2(2, -2, 1, 8)}]
+	if reverse:
+		walls.reverse()
+	var world := context.open_world(Rect2(-8, -8, 16, 16), walls)
+	var member := _motion_member(world, source, Vector2(pow(2.0, -60), pow(2.0, -61)))
+	# Both candidate times round to binary64 1. The x face is earlier,
+	# regardless of obstacle iteration order or lexicographic tie priority.
+	_motion_tape(world, member, [[Vector2.ONE, Vector2.ZERO, Vector2.ONE, Vector2.RIGHT, true,
+		_fraction("0fffffffffffffff", "1000000000000000")]])

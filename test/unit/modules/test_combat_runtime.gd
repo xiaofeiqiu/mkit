@@ -1992,7 +1992,9 @@ func test_s04_05_target_reads_use_current_life_and_exact_world_membership() -> v
 		peer.ids.to_save_data(), peer.random.to_save_data(), peer.clock.now_ms]
 	for bad_source: CombatWorld.Member in [null, CombatWorld.Member.new(), sibling_member, peer_member]:
 		assert_eq(_target_reads(world, bad_source), [{}, {}, {}])
+		assert_eq(_attack(world, bad_source, 1), {})
 	assert_eq(_target_reads(peer_world, doomed), [{}, {}, {}])
+	assert_eq(_attack(peer_world, doomed, 1), {})
 	assert_eq(_target_reads(world, origin), _all_target_results(["actor_2", "actor_3"]))
 	assert_eq(_target_reads(world, origin, PackedStringArray(["enemy", "party"])),
 		_all_target_results(["actor_4", "actor_2", "actor_3"]))
@@ -2161,3 +2163,322 @@ func test_s04_query_load_reference() -> void:
 	assert_false(bursts.has(false))
 	print("S04 query-only load: 1000 ticks, 6400 queries, p50=%d us p95=%d us p99=%d us max=%d us" %
 		[ticks[499], ticks[949], ticks[989], ticks[-1]])
+
+
+const ATTACK_CIRCLE := {"kind": "circle", "radius": 4.0}
+const ATTACK_RECT := {"kind": "rect", "half_extents": Vector2(2, 1)}
+
+
+func _expected_attack(sequence: int, at_ms: int, targets: Dictionary,
+		shape: Dictionary, anchor := Vector2.ZERO, facing := Vector2.RIGHT) -> Dictionary:
+	var facts := []
+	for id: String in targets:
+		facts.append({"sequence": sequence, "at_ms": at_ms, "source_id": "actor_1", "target_id": id,
+			"source_position": Vector2.ZERO, "target_position": targets[id], "anchor": anchor,
+			"facing": facing, "shape": shape.duplicate()})
+	return {"sequence": sequence, "at_ms": at_ms, "facts": facts}
+
+
+func _attack(world: CombatWorld, member: CombatWorld.Member, sequence: int,
+		shape := ATTACK_CIRCLE, anchor := Vector2.ZERO, facing := Vector2.RIGHT) -> Dictionary:
+	return world.judge_attack(sequence, member, sim.clock.now_ms, anchor, facing, shape, PackedStringArray(ENEMIES))
+
+
+func test_s05_01_committed_motion(shape = use_parameters([{"kind": "circle", "radius": 2.0}, ATTACK_RECT])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	var circle: bool = shape.kind == "circle"
+	var start := Vector2(4, 0) if circle else Vector2(0, 3)
+	var delta := Vector2.LEFT if circle else Vector2.UP
+	var moving := _target_member(world, target, start)
+	assert_eq(_attack(world, origin, 1, shape), _expected_attack(1, 0, {}, shape))
+	assert_true(world.install_tick(10, 10, func():
+		var first := sim.clock.now_ms == 10
+		var seq := 2 if first else 4
+		assert_eq(_attack(world, origin, seq, shape), {})
+		var motion := world.commit_motion([_motion_row(moving, delta if first else -delta)])
+		assert_eq(motion.members[0].position, start + delta if first else start)
+		assert_eq(_attack(world, origin, seq, shape), _expected_attack(seq, sim.clock.now_ms,
+			{"actor_2": start + delta} if first else {}, shape))))
+	sim.clock.advance(15)
+	assert_eq(_attack(world, origin, 3, shape), _expected_attack(3, 15, {"actor_2": start + delta}, shape))
+	sim.clock.advance(5)
+	assert_eq(context.read_actor(target).current_hp, 10.0)
+	assert_eq(sim.events.recent_events.size(), 0)
+
+
+func test_s05_02_oriented_rectangle_oracle(direction = use_parameters([Vector2(0, 2), Vector2(3, 4), Vector2(6, 8)])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	var anchor := Vector2(5, 5)
+	var vertical: bool = direction.x == 0
+	var half := Vector2(2, 1) if vertical else Vector2(5, 2)
+	var shape := {"kind": "rect", "half_extents": half}
+	var points := [anchor, Vector2(5, 8), Vector2(7, 7), Vector2(7, 8)] if vertical else [
+		anchor + Vector2(3, 4), anchor + Vector2(-4, 3)]
+	var expected := {}
+	for index in points.size():
+		var actor := target
+		if index > 0:
+			actor = _actor(runtime, context, 10, 10)
+			assert_true(runtime.bind_actors(context, [actor]))
+		var point: Vector2 = points[index]
+		_target_member(world, actor, point)
+		# Independent nearest point in the rectangle's local basis.
+		var offset := point - anchor
+		var u: Vector2 = direction.normalized()
+		var local := Vector2(offset.dot(u), offset.dot(u.orthogonal()))
+		var distance := local.distance_squared_to(local.clamp(-half, half))
+		assert_eq(distance, [0.0, 1.0, 1.0, 2.0][index] if vertical else [0.0, 9.0][index])
+		if distance <= 1:
+			expected[context.read_actor(actor).actor_id] = point
+	assert_eq(_attack(world, origin, 1, shape, anchor, direction),
+		_expected_attack(1, 0, expected, shape, anchor, direction))
+
+
+func test_s05_03_numeric_order_and_exact_members() -> void:
+	_setup(10, 10)
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	for i in 7:
+		var excluded := _actor(runtime, context, 10, 10)
+		assert_true(runtime.bind_actors(context, [excluded]))
+		_target_member(world, excluded, Vector2.ZERO, "neutral" if i % 2 else "party")
+	var last := _actor(runtime, context, 10, 10)
+	assert_true(runtime.bind_actors(context, [last]))
+	var ten := _target_member(world, last, Vector2.RIGHT)
+	var two := _target_member(world, target, Vector2(5, 0))
+	var expected := _expected_attack(1, 0, {"actor_2": Vector2(5, 0), "actor_10": Vector2.RIGHT}, ATTACK_CIRCLE)
+	var first := _attack(world, origin, 1)
+	assert_eq(first, expected)
+	var entries := world._record().entries
+	assert_eq(CombatWorld._attack_facts([entries[ten], entries[two], entries[ten], entries[two]],
+		entries[origin], 1, 0, Vector2.ZERO, Vector2.RIGHT, ATTACK_CIRCLE), expected.facts)
+	first.facts[0].shape.radius = 0.0
+	assert_eq(first.facts[1].shape, ATTACK_CIRCLE)
+	first.facts.clear()
+	assert_eq(_attack(world, origin, 2).facts.size(), 2)
+	assert_eq(context.submit(_hit(5)).after, 0.0)
+	assert_eq(_attack(world, origin, 3), _expected_attack(3, 0, {"actor_10": Vector2.RIGHT}, ATTACK_CIRCLE))
+	assert_eq(_attack(world, two, 4), {})
+	assert_true(world.remove(ten))
+	assert_eq(_attack(world, origin, 4), _expected_attack(4, 0, {}, ATTACK_CIRCLE))
+
+
+func test_s05_04_05_explicit_settlement(damage = use_parameters([0.0, 3.0, 10.0])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	var victim := _target_member(world, target, Vector2.ZERO)
+	var issued := []
+	var observed := []
+	sim.events.subscribe("*", _observe.bind(observed))
+	var before := _state()
+	assert_eq(world.query_circle(origin, PackedStringArray(ENEMIES), 0), _target_result(["actor_2"]))
+	for sequence in [7, 8]:
+		var expected := {} if damage == 10.0 and sequence == 8 else {"actor_2": Vector2.ZERO}
+		var judgment := _attack(world, origin, sequence)
+		assert_eq(judgment, _expected_attack(sequence, 0, expected, ATTACK_CIRCLE))
+		assert_eq(_attack(world, origin, sequence), {})
+		assert_eq(_attack(world, origin, sequence - 1), {})
+		assert_eq(_state(), before)
+		for fact: Dictionary in judgment.facts:
+			assert_eq(fact.target_id, context.read_actor(target).actor_id)
+			assert_true(world.eligible(origin) and world.eligible(victim))
+			var hit := _hit(damage - 5.0)
+			assert_not_null(hit)
+			assert_false(issued.has(hit))
+			issued.append(hit)
+			assert_true(world.eligible(origin) and world.eligible(victim))
+			var size_before := observed.size()
+			var result := context.submit(hit)
+			var types := ["hit_resolved"]
+			if damage > 0:
+				types.append("damage_applied")
+			if damage == 10:
+				types.append("entity_died")
+			assert_eq(_types(result), types)
+			assert_eq(observed.slice(size_before), result.receipts)
+			assert_eq(result.after, 10.0 - damage * issued.size())
+		before = _state()
+	assert_eq(issued.size(), 1 if damage == 10.0 else 2)
+	for hit: CombatRuntime.Hit in issued:
+		var retry := context.submit(hit)
+		assert_eq(retry.status, "DUPLICATE")
+		assert_eq(retry.receipts, [])
+	assert_eq(_state(), before)
+	assert_true(context.end_activation(activation))
+	assert_eq(context.submit(issued[0]).status, "REJECTED")
+
+
+func test_s05_06_invalid_inputs_leave_sequence_available() -> void:
+	_setup()
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO)
+	var before := _state()
+	var empty := PackedStringArray()
+	for invalid: Dictionary in [{}, {"kind": "cone", "radius": 1.0}, {"kind": "circle", "radius": 2},
+			{"kind": "circle", "radius": -1.0}, {"kind": "circle", "radius": INF},
+			{"kind": "circle", "radius": NAN}, {"kind": "circle", "radius": 2.0, "extra": true},
+			{"kind": "rect", "half_extents": Vector2(0, 1)}, {"kind": "rect", "half_extents": Vector2(INF, 1)}]:
+		assert_eq(world.judge_attack(9, origin, 0, Vector2.ZERO, Vector2.RIGHT, invalid, empty), {})
+	for at_ms in [-1, 1]:
+		assert_eq(world.judge_attack(9, origin, at_ms, Vector2.ZERO, Vector2.RIGHT, ATTACK_CIRCLE, empty), {})
+	assert_eq(_attack(world, origin, 0), {})
+	assert_eq(_attack(world, CombatWorld.Member.new(), 9), {})
+	assert_eq(_attack(world, origin, 9, ATTACK_RECT, Vector2(NAN, 0)), {})
+	for direction: Vector2 in [Vector2.ZERO, Vector2(0, INF)]:
+		assert_eq(_attack(world, origin, 9, ATTACK_CIRCLE, Vector2.ZERO, direction), {})
+	assert_eq(world.judge_attack(9, origin, 0, Vector2.ZERO, Vector2.RIGHT, ATTACK_CIRCLE, ["  "]), {})
+	sim.clock.pause(&"menu")
+	assert_eq(_attack(world, origin, 9), {})
+	sim.clock.resume(&"menu")
+	assert_eq(_state(), before)
+	assert_eq(world.judge_attack(9, origin, 0, Vector2.ZERO, Vector2.RIGHT, ATTACK_CIRCLE, empty),
+		_expected_attack(9, 0, {}, ATTACK_CIRCLE))
+	assert_eq(_attack(world, origin, 9), {})
+	assert_true(runtime.unbind_actor(context, source))
+	assert_true(runtime.bind_actors(context, [source]))
+	var replacement := _target_member(world, source, Vector2.ZERO)
+	assert_eq(_attack(world, origin, 10), {})
+	assert_eq(_attack(world, replacement, 10), _expected_attack(10, 0, {}, ATTACK_CIRCLE))
+	assert_true(world.close())
+	var fresh := context.open_world(TARGET_MAP, [])
+	var current := _target_member(fresh, source, Vector2.ZERO)
+	assert_eq(_attack(world, replacement, 11), {})
+	assert_eq(_attack(fresh, replacement, 1), {})
+	assert_eq(_attack(fresh, current, 1), _expected_attack(1, 0, {}, ATTACK_CIRCLE))
+
+
+func test_s05_07_exact_tangency(shape = use_parameters([ATTACK_RECT, ATTACK_CIRCLE])) -> void:
+	_setup()
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	var rect: bool = shape.kind == "rect"
+	var point := Vector2(3 if rect else 5, 0)
+	_target_member(world, target, point)
+	var seq := 0
+	for facing: Vector2 in [Vector2.RIGHT, Vector2(pow(2, -149), 0)]:
+		for sign_value: int in [-1, 0, 1]:
+			var displacement := sign_value * pow(2, -60)
+			var anchor := Vector2(displacement, 0) if rect else Vector2(0, displacement)
+			var covered := sign_value >= 0 if rect else sign_value == 0
+			seq += 1
+			assert_eq(_attack(world, origin, seq, shape, anchor, facing), _expected_attack(seq, 0,
+				{"actor_2": point} if covered else {}, shape, anchor, facing))
+
+
+func test_s05_partial_publication_stops_batch() -> void:
+	_setup(10, 10)
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	var members := {"actor_2": _target_member(world, target, Vector2.ZERO)}
+	var last := _actor(runtime, context, 10, 10)
+	assert_true(runtime.bind_actors(context, [last]))
+	members.actor_3 = _target_member(world, last, Vector2.RIGHT)
+	var actors := {"actor_2": target, "actor_3": last}
+	var observed := []
+	sim.events.subscribe("hit_resolved", func(event: DomainEvent):
+		_observe(event, observed)
+		assert_eq(_attack(world, origin, 2), {})
+		sim.events.close())
+	var result := _attack(world, origin, 1)
+	assert_eq(result, _expected_attack(1, 0, {"actor_2": Vector2.ZERO, "actor_3": Vector2.RIGHT}, ATTACK_CIRCLE))
+	var issued := {}
+	for fact: Dictionary in result.facts:
+		assert_true(world.eligible(origin) and world.eligible(members[fact.target_id]))
+		var hit := context.issue_hit(activation, source, actors[fact.target_id], "physical", {"x": 5.0, "p": 0.0})
+		assert_not_null(hit)
+		issued[fact.target_id] = hit
+		assert_true(world.eligible(origin) and world.eligible(members[fact.target_id]))
+		var settlement := context.submit(hit)
+		if settlement.status == "ACCEPTED_FAILED":
+			assert_eq(_types(settlement), ["hit_resolved"])
+			assert_eq(settlement.receipts, observed)
+			break
+	assert_eq(issued.keys(), ["actor_2"])
+	assert_eq(runtime.read_actor(target).current_hp, 0.0)
+	assert_eq(runtime.read_actor(last).current_hp, 10.0)
+	assert_eq(_attack(world, origin, 2), {})
+	assert_eq(context.submit(issued.actor_2).status, "REJECTED")
+	assert_true(runtime.close())
+
+
+func test_s05_06_owner_probe_and_cancellation() -> void:
+	_setup()
+	var state := {"admit": false, "cancel": false}
+	var parent := sim.clock.root_scope.child()
+	var local := runtime.create_context(parent, "hits")
+	var actor := _actor(runtime, local, 10, 10)
+	assert_true(runtime.bind_actors(local, [actor]))
+	var member: Array[CombatWorld.Member] = []
+	var world := local.open_world(TARGET_MAP, [], func(candidate: CombatWorld):
+		assert_eq(_attack(candidate, member[0], 100), {})
+		if state.cancel:
+			parent.cancel()
+		return state.admit)
+	member.append(_target_member(world, actor, Vector2.ZERO))
+	sim.clock.after(1, func():
+		assert_eq(_attack(world, member[0], 1), {})
+		state.admit = true
+		assert_eq(_attack(world, member[0], 1), _expected_attack(1, 1, {}, ATTACK_CIRCLE))
+		state.cancel = true
+		assert_eq(_attack(world, member[0], 2), {}))
+	assert_true(sim.clock.connect_advance_completed(func():
+		assert_eq(_attack(world, member[0], 2), {})))
+	sim.clock.advance(1)
+	assert_true(runtime.retire_context(local))
+
+
+func test_s05_attack_load_reference() -> void:
+	_setup()
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	for i in 32:
+		var actor := target
+		if i > 0:
+			actor = _actor(runtime, context, 100, 100)
+			assert_true(runtime.bind_actors(context, [actor]))
+		_target_member(world, actor, Vector2(i % 8, i >> 3))
+	var count := [0]
+	var hits := []
+	assert_true(world.install_tick(10, 10, func():
+		assert_false(world.commit_motion([]).is_empty())
+		var phase := sim.clock.now_ms % 250
+		if phase == 0 or phase == 120:
+			count[0] += 1
+			var shape := ATTACK_RECT if phase == 0 else ATTACK_CIRCLE
+			hits.append(_attack(world, origin, count[0], shape).facts.size())))
+	for i in 500:
+		sim.clock.advance(10)
+	hits.clear()
+	var ticks := PackedInt64Array()
+	for i in 1000:
+		var start_us := Time.get_ticks_usec()
+		sim.clock.advance(10)
+		ticks.append(Time.get_ticks_usec() - start_us)
+	assert_eq(hits.size(), 80)
+	for i in hits.size():
+		# Integer lattice in the first quadrant. Circle x maxima by row: 5,4,4,4.
+		# Rectangle x maxima: 3,3,2,none (exclude outer corner).
+		assert_eq(hits[i], 21 if i % 2 == 0 else 11)
+	ticks.sort()
+	print("S05 attack-only load: 500 warmup + 1000 ticks, 80 judgments, p95=%d us p99=%d us max=%d us" %
+		[ticks[949], ticks[989], ticks[-1]])
+
+
+func test_s05_committed_source_and_completion_window() -> void:
+	_setup(10, 10)
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	_target_member(world, target, Vector2(3, 0))
+	assert_true(world.install_tick(10, 10, func():
+		assert_eq(world.commit_motion([_motion_row(origin, Vector2.LEFT)]).members[0].position, Vector2.LEFT)))
+	assert_true(sim.clock.connect_advance_completed(func():
+		assert_eq(_attack(world, origin, 1), {})))
+	sim.clock.advance(10)
+	var expected := _expected_attack(1, 10, {"actor_2": Vector2(3, 0)}, ATTACK_RECT)
+	expected.facts[0].source_position = Vector2.LEFT
+	assert_eq(_attack(world, origin, 1, ATTACK_RECT), expected)

@@ -68,7 +68,7 @@ func apply_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Diction
 ## id and a Rect2 rect fully inside bounds. Invalid layouts leave the slot available.
 ## An optional owner predicate admits_input(world) must return true only on the stack
 ## of its authenticated input for this exact encounter and current world. It must be
-## a synchronous, read-only check. Registration and removal alone consult this gate.
+## a synchronous, read-only check. Registration, removal and attack judgments consult this gate during advance.
 func open_world(bounds: Rect2, obstacles: Array, admits_input: Callable = Callable()) -> CombatWorld:
 	var runtime := _runtime()
 	if runtime == null or not runtime._writable() or not runtime.is_context_live(self) or runtime._sim().clock.is_advancing():

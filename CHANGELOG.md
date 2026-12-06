@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M02-S05 adds `CombatWorld.judge_attack`. Each successful world-local sequence returns ordered value facts for exact circle or oriented rectangle coverage at the current committed positions. Callers settle damage explicitly.
+
 - WS1-M02-S04 adds `CombatWorld.query_nearest`, `query_circle` and `query_direction`. These read committed geometry and current living membership within the exact source's world. They filter by caller-supplied faction names, include exact circle and cone boundaries, and order IDs by center distance and numeric allocation order.
 
 - WS1-M02-S03 adds `CombatWorld.commit_motion(rows)`. Once per world tick, the owner can atomically move and turn living members. Blocking boxes stop at the first static contact. Ordered receipts include the exact reduced fraction of the requested segment traversed.

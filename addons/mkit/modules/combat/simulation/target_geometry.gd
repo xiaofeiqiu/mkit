@@ -92,3 +92,41 @@ class Cone:
 		var threshold := scaled_facing_squared.times(offset.squared)
 		var comparison := projection.compare(threshold)
 		return comparison >= 0 if numerator > 0 else comparison <= 0
+
+
+# Work in a common integer length unit for offset, extents and hurt radius.
+# The direction's scale cancels, so its two components use their own unit.
+class Rectangle:
+	var facing: Components
+	var half: Components
+
+	func _init(direction: Vector2, extents: Vector2) -> void:
+		facing = Components.new(Integer.from_component(direction.x), Integer.from_component(direction.y))
+		half = Components.new(Integer.from_component(extents.x), Integer.from_component(extents.y))
+
+	func contains(offset: Components, hurt_radius: float) -> bool:
+		var radius := Radius.new(hurt_radius)
+		var unit := mini(mini(offset.shift, half.shift) - 149, radius.exponent)
+		var offset_shift := offset.shift - 149 - unit
+		var extent_shift := half.shift - 149 - unit
+		var dot := offset.x.times(facing.x).plus(offset.y.times(facing.y))
+		var cross := offset.x.times(facing.y).plus(offset.y.times(facing.x).negated())
+		var projections := [dot.shifted_left(offset_shift), cross.shifted_left(offset_shift)]
+		var extents := [half.x.shifted_left(extent_shift), half.y.shifted_left(extent_shift)]
+		var r := radius.significand.shifted_left(radius.exponent - unit)
+		var length_squared := facing.squared
+		# Expand sum(max(|projection| - extent * sqrt(L), 0)^2) <= r^2 * L.
+		# Keep the rational and radical coefficients separate until comparison.
+		var rational := r.times(r).times(length_squared).negated()
+		var radical := Integer.new()
+		for axis in 2:
+			var z: Integer = projections[axis]
+			var h: Integer = extents[axis]
+			var z2 := z.times(z)
+			var h2l := h.times(h).times(length_squared)
+			if z2.compare(h2l) > 0:
+				rational = rational.plus(z2).plus(h2l)
+				if z.signum < 0:
+					z = z.negated()
+				radical = radical.plus(z.times(h).shifted_left(1))
+		return rational.signum <= 0 or rational.times(rational).compare(radical.times(radical).times(length_squared)) <= 0

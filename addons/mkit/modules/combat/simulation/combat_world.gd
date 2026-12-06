@@ -63,6 +63,7 @@ class Record:
 	var dispatch: Callable
 	var dispatching := false
 	var motion_committed := false
+	var attack_sequence := 0
 	var admits_input: Callable
 
 	func _live() -> bool:
@@ -76,8 +77,8 @@ class Record:
 		return _live() and context._runtime()._writable() and (
 			not context._runtime()._sim().clock.is_advancing() or dispatching)
 
-	func _can_change_members() -> bool:
-		if _writable():
+	func _admits_owner(require_motion := false) -> bool:
+		if _writable() and (not require_motion or not dispatching or motion_committed):
 			return true
 		if not _live() or not admits_input.is_valid():
 			return false
@@ -227,7 +228,7 @@ func install_tick(period_ms: int, first_delay_ms: int, dispatch: Callable) -> bo
 ## The blocking box may touch obstacle faces. The hurt circle does not block.
 func register(actor: CombatRuntime.Actor, faction: String, position: Vector2, facing: Vector2, half_extents: Vector2, hurt_radius: float) -> Member:
 	var record := _record()
-	if record == null or not record._can_change_members() or record.by_actor.has(actor) or faction.strip_edges().is_empty():
+	if record == null or not record._admits_owner() or record.by_actor.has(actor) or faction.strip_edges().is_empty():
 		return null
 	var life := record.context.read_actor(actor)
 	var length := facing.length()
@@ -380,10 +381,8 @@ func _query_targets(source: Member, allowed_factions: PackedStringArray,
 	if not record._eligible(origin):
 		return {}
 	var factions: Dictionary[String, bool] = {}
-	for faction in allowed_factions:
-		if faction.strip_edges().is_empty():
-			return {}
-		factions[faction] = true
+	if not _collect_factions(allowed_factions, factions):
+		return {}
 	var ids := PackedStringArray()
 	if factions.is_empty():
 		return {"actor_ids": ids}
@@ -407,6 +406,88 @@ func _query_targets(source: Member, allowed_factions: PackedStringArray,
 	for match_row: TargetMatch in matches:
 		ids.append(match_row.entry.geometry.actor_id)
 	return {"actor_ids": ids}
+
+
+static func _collect_factions(allowed_factions: PackedStringArray, factions: Dictionary[String, bool]) -> bool:
+	for faction in allowed_factions:
+		if faction.strip_edges().is_empty():
+			return false
+		factions[faction] = true
+	return true
+
+
+## Judge a closed circle (kind "circle", finite float radius >= 0) or oriented rectangle
+## (kind "rect", finite positive Vector2 half_extents) against committed living hurt circles.
+## Supply a finite world-space center and finite nonzero facing for either shape.
+## Requires the current unpaused clock time. During advance the owner must be in
+## this world's post-motion tick dispatch or its authenticated input callback.
+## Sequence must exceed every successful sequence in this world, including misses.
+## Returns {sequence, at_ms, facts} in numeric target allocation order. Each fact
+## copies sequence, at_ms, source_id, target_id, source_position, target_position,
+## anchor, facing and shape. An empty dictionary rejects without consuming sequence.
+## Uses the faction rules of [method query_nearest]. Facts carry no actor capability.
+## Before issuing or submitting a new Hit, recheck the original memberships and life.
+## Retrying a settlement requires its original Hit.
+func judge_attack(sequence: int, source: Member, at_ms: int, anchor: Vector2, facing: Vector2,
+		shape: Dictionary, allowed_factions: PackedStringArray) -> Dictionary:
+	var record := _record()
+	if record == null or not record._admits_owner(true):
+		return {}
+	var clock := record.context._runtime()._sim().clock
+	var origin: Entry = record.entries.get(source)
+	if (clock.is_paused() or clock.now_ms != at_ms or sequence <= record.attack_sequence
+			or not record._eligible(origin) or not anchor.is_finite()
+			or not facing.is_finite() or facing == Vector2.ZERO):
+		return {}
+	var factions: Dictionary[String, bool] = {}
+	if not _collect_factions(allowed_factions, factions) or shape.size() != 2 or not shape.get("kind") is String:
+		return {}
+	var circle: _TargetGeometry.Radius
+	var rect: _TargetGeometry.Rectangle
+	match shape.kind:
+		"circle":
+			if not shape.get("radius") is float or not is_finite(shape.radius) or shape.radius < 0:
+				return {}
+			circle = _TargetGeometry.Radius.new(shape.radius)
+		"rect":
+			if not shape.get("half_extents") is Vector2:
+				return {}
+			var half: Vector2 = shape.half_extents
+			if not half.is_finite() or half.x <= 0 or half.y <= 0:
+				return {}
+			rect = _TargetGeometry.Rectangle.new(facing, half)
+		_:
+			return {}
+
+	var negative_x := _TargetGeometry.Integer.from_component(anchor.x).negated()
+	var negative_y := _TargetGeometry.Integer.from_component(anchor.y).negated()
+	var matches: Array[Entry] = []
+	for member: Member in record.entries:
+		var entry := record.entries[member]
+		if member == source or not factions.has(entry.geometry.faction) or not record._eligible(entry):
+			continue
+		var offset := _TargetGeometry.Components.difference(entry.geometry.position, negative_x, negative_y)
+		if (circle.contains(offset.distance_squared(), entry.geometry.hurt_radius) if circle != null
+				else rect.contains(offset, entry.geometry.hurt_radius)):
+			matches.append(entry)
+	var facts := _attack_facts(matches, origin, sequence, at_ms, anchor, facing, shape)
+	record.attack_sequence = sequence
+	return {"sequence": sequence, "at_ms": at_ms, "facts": facts}
+
+
+static func _attack_facts(entries: Array, origin: Entry, sequence: int, at_ms: int,
+		anchor: Vector2, facing: Vector2, shape: Dictionary) -> Array:
+	entries.sort_custom(func(a: Entry, b: Entry) -> bool: return a.ordinal < b.ordinal)
+	var facts := []
+	var previous: Entry
+	for entry: Entry in entries:
+		if entry != previous:
+			facts.append({"sequence": sequence, "at_ms": at_ms, "source_id": origin.geometry.actor_id,
+				"target_id": entry.geometry.actor_id, "source_position": origin.geometry.position,
+				"target_position": entry.geometry.position, "anchor": anchor, "facing": facing,
+				"shape": shape.duplicate()})
+			previous = entry
+	return facts
 
 
 ## Copy bounds, obstacles and members in numeric actor allocation order. Dead rows
@@ -463,7 +544,7 @@ func unsubscribe(event_type: String, listener: Callable, member: Member = null) 
 ## Remove exactly this membership and its owned work. The actor retains its binding and HP.
 func remove(member: Member) -> bool:
 	var record := _record()
-	if record == null or not record._can_change_members() or not record.entries.has(member):
+	if record == null or not record._admits_owner() or not record.entries.has(member):
 		return false
 	var runtime := record.context._runtime()
 	runtime._busy = true

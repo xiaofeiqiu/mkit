@@ -39,6 +39,7 @@ class Record:
 	var tick: TaskHandle
 	var dispatch: Callable
 	var dispatching := false
+	var admits_input: Callable
 
 	func _live() -> bool:
 		var runtime := context._runtime()
@@ -47,6 +48,21 @@ class Record:
 	func _writable() -> bool:
 		return _live() and context._runtime()._writable() and (
 			not context._runtime()._sim().clock.is_advancing() or dispatching)
+
+	func _can_change_members() -> bool:
+		if _writable():
+			return true
+		if not _live() or not admits_input.is_valid():
+			return false
+		var runtime := context._runtime()
+		if not runtime._writable():
+			return false
+		# Only the composition owner knows its current authenticated input stack.
+		# Protect the probe against reentrant writes and recheck raw scope cancellation.
+		runtime._busy = true
+		var admitted: Variant = admits_input.call(handle)
+		runtime._busy = false
+		return admitted is bool and admitted and _live() and runtime._writable()
 
 	func _tick() -> void:
 		if _live() and context._runtime()._writable() and dispatch.is_valid():
@@ -77,6 +93,7 @@ class Record:
 		for subscription: Subscription in subscriptions.duplicate():
 			_drop_subscription(subscription)
 		dispatch = Callable()
+		admits_input = Callable()
 		context._runtime()._contexts[context].world = null
 
 var _owner: WeakRef
@@ -91,8 +108,9 @@ static func _ordered(lo: Vector2, hi: Vector2) -> bool:
 	return lo.is_finite() and hi.is_finite() and lo.x < hi.x and lo.y < hi.y
 
 
-static func _inside(bounds: Rect2, lo: Vector2, hi: Vector2) -> bool:
-	return _ordered(lo, hi) and lo.x >= bounds.position.x and lo.y >= bounds.position.y and hi.x <= bounds.end.x and hi.y <= bounds.end.y
+static func _inside(bounds: Rect2, rect: Rect2) -> bool:
+	return _ordered(rect.position, rect.end) and rect.position.x >= bounds.position.x and rect.position.y >= bounds.position.y and (
+		rect.position.x + rect.size.x <= bounds.position.x + bounds.size.x and rect.position.y + rect.size.y <= bounds.position.y + bounds.size.y)
 
 
 static func _valid_layout(bounds: Rect2, obstacles: Array) -> bool:
@@ -103,9 +121,28 @@ static func _valid_layout(bounds: Rect2, obstacles: Array) -> bool:
 		if not item is Dictionary or item.size() != 2 or not item.get("id") is String or not item.get("rect") is Rect2:
 			return false
 		var rect: Rect2 = item.rect
-		if item.id.is_empty() or ids.has(item.id) or not _inside(bounds, rect.position, rect.end):
+		if item.id.is_empty() or ids.has(item.id) or not _inside(bounds, rect):
 			return false
 		ids[item.id] = true
+	return true
+
+
+# Check representability at engine precision, then compare the original scalar
+# components so rounding an endpoint cannot turn penetration into contact.
+static func _fits_layout(bounds: Rect2, obstacles: Array, center: Vector2, half: Vector2, radius: float) -> bool:
+	var circle := Vector2(radius, radius)
+	if not _ordered(center - half, center + half) or not _ordered(center - circle, center + circle):
+		return false
+	var right := bounds.position.x + bounds.size.x
+	var bottom := bounds.position.y + bounds.size.y
+	if maxf(radius, half.x) > minf(center.x - bounds.position.x, right - center.x) or (
+			maxf(radius, half.y) > minf(center.y - bounds.position.y, bottom - center.y)):
+		return false
+	for obstacle: Dictionary in obstacles:
+		var rect: Rect2 = obstacle.rect
+		if center.x + half.x > rect.position.x and center.x - half.x < rect.position.x + rect.size.x and (
+				center.y + half.y > rect.position.y and center.y - half.y < rect.position.y + rect.size.y):
+			return false
 	return true
 
 
@@ -116,7 +153,9 @@ func install_tick(period_ms: int, first_delay_ms: int, dispatch: Callable) -> bo
 	if record == null or not record._writable() or record.tick != null or period_ms <= 0 or first_delay_ms <= 0:
 		return false
 	var clock := record.context._runtime()._sim().clock
-	if clock.is_advancing() or not dispatch.is_valid() or dispatch.get_argument_count() != 0 or not clock._can_add(clock.now_ms, first_delay_ms):
+	if clock.is_advancing() or not dispatch.is_valid() or dispatch.get_argument_count() != 0:
+		return false
+	if not clock._can_add(clock.now_ms, first_delay_ms) or not clock._can_add(clock.now_ms + first_delay_ms, period_ms):
 		return false
 	var task := clock.every(period_ms, record._tick, first_delay_ms, record.scope, -1)
 	if not task.is_pending():
@@ -130,7 +169,7 @@ func install_tick(period_ms: int, first_delay_ms: int, dispatch: Callable) -> bo
 ## The blocking box may touch obstacle faces. The hurt circle does not block.
 func register(actor: CombatRuntime.Actor, faction: String, position: Vector2, facing: Vector2, half_extents: Vector2, hurt_radius: float) -> Member:
 	var record := _record()
-	if record == null or not record._writable() or record.by_actor.has(actor) or faction.strip_edges().is_empty():
+	if record == null or not record._can_change_members() or record.by_actor.has(actor) or faction.strip_edges().is_empty():
 		return null
 	var life := record.context.read_actor(actor)
 	var length := facing.length()
@@ -139,20 +178,8 @@ func register(actor: CombatRuntime.Actor, faction: String, position: Vector2, fa
 	var direction := facing.normalized()
 	if not direction.is_normalized():
 		return null
-	var lo := position - half_extents
-	var hi := position + half_extents
-	var radius := Vector2(hurt_radius, hurt_radius)
-	if not _inside(record.bounds, lo, hi) or not _inside(record.bounds, position - radius, position + radius):
+	if not _fits_layout(record.bounds, record.obstacles, position, half_extents, hurt_radius):
 		return null
-	# Vector2 uses engine precision, while hurt_radius is a 64-bit scalar.
-	# Rounding it to a vector must not admit a circle outside the layout.
-	if hurt_radius > minf(position.x - record.bounds.position.x, record.bounds.end.x - position.x) or (
-			hurt_radius > minf(position.y - record.bounds.position.y, record.bounds.end.y - position.y)):
-		return null
-	for obstacle: Dictionary in record.obstacles:
-		var rect: Rect2 = obstacle.rect
-		if lo.x < rect.end.x and hi.x > rect.position.x and lo.y < rect.end.y and hi.y > rect.position.y:
-			return null
 	var id: String = life.actor_id
 	var ordinal := id.trim_prefix("actor_").to_int()
 	if ordinal <= 0 or id != "actor_%d" % ordinal:
@@ -231,7 +258,7 @@ func unsubscribe(event_type: String, listener: Callable, member: Member = null) 
 ## Remove exactly this membership and its owned work. The actor retains its binding and HP.
 func remove(member: Member) -> bool:
 	var record := _record()
-	if record == null or not record._writable() or not record.entries.has(member):
+	if record == null or not record._can_change_members() or not record.entries.has(member):
 		return false
 	var runtime := record.context._runtime()
 	runtime._busy = true

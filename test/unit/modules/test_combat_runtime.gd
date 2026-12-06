@@ -1059,6 +1059,7 @@ func test_s02_v2_rejection_is_atomic() -> void:
 	for obstacle in [{"rect": WORLD_BOUNDS}, {"id": "a", "rect": Rect2(-1, 0, 1, 1)}, {"id": 2, "rect": WORLD_BOUNDS}]:
 		assert_null(context.open_world(WORLD_BOUNDS, [obstacle]))
 	assert_null(context.open_world(Rect2(1e20, 0, 1, 2), []))
+	assert_null(context.open_world(WORLD_BOUNDS, [{"id": "beyond", "rect": Rect2(9.5, 1, 0.5000000596046448, 1)}]))
 	var world := context.open_world(WORLD_BOUNDS, [WALL])
 	assert_null(context.open_world(WORLD_BOUNDS, []))
 	var peer := Simulation.new(12345)
@@ -1078,6 +1079,8 @@ func test_s02_v2_rejection_is_atomic() -> void:
 	var pos := Vector2(8, 6)
 	var half := Vector2(0.5, 0.5)
 	for bad in [
+		["A", Vector2(3.5, 3), Vector2.RIGHT, Vector2(0.5000000596046448, 0.5), 0.5],
+		["A", Vector2(9.5, 3), Vector2.RIGHT, Vector2(0.5000000596046448, 0.5), 0.5],
 		["A", Vector2(0.25, 1), Vector2.RIGHT, half, 0.5], ["A", Vector2(3.75, 3), Vector2.RIGHT, half, 0.5],
 		["A", Vector2(NAN, 1), Vector2.RIGHT, half, 0.5], ["A", pos, Vector2.ZERO, half, 0.5],
 		["A", pos, Vector2(1e30, 1), half, 0.5], ["A", pos, Vector2(1e-30, 0), half, 0.5],
@@ -1086,7 +1089,7 @@ func test_s02_v2_rejection_is_atomic() -> void:
 		assert_null(world.register(source, bad[0], bad[1], bad[2], bad[3], bad[4]))
 		assert_eq(world.snapshot(), empty)
 		assert_eq(_state(), before)
-	assert_not_null(_register(world, source))
+	assert_not_null(_register(world, source, Vector2(3.5, 3)))
 	var first := world.snapshot()
 	assert_null(_register(world, source))
 	assert_eq(world.snapshot(), first)
@@ -1212,11 +1215,18 @@ func test_s02_v4_scoped_world_cleanup(mode = use_parameters(["idle", "raw_paused
 
 func test_s02_v5_grid_order_and_reentry(mode = use_parameters([0, 1, 2, 3])) -> void:
 	_setup()
-	var world := context.open_world(WORLD_BOUNDS, [])
+	# Mirror the consumer's schedule_input protocol. Only its owner holds this
+	# state and only a successful end_activation opens the synchronous input stack.
+	var owner := {"scheduled": null, "worlds": {}}
+	var admits_input := func(candidate: CombatWorld, encounter: CombatContext) -> bool:
+		return owner.scheduled == encounter and owner.worlds[encounter] == candidate
+	var world := context.open_world(WORLD_BOUNDS, [], admits_input.bind(context))
+	owner.worlds[context] = world
 	var order := []
 	var token := _register(world, source)
 	var sibling := runtime.create_context(sim.clock.root_scope, "hits")
-	var other := sibling.open_world(WORLD_BOUNDS, [])
+	var other := sibling.open_world(WORLD_BOUNDS, [], admits_input.bind(sibling))
+	owner.worlds[sibling] = other
 	var local := _actor(runtime, sibling, 10, 10)
 	assert_true(runtime.bind_actors(sibling, [local]))
 	var submitted := []
@@ -1226,9 +1236,24 @@ func test_s02_v5_grid_order_and_reentry(mode = use_parameters([0, 1, 2, 3])) -> 
 			assert_false(world.close())
 			assert_eq(sim.clock.advance(1), 0)
 			assert_push_error("SimulationClock: invalid or reentrant advance")))
+	if mode % 2 == 1:
+		assert_true(world.subscribe("input_probe", func(_event):
+			assert_false(world.remove(token))
+			assert_null(_register(world, target))))
+	var permit := context.begin_activation()
 	sim.clock.at(10, func():
+		assert_false(sibling.end_activation(permit))
+		assert_false(world.remove(token))
+		assert_true(context.end_activation(permit))
+		owner.scheduled = context
 		order.append(["input", submitted.back()])
-		assert_false(world.remove(token)))
+		assert_null(_register(other, local))
+		assert_true(sim.events.emit_event("input_probe"))
+		var temporary := _register(world, target)
+		assert_true(world.eligible(temporary))
+		assert_true(world.remove(temporary))
+		owner.scheduled = null
+		assert_null(_register(world, target)))
 	assert_true(world.install_tick(10, 10, func():
 		var now := sim.clock.now_ms
 		assert_null(_register(other, local))
@@ -1255,7 +1280,12 @@ func test_s02_v6_reopen_releases_only_first_world() -> void:
 	var ticks := []
 	var events1 := []
 	var events2 := []
-	assert_true(w1.install_tick(10, 10, func(): ticks.append([w1, sim.clock.now_ms])))
+	var first_tick := func(): ticks.append([w1, sim.clock.now_ms])
+	assert_false(w1.install_tick(9223372036854775807, 1, first_tick))
+	assert_eq(sim.clock.root_scope.pending_count(), 0)
+	assert_eq(sim.clock.next_due_ms(), -1)
+	assert_eq(ticks, [])
+	assert_true(w1.install_tick(10, 10, first_tick))
 	assert_true(w1.subscribe("probe", _observe.bind(events1)))
 	var task := runtime._contexts[context].world.tick
 	var scope := runtime._contexts[context].world.scope

@@ -66,9 +66,14 @@ func apply_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Diction
 
 ## Open one world at idle. Obstacles are dictionaries with a unique nonempty String
 ## id and a Rect2 rect fully inside bounds. Invalid layouts leave the slot available.
-func open_world(bounds: Rect2, obstacles: Array) -> CombatWorld:
+## An optional owner predicate admits_input(world) must return true only on the stack
+## of its authenticated input for this exact encounter and current world. It must be
+## a synchronous, read-only check. Registration and removal alone consult this gate.
+func open_world(bounds: Rect2, obstacles: Array, admits_input: Callable = Callable()) -> CombatWorld:
 	var runtime := _runtime()
 	if runtime == null or not runtime._writable() or not runtime.is_context_live(self) or runtime._sim().clock.is_advancing():
+		return null
+	if not admits_input.is_null() and (not admits_input.is_valid() or admits_input.get_argument_count() != 1):
 		return null
 	var context_record := runtime._contexts[self]
 	if context_record.world != null or not CombatWorld._valid_layout(bounds, obstacles):
@@ -78,6 +83,7 @@ func open_world(bounds: Rect2, obstacles: Array) -> CombatWorld:
 	if record.scope == null:
 		return null
 	record.context = self
+	record.admits_input = admits_input
 	record.bounds = bounds
 	record.obstacles = obstacles.duplicate(true)
 	record.handle = CombatWorld.new()

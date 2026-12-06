@@ -4,6 +4,15 @@ extends RefCounted
 ## Positions use logical +X right, +Y down. The context owns all spatial state.
 
 const _MotionSweep = preload("motion_sweep.gd")
+const _TargetGeometry = preload("target_geometry.gd")
+
+## Radial test used by query_direction.
+enum RadialMode {
+	## Require the target center to lie in the closed query circle.
+	CENTER = 0,
+	## Include any intersection or tangency with the complete target hurt circle.
+	HURT_CIRCLE = 1,
+}
 
 ## Exact, single-registration identity. Rebinding an actor issues a new membership.
 class Member:
@@ -14,6 +23,18 @@ class Entry:
 	var scope: TaskScope
 	var ordinal: int
 	var geometry: Dictionary
+
+class TargetMatch:
+	var entry: Entry
+	var distance_squared: _TargetGeometry.Integer
+
+	func _init(actor_entry: Entry, distance: _TargetGeometry.Integer) -> void:
+		entry = actor_entry
+		distance_squared = distance
+
+	func _precedes(other: TargetMatch) -> bool:
+		var order := distance_squared.compare(other.distance_squared)
+		return order < 0 if order != 0 else entry.ordinal < other.entry.ordinal
 
 class Subscription:
 	var state: WeakRef
@@ -47,6 +68,9 @@ class Record:
 	func _live() -> bool:
 		var runtime := context._runtime()
 		return runtime != null and runtime.is_context_live(context) and not scope.is_closed
+
+	func _eligible(entry: Entry) -> bool:
+		return entry != null and not entry.scope.is_closed and not context.read_actor(entry.actor).get("dead", true)
 
 	func _writable() -> bool:
 		return _live() and context._runtime()._writable() and (
@@ -303,7 +327,86 @@ func _prepare_motion(record: Record, rows: Array) -> Dictionary:
 ## Return current combat qualification, including exact membership, binding and M01 life.
 func eligible(member: Member) -> bool:
 	var record := _record()
-	return record != null and record._live() and record.entries.has(member) and not record.context.read_actor(record.entries[member].actor).get("dead", true)
+	return record != null and record._live() and record._eligible(record.entries.get(member))
+
+
+## Read all other living members in the exact source's world, using committed
+## centers. The result contains only actor_ids, a new PackedStringArray ordered
+## by exact squared center distance and then numeric actor allocation order.
+## Factions match the allowed list exactly and case-sensitively. Items must
+## contain a non-whitespace character. An empty list succeeds with no matches.
+## An invalid source, world or faction list returns an empty dictionary.
+func query_nearest(source: Member, allowed_factions: PackedStringArray) -> Dictionary:
+	return _query_targets(source, allowed_factions)
+
+
+## Apply the same membership, ordering and result rules as [method query_nearest].
+## Include complete hurt circles that intersect or touch the closed query circle
+## centered on source. Radius must be finite and nonnegative.
+func query_circle(source: Member, allowed_factions: PackedStringArray, radius: float) -> Dictionary:
+	if not is_finite(radius) or radius < 0.0:
+		return {}
+	return _query_targets(source, allowed_factions, _TargetGeometry.Radius.new(radius))
+
+
+## Apply the same membership, ordering and result rules as [method query_nearest].
+## First apply the selected radial test with a finite, nonnegative radius, then
+## a closed cone around the finite, nonzero facing vector. A coincident center
+## satisfies the angle test. The half-angle is declared by signed cosine squared
+## p/q with 1 <= q and -q <= p <= q. 1/1, 0/1 and -1/1 give 0, 90 and 180 degrees.
+## All geometry uses the exact stored input components. Invalid parameters
+## return an empty dictionary even when the faction list is empty.
+func query_direction(source: Member, allowed_factions: PackedStringArray, facing: Vector2,
+		cosine_squared_numerator: int, cosine_squared_denominator: int,
+		radius: float, radial_mode: RadialMode) -> Dictionary:
+	if (not facing.is_finite() or facing == Vector2.ZERO
+			or cosine_squared_denominator <= 0
+			or cosine_squared_numerator < -cosine_squared_denominator
+			or cosine_squared_numerator > cosine_squared_denominator
+			or not is_finite(radius) or radius < 0.0
+			or radial_mode not in [RadialMode.CENTER, RadialMode.HURT_CIRCLE]):
+		return {}
+	var cone := _TargetGeometry.Cone.new(facing, cosine_squared_numerator, cosine_squared_denominator)
+	return _query_targets(source, allowed_factions, _TargetGeometry.Radius.new(radius), radial_mode, cone)
+
+
+func _query_targets(source: Member, allowed_factions: PackedStringArray,
+		radius: _TargetGeometry.Radius = null, radial_mode := RadialMode.HURT_CIRCLE,
+		cone: _TargetGeometry.Cone = null) -> Dictionary:
+	var record := _record()
+	if record == null or not record._live():
+		return {}
+	var origin: Entry = record.entries.get(source)
+	if not record._eligible(origin):
+		return {}
+	var factions: Dictionary[String, bool] = {}
+	for faction in allowed_factions:
+		if faction.strip_edges().is_empty():
+			return {}
+		factions[faction] = true
+	var ids := PackedStringArray()
+	if factions.is_empty():
+		return {"actor_ids": ids}
+	var center: Vector2 = origin.geometry.position
+	var negative_x := _TargetGeometry.Integer.from_component(center.x).negated()
+	var negative_y := _TargetGeometry.Integer.from_component(center.y).negated()
+	var matches: Array[TargetMatch] = []
+	for member: Member in record.entries:
+		var entry := record.entries[member]
+		if member == source or not factions.has(entry.geometry.faction) or not record._eligible(entry):
+			continue
+		var offset := _TargetGeometry.Components.difference(entry.geometry.position, negative_x, negative_y)
+		var distance := offset.distance_squared()
+		var hurt_radius: float = entry.geometry.hurt_radius if radial_mode == RadialMode.HURT_CIRCLE else 0.0
+		if radius != null and not radius.contains(distance, hurt_radius):
+			continue
+		if cone != null and not cone.contains(offset):
+			continue
+		matches.append(TargetMatch.new(entry, distance))
+	matches.sort_custom(func(a: TargetMatch, b: TargetMatch) -> bool: return a._precedes(b))
+	for match_row: TargetMatch in matches:
+		ids.append(match_row.entry.geometry.actor_id)
+	return {"actor_ids": ids}
 
 
 ## Copy bounds, obstacles and members in numeric actor allocation order. Dead rows

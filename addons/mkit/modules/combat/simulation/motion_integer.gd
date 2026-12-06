@@ -17,6 +17,13 @@ class Integer:
 	static func unit() -> Integer:
 		return Integer.new(1, PackedInt32Array([1]))
 
+	static func from_unsigned(value: int) -> Integer:
+		var limbs := PackedInt32Array()
+		while value > 0:
+			limbs.append(value & (BASE - 1))
+			value >>= 24
+		return Integer.new(1, limbs)
+
 	static func from_component(value: float) -> Integer:
 		var bits := PackedFloat32Array([value]).to_byte_array().decode_u32(0)
 		var exponent := (bits >> 23) & 255
@@ -78,7 +85,7 @@ class Integer:
 				result[i + other.digits.size()] = carry
 		return Integer.new(signum * other.signum, result)
 
-	# Used only for unsigned receipt encoding.
+	# Callers use this on nonzero values to remove their common binary scale.
 	func trailing_zeros() -> int:
 		var count := 0
 		for limb in digits:
@@ -89,6 +96,21 @@ class Integer:
 				break
 			count += 24
 		return count
+
+	func shifted_left(bits: int) -> Integer:
+		if signum == 0 or bits == 0:
+			return self
+		var result := PackedInt32Array()
+		@warning_ignore("integer_division")
+		result.resize(bits / 24)
+		var shift := bits % 24
+		var carry := 0
+		for limb in digits:
+			var shifted: int = (limb << shift) | carry
+			result.append(shifted & (BASE - 1))
+			carry = shifted >> 24
+		result.append(carry)
+		return Integer.new(signum, result)
 
 	func shifted_right(bits: int) -> Integer:
 		var result := PackedInt32Array()

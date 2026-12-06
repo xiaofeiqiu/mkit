@@ -1841,3 +1841,323 @@ func test_s03_exact_oracle_fixtures() -> void:
 				"fraction": {"numerator": PackedByteArray(fraction.numerator),
 					"denominator": PackedByteArray(fraction.denominator)}}]}, sample.id)
 		assert_true(world.close())
+
+
+const TARGET_MAP := Rect2(-32, -32, 64, 64)
+const ENEMIES := ["enemy"]
+
+
+func _target_member(world: CombatWorld, actor: CombatRuntime.Actor, pos: Vector2,
+		faction := "enemy", radius := 1.0) -> CombatWorld.Member:
+	var member := world.register(actor, faction, pos, Vector2.RIGHT, Vector2(0.25, 0.25), radius)
+	assert_not_null(member)
+	return member
+
+
+func _target_reads(world: CombatWorld, origin: CombatWorld.Member,
+		factions := PackedStringArray(ENEMIES), radius := 3.0) -> Array:
+	return [world.query_nearest(origin, factions), world.query_circle(origin, factions, radius),
+		world.query_direction(origin, factions, Vector2.RIGHT, 1, 2, radius, CombatWorld.RadialMode.HURT_CIRCLE)]
+
+
+func _target_result(ids: Array) -> Dictionary:
+	return {"actor_ids": PackedStringArray(ids)}
+
+
+func _all_target_results(ids: Array) -> Array:
+	return [_target_result(ids), _target_result(ids), _target_result(ids)]
+
+
+func _target_state(world: CombatWorld, actors: Array) -> Array:
+	return [world.snapshot(), _state(), actors.map(func(actor): return runtime.read_actor(actor)),
+		_recent_facts(), sim.clock.now_ms, sim.clock.next_due_ms()]
+
+
+func _fixture_vector(encoded: String) -> Vector2:
+	var bytes := encoded.hex_decode()
+	return Vector2(bytes.decode_float(0), bytes.decode_float(4))
+
+
+func test_s04_exact_target_oracle_fixtures() -> void:
+	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://test/oracles/spatial_targets.json"))
+	assert_eq(fixture.version, 1.0)
+	assert_gt(fixture.cases.size(), 0)
+	for sample: Array in fixture.cases:
+		_setup()
+		var world := context.open_world(TARGET_MAP, [])
+		var origin := _target_member(world, source, _fixture_vector(sample[1]), "party")
+		var actors: Array = [null, source, target]
+		var largest := 2
+		for row: Array in sample[2]:
+			largest = maxi(largest, int(row[0]))
+		while actors.size() <= largest:
+			var actor := _actor(runtime, context, 100, 100)
+			assert_true(runtime.bind_actors(context, [actor]))
+			actors.append(actor)
+		for row: Array in sample[2]:
+			_target_member(world, actors[int(row[0])], _fixture_vector(row[1]), "enemy",
+				String(row[2]).hex_decode().decode_double(0))
+		var before := _target_state(world, actors.slice(1))
+		for check: Array in sample[3]:
+			var result: Dictionary
+			var radius := String(check[1]).hex_decode().decode_double(0)
+			match check[0]:
+				"nearest":
+					result = world.query_nearest(origin, PackedStringArray(ENEMIES))
+				"circle":
+					result = world.query_circle(origin, PackedStringArray(ENEMIES), radius)
+				"direction":
+					result = world.query_direction(origin, PackedStringArray(ENEMIES), _fixture_vector(check[2]),
+						String(check[3]).to_int(), String(check[4]).to_int(), radius, int(check[5]))
+				_:
+					fail_test("Unknown oracle query: " + str(check[0]))
+			assert_eq(result, _target_result(check[6]), "%s %s" % [sample[0], str(check)])
+		assert_eq(_target_state(world, actors.slice(1)), before, sample[0])
+		assert_true(runtime.close())
+		sim.dispose()
+		runtime = null
+		sim = null
+
+
+func test_s04_04_target_reads_follow_committed_motion(parts = use_parameters([[30], [5, 5, 5, 5, 5, 5], [3, 16, 11]])) -> void:
+	_setup()
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	_target_member(world, target, Vector2(-2, 0))
+	var other := _actor(runtime, context, 100, 100)
+	assert_true(runtime.bind_actors(context, [other]))
+	_target_member(world, other, Vector2(4, 0))
+	var initial := [_target_result(["actor_2", "actor_3"]), _target_result(["actor_2"]), _target_result([])]
+	var moved := [_target_result(["actor_3", "actor_2"]), _target_result(["actor_3"]), _target_result(["actor_3"])]
+	var reads := []
+	var observe := func():
+		var before := _target_state(world, [source, target, other])
+		reads.append([sim.clock.now_ms, _target_reads(world, origin, PackedStringArray(ENEMIES), 2)])
+		assert_eq(_target_state(world, [source, target, other]), before)
+	observe.call()
+	sim.clock.pause(&"menu")
+	assert_eq(sim.clock.advance(1000), 0)
+	observe.call()
+	sim.clock.resume(&"menu")
+	assert_true(world.install_tick(10, 10, func():
+		if sim.clock.now_ms == 10:
+			observe.call()
+			var receipt := world.commit_motion([_motion_row(origin, Vector2(2, 0))])
+			assert_eq(receipt.get("step_ms"), 10)
+			assert_eq(receipt.members[0].position, Vector2(2, 0))
+			observe.call()))
+	sim.clock.at(5, observe)
+	sim.clock.at(10, observe)
+	sim.clock.at(15, observe)
+	assert_true(sim.clock.connect_advance_completed(func():
+		if sim.clock.now_ms == 30:
+			observe.call()))
+	for duration: int in parts:
+		sim.clock.advance(duration)
+	assert_eq(reads, [[0, initial], [0, initial], [5, initial], [10, initial],
+		[10, moved], [10, moved], [15, moved], [30, moved]])
+
+
+func test_s04_05_target_reads_use_current_life_and_exact_world_membership() -> void:
+	_setup(10, 10)
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	var doomed := _target_member(world, target, Vector2.RIGHT)
+	var remaining := _actor(runtime, context, 10, 10)
+	var ally := _actor(runtime, context, 10, 10)
+	var neutral := _actor(runtime, context, 10, 10)
+	var unregistered := _actor(runtime, context, 10, 10)
+	assert_true(runtime.bind_actors(context, [remaining, ally, neutral, unregistered]))
+	var other := _target_member(world, remaining, Vector2(2, 0))
+	_target_member(world, ally, Vector2.ZERO, "party")
+	_target_member(world, neutral, Vector2.ZERO, "neutral")
+
+	var sibling := runtime.create_context(sim.clock.root_scope, "hits")
+	var sibling_actor := _actor(runtime, sibling, 10, 10)
+	assert_true(runtime.bind_actors(sibling, [sibling_actor]))
+	var sibling_world := sibling.open_world(TARGET_MAP, [])
+	var sibling_member := _target_member(sibling_world, sibling_actor, Vector2.ZERO)
+	var peer := Simulation.new(12345)
+	peer.random.create_stream("hits", 777)
+	var peer_runtime := CombatRuntime.attach(peer, _policy, ["physical"])
+	var peer_context := peer_runtime.create_context(peer.clock.root_scope, "hits")
+	var peer_source := _actor(peer_runtime, peer_context, 10, 10)
+	var peer_actor := _actor(peer_runtime, peer_context, 10, 10)
+	assert_true(peer_runtime.bind_actors(peer_context, [peer_source, peer_actor]))
+	var peer_world := peer_context.open_world(TARGET_MAP, [])
+	var peer_origin := _target_member(peer_world, peer_source, Vector2.ZERO, "party")
+	var peer_member := _target_member(peer_world, peer_actor, Vector2.RIGHT)
+	assert_eq(peer_context.read_actor(peer_actor).actor_id, context.read_actor(target).actor_id)
+	var peer_before := [peer_world.snapshot(), peer_context.read_actor(peer_actor),
+		peer.ids.to_save_data(), peer.random.to_save_data(), peer.clock.now_ms]
+	for bad_source: CombatWorld.Member in [null, CombatWorld.Member.new(), sibling_member, peer_member]:
+		assert_eq(_target_reads(world, bad_source), [{}, {}, {}])
+	assert_eq(_target_reads(peer_world, doomed), [{}, {}, {}])
+	assert_eq(_target_reads(world, origin), _all_target_results(["actor_2", "actor_3"]))
+	assert_eq(_target_reads(world, origin, PackedStringArray(["enemy", "party"])),
+		_all_target_results(["actor_4", "actor_2", "actor_3"]))
+
+	var first_facts := []
+	var listener := func(event: DomainEvent):
+		var before := _target_state(world, [source, target, remaining])
+		first_facts.append([event.event_type, _target_reads(world, origin), _target_reads(world, doomed)])
+		assert_eq(_target_state(world, [source, target, remaining]), before)
+	assert_true(world.subscribe("hit_resolved", listener))
+	var lethal := _hit(5)
+	assert_eq(_types(context.submit(lethal)), ["hit_resolved", "damage_applied", "entity_died"])
+	assert_eq(first_facts, [["hit_resolved", _all_target_results(["actor_3"]), [{}, {}, {}]]])
+	assert_eq(_target_reads(world, origin), _all_target_results(["actor_3"]))
+	assert_true(world.snapshot().members[1].dead)
+	assert_true(world.remove(other))
+	assert_eq(_target_reads(world, other), [{}, {}, {}])
+	assert_eq(_target_reads(world, origin), _all_target_results([]))
+	assert_eq(context.read_actor(remaining).current_hp, 10.0)
+	assert_eq(_target_reads(sibling_world, sibling_member), _all_target_results([]))
+	assert_eq(_target_reads(peer_world, peer_origin), _all_target_results(["actor_2"]))
+	assert_eq([peer_world.snapshot(), peer_context.read_actor(peer_actor), peer.ids.to_save_data(),
+		peer.random.to_save_data(), peer.clock.now_ms], peer_before)
+	assert_true(peer_runtime.close())
+	peer.dispose()
+
+
+func test_s04_06_parameter_rejection_faction_rules_and_result_ownership() -> void:
+	_setup()
+	var world := context.open_world(TARGET_MAP, [])
+	var origin := _target_member(world, source, Vector2.ZERO, "party")
+	_target_member(world, target, Vector2.RIGHT)
+	var spaced := _actor(runtime, context, 100, 100)
+	assert_true(runtime.bind_actors(context, [spaced]))
+	var spaced_member := _target_member(world, spaced, Vector2(2, 0), " enemy ")
+	var reference := Simulation.new(12345)
+	reference.random.create_stream("hits", 777)
+	reference.ids.from_save_data(sim.ids.to_save_data())
+	var before := _target_state(world, [source, target, spaced])
+	var empty := PackedStringArray()
+	var blank := PackedStringArray(["enemy", " \t\n"])
+	assert_eq(_target_reads(world, origin, blank), [{}, {}, {}])
+	assert_eq(_target_reads(world, origin, empty), _all_target_results([]))
+	assert_eq(_target_reads(world, origin, PackedStringArray(["Enemy", "enemy "])), _all_target_results([]))
+	assert_eq(_target_reads(world, origin, PackedStringArray([" enemy "])), _all_target_results(["actor_3"]))
+	for list: PackedStringArray in [PackedStringArray(ENEMIES), empty]:
+		for radius: float in [-1.0, NAN, INF, -INF]:
+			assert_eq(world.query_circle(origin, list, radius), {})
+			assert_eq(world.query_direction(origin, list, Vector2.RIGHT, 1, 1, radius, CombatWorld.RadialMode.CENTER), {})
+		for facing: Vector2 in [Vector2.ZERO, Vector2(NAN, 0), Vector2(0, INF), Vector2(-INF, 0)]:
+			assert_eq(world.query_direction(origin, list, facing, 1, 1, 4, CombatWorld.RadialMode.CENTER), {})
+		for ratio: Array in [[0, 0], [0, -1], [2, 1], [-2, 1], [-9223372036854775807 - 1, 9223372036854775807]]:
+			assert_eq(world.query_direction(origin, list, Vector2.RIGHT,
+				ratio[0], ratio[1], 4, CombatWorld.RadialMode.CENTER), {})
+		assert_eq(world.query_direction(origin, list, Vector2.RIGHT, 1, 1, 4, 2), {})
+		assert_eq(world.query_direction(origin, list, Vector2.RIGHT, 1, 1, 4, 1 << 32), {})
+	for list: PackedStringArray in [PackedStringArray(["enemy", " enemy "]),
+			PackedStringArray([" enemy ", "enemy", "enemy"])]:
+		var results := _target_reads(world, origin, list)
+		assert_eq(results, _all_target_results(["actor_2", "actor_3"]))
+		for result: Dictionary in results:
+			var ids: PackedStringArray = result.actor_ids
+			ids[0] = "modified"
+			result.erase("actor_ids")
+		assert_eq(_target_reads(world, origin, list), _all_target_results(["actor_2", "actor_3"]))
+	assert_eq(_target_state(world, [source, target, spaced]), before)
+	for i in 3:
+		assert_eq(sim.random.stream("hits").randi(), reference.random.stream("hits").randi())
+		assert_eq(sim.ids.next_id("actor"), reference.ids.next_id("actor"))
+	reference.dispose()
+
+	assert_true(world.remove(spaced_member))
+	assert_true(runtime.unbind_actor(context, target))
+	assert_eq(_target_reads(world, origin), _all_target_results([]))
+	assert_true(runtime.bind_actors(context, [target]))
+	_target_member(world, target, Vector2.RIGHT)
+	assert_eq(_target_reads(world, origin), _all_target_results(["actor_2"]))
+	assert_true(runtime.retire_actor(target))
+	assert_eq(_target_reads(world, origin), _all_target_results([]))
+	assert_true(runtime.unbind_actor(context, source))
+	assert_eq(_target_reads(world, origin), [{}, {}, {}])
+	assert_true(runtime.bind_actors(context, [source]))
+	var rebound := _target_member(world, source, Vector2.ZERO, "party")
+	assert_eq(_target_reads(world, rebound), _all_target_results([]))
+	assert_eq(_target_reads(world, origin), [{}, {}, {}])
+	assert_true(world.close())
+	var reopened := context.open_world(TARGET_MAP, [])
+	var fresh := _target_member(reopened, source, Vector2.ZERO, "party")
+	assert_eq(_target_reads(world, rebound), [{}, {}, {}])
+	assert_eq(_target_reads(reopened, rebound), [{}, {}, {}])
+	assert_eq(_target_reads(reopened, fresh), _all_target_results([]))
+
+
+func test_s04_query_rejects_raw_cancellation_before_cleanup() -> void:
+	_setup()
+	var keep := context.open_world(TARGET_MAP, [])
+	var kept := _target_member(keep, source, Vector2.ZERO)
+	var parent := sim.clock.root_scope.child()
+	var cancelled := runtime.create_context(parent, "hits")
+	var world := cancelled.open_world(TARGET_MAP, [])
+	var actor := _actor(runtime, cancelled, 100, 100)
+	assert_true(runtime.bind_actors(cancelled, [actor]))
+	var member := _target_member(world, actor, Vector2.ZERO)
+	sim.clock.after(1, func():
+		assert_eq(_target_reads(world, member), _all_target_results([]))
+		parent.cancel()
+		assert_eq(_target_reads(world, member), [{}, {}, {}])
+		assert_eq(_target_reads(keep, kept), _all_target_results([])))
+	sim.clock.advance(1)
+	assert_true(runtime.retire_context(cancelled))
+	assert_eq(_target_reads(world, member), [{}, {}, {}])
+	assert_eq(_target_reads(keep, kept), _all_target_results([]))
+
+
+func test_s04_query_rejects_a_faulted_world() -> void:
+	_setup(100, 100, {}, 1)
+	var world := context.open_world(TARGET_MAP, [])
+	var member := _target_member(world, source, Vector2.ZERO, "party")
+	_target_member(world, target, Vector2.RIGHT)
+	assert_eq(_target_reads(world, member), _all_target_results(["actor_2"]))
+	sim.clock.at(0, func(): pass)
+	sim.clock.at(0, func(): pass)
+	sim.clock.advance(0)
+	assert_push_error("SimulationClock: same-time task limit")
+	assert_true(sim.clock.is_faulted())
+	assert_eq(_target_reads(world, member), [{}, {}, {}])
+
+
+func test_s04_query_load_reference() -> void:
+	_setup()
+	var world := context.open_world(TARGET_MAP, [])
+	_target_member(world, source, Vector2.ZERO, "party")
+	var enemies: Array[CombatWorld.Member] = []
+	var directions: Array[Vector2] = []
+	for index in 32:
+		var actor := target
+		if index > 0:
+			actor = _actor(runtime, context, 100, 100)
+			assert_true(runtime.bind_actors(context, [actor]))
+		var position := Vector2(4 + index % 8, -2 + (index >> 3))
+		enemies.append(_target_member(world, actor, position))
+		directions.append(-position)
+	var party := PackedStringArray(["party"])
+	var expected := _target_result(["actor_1"])
+	var bursts := []
+	assert_true(world.install_tick(10, 10, func():
+		if sim.clock.now_ms % 100 != 0:
+			return
+		var valid := true
+		for index in enemies.size():
+			var nearest := world.query_nearest(enemies[index], party)
+			var direction := world.query_direction(enemies[index], party, directions[index],
+				1, 4, 24, CombatWorld.RadialMode.HURT_CIRCLE)
+			valid = valid and nearest == expected and direction == expected
+		bursts.append(valid)))
+	for index in 500:
+		sim.clock.advance(10)
+	bursts.clear()
+	var ticks := PackedInt64Array()
+	for index in 1000:
+		var start_us := Time.get_ticks_usec()
+		sim.clock.advance(10)
+		ticks.append(Time.get_ticks_usec() - start_us)
+	ticks.sort()
+	assert_eq(bursts.size(), 100)
+	assert_false(bursts.has(false))
+	print("S04 query-only load: 1000 ticks, 6400 queries, p50=%d us p95=%d us p99=%d us max=%d us" %
+		[ticks[499], ticks[949], ticks[989], ticks[-1]])

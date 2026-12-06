@@ -12,6 +12,8 @@ CombatContext.subscribe 将 Simulation EventBus 的订阅寿命绑定到 context
 
 CombatContext 可在 idle 打开一个 CombatWorld。布局由边界和带唯一 ID 的矩形障碍组成，成员以真实 Actor 句柄登记。世界保存空间几何；每次快照和资格判断都从当前绑定读取生命状态。解绑、退休 Actor 或移除成员会撤销该次成员资格。组合层可在打开世界时绑定只读谓词，在已消费本遭遇 activation 的受信输入栈内核对当前遭遇与世界对象，以允许同步增删成员。发布与结算重入仍由 Runtime 写门拦截。世界的周期任务使用 SimulationClock，事件订阅使用本地 EventBus。关闭世界会取消空间子树并释放订阅，同一遭遇保留原 Actor 绑定与 HP，可再次打开空世界。
 
+世界的同步格点回调可通过 `CombatWorld.commit_motion` 一次提交成员的位移与朝向。阻挡盒遇到地图边界或静态矩形即停止，受击圆及其他成员不参与阻挡。回执按 Actor 分配序返回，以最简分数保留精确的首交时刻。整批失败可在同一格点重试。速度、输入锁存及后续玩法阶段归组合层所有。
+
 ## 当前层模型
 
 ```mermaid

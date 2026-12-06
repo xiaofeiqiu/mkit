@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M02-S03 adds `CombatWorld.commit_motion(rows)`. Once per world tick, the owner can atomically move and turn living members. Blocking boxes stop at the first static contact. Ordered receipts include the exact reduced fraction of the requested segment traversed.
+
 - WS1-M02-S02 adds optional spatial worlds via `CombatContext.open_world`. During a scheduled encounter input, an optional owner predicate bound at world creation admits member writes for the exact active world. Each world validates static obstacles and member geometry, exposes independent snapshots and checks living membership against the current M01 binding. Unbinding or retiring an actor revokes its membership. Closing a world releases its periodic task and subscriptions while preserving encounter bindings and HP.
 
 - WS1-M01-S06 / MK-D06 §7.1 adds `CombatRuntime.is_context_live(context)` so simulation owners can identify invalid contexts at a safe handoff, including contexts with no actors. The query is read-only and can also run while paused or during publication and clock advance.

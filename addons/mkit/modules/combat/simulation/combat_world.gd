@@ -3,6 +3,8 @@ extends RefCounted
 ## Encounter-local spatial capability issued by CombatContext.open_world.
 ## Positions use logical +X right, +Y down. The context owns all spatial state.
 
+const _MotionSweep = preload("motion_sweep.gd")
+
 ## Exact, single-registration identity. Rebinding an actor issues a new membership.
 class Member:
 	extends RefCounted
@@ -39,6 +41,7 @@ class Record:
 	var tick: TaskHandle
 	var dispatch: Callable
 	var dispatching := false
+	var motion_committed := false
 	var admits_input: Callable
 
 	func _live() -> bool:
@@ -66,6 +69,7 @@ class Record:
 
 	func _tick() -> void:
 		if _live() and context._runtime()._writable() and dispatch.is_valid():
+			motion_committed = false
 			dispatching = true
 			dispatch.call()
 			dispatching = false
@@ -149,16 +153,23 @@ static func _valid_layout(bounds: Rect2, obstacles: Array) -> bool:
 # Check representability at engine precision, then compare the original scalar
 # components so rounding an endpoint cannot turn penetration into contact.
 static func _fits_layout(bounds: Rect2, obstacles: Array, center: Vector2, half: Vector2, radius: float) -> bool:
+	return _representable(center, half, radius) and _contains_extent(bounds, center,
+		maxf(half.x, radius), maxf(half.y, radius)) and _avoids_obstacles(obstacles, center, half)
+
+
+static func _representable(center: Vector2, half: Vector2, radius: float) -> bool:
 	var circle := Vector2(radius, radius)
-	if not _ordered(center - half, center + half) or not _ordered(center - circle, center + circle):
-		return false
-	var extent_x := maxf(radius, half.x)
-	var extent_y := maxf(radius, half.y)
-	if (_endpoint_less(center.x, -extent_x, bounds.position.x, 0.0)
+	return _ordered(center - half, center + half) and _ordered(center - circle, center + circle)
+
+
+static func _contains_extent(bounds: Rect2, center: Vector2, extent_x: float, extent_y: float) -> bool:
+	return not (_endpoint_less(center.x, -extent_x, bounds.position.x, 0.0)
 			or _endpoint_less(bounds.position.x, bounds.size.x, center.x, extent_x)
 			or _endpoint_less(center.y, -extent_y, bounds.position.y, 0.0)
-			or _endpoint_less(bounds.position.y, bounds.size.y, center.y, extent_y)):
-		return false
+			or _endpoint_less(bounds.position.y, bounds.size.y, center.y, extent_y))
+
+
+static func _avoids_obstacles(obstacles: Array, center: Vector2, half: Vector2) -> bool:
 	for obstacle: Dictionary in obstacles:
 		var rect: Rect2 = obstacle.rect
 		if (_endpoint_less(rect.position.x, 0.0, center.x, half.x)
@@ -219,6 +230,74 @@ func register(actor: CombatRuntime.Actor, faction: String, position: Vector2, fa
 	record.entries[member] = entry
 	record.by_actor[actor] = member
 	return member
+
+
+## During this world's synchronous tick, atomically move exact living members once.
+## Each row contains exactly member, delta and facing. Zero facing keeps the old
+## direction. The blocking box stops at first map or obstacle contact, including
+## an entering contact at the segment endpoint. Other members and hurt circles
+## do not block. An empty batch consumes the tick's commit opportunity.
+## Success returns step_ms and members in actor allocation order. Each result has
+## actor_id, start, position, facing, blocked and fraction. Its numerator and
+## denominator are reduced unsigned big-endian PackedByteArrays. An empty result
+## rejects the entire batch and leaves the tick available for a corrected retry.
+func commit_motion(rows: Array) -> Dictionary:
+	var record := _record()
+	if record == null or not record.dispatching or record.motion_committed or not record._writable():
+		return {}
+	var runtime := record.context._runtime()
+	runtime._busy = true
+	var receipt := _prepare_motion(record, rows)
+	runtime._busy = false
+	return receipt
+
+
+func _prepare_motion(record: Record, rows: Array) -> Dictionary:
+	var requests: Dictionary[Entry, Dictionary] = {}
+	for row: Variant in rows:
+		if not row is Dictionary or row.size() != 3 or not row.get("member") is Member or not (
+				row.get("delta") is Vector2 and row.get("facing") is Vector2):
+			return {}
+		var member: Member = row.member
+		if not eligible(member):
+			return {}
+		var entry := record.entries[member]
+		if entry.scope.is_closed or requests.has(entry):
+			return {}
+		requests[entry] = row
+	var entries := requests.keys()
+	entries.sort_custom(func(a: Entry, b: Entry) -> bool: return a.ordinal < b.ordinal)
+	var results: Array[Dictionary] = []
+	for entry: Entry in entries:
+		var row := requests[entry]
+		var geometry := entry.geometry
+		var direction: Vector2 = row.facing
+		if direction == Vector2.ZERO:
+			direction = geometry.facing
+		else:
+			if not direction.is_finite() or not is_finite(direction.length()) or direction.length() == 0:
+				return {}
+			direction = direction.normalized()
+			if not direction.is_normalized():
+				return {}
+		var half: Vector2 = geometry.half_extents
+		var result := _MotionSweep.resolve(record.bounds, record.obstacles, geometry.position, row.delta, half)
+		if result.is_empty():
+			return {}
+		var center: Vector2 = result.position
+		if not _representable(center, half, geometry.hurt_radius) or not (
+				_contains_extent(record.bounds, center, half.x, half.y) and _avoids_obstacles(record.obstacles, center, half)):
+			return {}
+		result.actor_id = geometry.actor_id
+		result.start = geometry.position
+		result.facing = direction
+		results.append(result)
+	for i in entries.size():
+		var entry: Entry = entries[i]
+		entry.geometry.position = results[i].position
+		entry.geometry.facing = results[i].facing
+	record.motion_committed = true
+	return {"step_ms": record.context._runtime()._sim().clock.now_ms, "members": results}
 
 
 ## Return current combat qualification, including exact membership, binding and M01 life.

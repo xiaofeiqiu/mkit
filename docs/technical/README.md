@@ -43,3 +43,4 @@
 - [空间世界与角色生命周期](spatial-world-actor-lifecycle.md) — WS1-M02-S02 批准的上游技术设计，定义局部空间登记、真实 Actor 绑定与退休。
 - [格点移动与静态阻挡](spatial-movement.md) — WS1-M02-S03 候选设计，定义同一世界内的位置与朝向提交、静态首次接触和移动验收向量。
 - [空间选敌查询](spatial-target-queries.md) — WS1-M02-S04 候选设计，定义同一世界内的只读最近、圆形及方向查询与验收向量。
+- [攻击形状与命中事实](spatial-attack-facts.md) — WS1-M02-S05 候选设计，定义圆形及定向矩形判定、有序事实、独立重查与显式 M01 结算。

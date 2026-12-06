@@ -1800,3 +1800,44 @@ func test_s03_unblocked_endpoint_rounds_inside_map() -> void:
 	var delta := Vector2(2 - pow(2, -22), 0)
 	var stored := Vector2(3 - pow(2, -22), 4)
 	_motion_tape(world, member, [[delta, Vector2.ZERO, stored, Vector2.RIGHT, false, _fraction("01", "01")]])
+
+
+func _fixture_rect(values: Array) -> Rect2:
+	return Rect2(values[0], values[1], values[2], values[3])
+
+
+func test_s03_exact_oracle_fixtures() -> void:
+	_setup(10, 10)
+	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://test/oracles/spatial_motion.json"))
+	assert_eq(fixture.version, 1.0)
+	assert_gt(fixture.cases.size(), 0)
+	for sample: Dictionary in fixture.cases:
+		var obstacles := []
+		for wall: Dictionary in sample.obstacles:
+			obstacles.append({"id": wall.id, "rect": _fixture_rect(wall.rect)})
+		var world := context.open_world(_fixture_rect(sample.bounds), obstacles)
+		var start := Vector2(sample.start[0], sample.start[1])
+		var delta := Vector2(sample.delta[0], sample.delta[1])
+		var half := Vector2(sample.half[0], sample.half[1])
+		var member := world.register(source, "party", start, Vector2.RIGHT, half, sample.radius)
+		assert_not_null(member, sample.id)
+		var results := []
+		assert_true(world.install_tick(10, 10, func():
+			results.append(world.commit_motion([_motion_row(member, delta)]))
+			if sample.expected.is_empty():
+				assert_eq(world.snapshot().members[0].position, start, sample.id)
+				assert_false(world.commit_motion([]).is_empty(), sample.id)))
+		sim.clock.advance(10)
+		assert_eq(results.size(), 1, sample.id)
+		var expected: Dictionary = sample.expected
+		if expected.is_empty():
+			assert_eq(results[0], {}, sample.id)
+		else:
+			var fraction: Dictionary = expected.fraction
+			var position := Vector2(expected.position[0], expected.position[1])
+			assert_eq(results[0], {"step_ms": sim.clock.now_ms, "members": [{
+				"actor_id": context.read_actor(source).actor_id, "start": start,
+				"facing": Vector2.RIGHT, "position": position, "blocked": expected.blocked,
+				"fraction": {"numerator": PackedByteArray(fraction.numerator),
+					"denominator": PackedByteArray(fraction.denominator)}}]}, sample.id)
+		assert_true(world.close())

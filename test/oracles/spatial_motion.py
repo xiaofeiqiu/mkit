@@ -104,6 +104,11 @@ def motion(case):
     assert representable(start, half, radius)
     assert all(lo <= c <= hi for c, (lo, hi) in zip(start, registration))
     assert not any(inside(start, box) for box in solids)
+    # The approved representability domain requires a finite engine length.
+    # Vector2.length() takes the square root of a binary32 sum of squares.
+    squares = [binary32(d * d) for d in delta]
+    if None in squares or binary32(sum(squares)) is None:
+        return {}
     if any(binary32(v) is None for v in point(start, delta, 1)):
         return {}
     blocked, time, normals = sweep(start, delta, bounds, solids)
@@ -111,6 +116,11 @@ def motion(case):
     for axis, face, direction in normals:
         if (stored[axis] - face) * direction < 0:
             stored[axis] = toward(stored[axis], direction)
+    for axis, (lo, hi) in enumerate(bounds):
+        if stored[axis] < lo:
+            stored[axis] = toward(stored[axis], 1)
+        elif stored[axis] > hi:
+            stored[axis] = toward(stored[axis], -1)
     if not representable(stored, half, radius):
         return {}
     if any(c < lo or c > hi for c, (lo, hi) in zip(stored, bounds)):
@@ -193,6 +203,10 @@ def cases():
     yield example('degenerate_stored_shape', (0, 0), (2.0 ** 26, 0),
                   bounds=(-2, -2, 2.0 ** 28, 4))
     huge = 2.0 ** 126
+    yield example('unblocked_map_rounding', (1 + 2.0 ** -23, 4), (2 - 2.0 ** -22, 0),
+                  bounds=(-2.0 ** -26, 0, 4, 32))
+    yield example('wide_finite_length_ratio', (tiny, 0), (float.fromhex('0x1.fffffep62'), 0),
+                  near, local)
     yield example('max_finite_delta', (0, 0), (float.fromhex('0x1.fffffep127'), 0),
                   near, local)
     yield example('overflow_before_clip', (huge, 0), (3.5 * huge, 0),

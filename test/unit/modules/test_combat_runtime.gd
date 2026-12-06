@@ -1100,6 +1100,30 @@ func test_s02_v2_rejection_is_atomic() -> void:
 	peer.dispose()
 
 
+func test_s02_v2_contact_below_endpoint_ulp() -> void:
+	_setup()
+	var shift := 2.0 ** -60
+	var half := Vector2(1, 0.5)
+	# Each layout has its limiting face at x=1. All inputs are exact binary values.
+	for has_wall in [true, false]:
+		var bounds := Rect2(-2, -2, 4 if has_wall else 3, 4)
+		var obstacles := [{"id": "wall", "rect": Rect2(1, -1, 1, 2)}] if has_wall else []
+		var world := context.open_world(bounds, obstacles)
+		assert_not_null(world.register(source, "A", Vector2.ZERO, Vector2.RIGHT, half, 0.5))
+		var before := world.snapshot()
+		var pending := sim.clock.root_scope.pending_count()
+		assert_null(world.register(target, "B", Vector2(shift, 0), Vector2.RIGHT, half, 0.5))
+		assert_eq(world.snapshot(), before)
+		assert_eq(sim.clock.root_scope.pending_count(), pending)
+		assert_not_null(world.register(target, "B", Vector2(-shift, 0), Vector2.RIGHT, half, 0.5))
+		assert_true(world.close())
+
+	# Both upper endpoints round to 1, but the obstacle extends past the map.
+	var offset_bounds := Rect2(shift, -2, 1, 4)
+	assert_null(context.open_world(offset_bounds, [{"id": "wall", "rect": Rect2(2 * shift, -1, 1, 2)}]))
+	assert_not_null(context.open_world(offset_bounds, [{"id": "wall", "rect": Rect2(shift, -1, 1, 2)}]))
+
+
 func test_s02_v3_death_removal_and_binding_revocation() -> void:
 	_setup(10, 10)
 	var world := context.open_world(WORLD_BOUNDS, [])

@@ -108,9 +108,28 @@ static func _ordered(lo: Vector2, hi: Vector2) -> bool:
 	return lo.is_finite() and hi.is_finite() and lo.x < hi.x and lo.y < hi.y
 
 
+# FastTwoSum recovers the exact rounding residual when the larger-magnitude
+# operand is subtracted first. Callers have already checked finite endpoints.
+static func _sum_residual(a: float, b: float, rounded: float) -> float:
+	if absf(a) >= absf(b):
+		return b - (rounded - a)
+	return a - (rounded - b)
+
+
+# Endpoints are origin + signed extent. Rounded sums preserve ordering except
+# for ties, where comparing their residuals distinguishes contact from overlap.
+static func _endpoint_less(a: float, extent_a: float, b: float, extent_b: float) -> bool:
+	var left := a + extent_a
+	var right := b + extent_b
+	if left != right:
+		return left < right
+	return _sum_residual(a, extent_a, left) < _sum_residual(b, extent_b, right)
+
+
 static func _inside(bounds: Rect2, rect: Rect2) -> bool:
 	return _ordered(rect.position, rect.end) and rect.position.x >= bounds.position.x and rect.position.y >= bounds.position.y and (
-		rect.position.x + rect.size.x <= bounds.position.x + bounds.size.x and rect.position.y + rect.size.y <= bounds.position.y + bounds.size.y)
+		not _endpoint_less(bounds.position.x, bounds.size.x, rect.position.x, rect.size.x) and
+		not _endpoint_less(bounds.position.y, bounds.size.y, rect.position.y, rect.size.y))
 
 
 static func _valid_layout(bounds: Rect2, obstacles: Array) -> bool:
@@ -133,15 +152,19 @@ static func _fits_layout(bounds: Rect2, obstacles: Array, center: Vector2, half:
 	var circle := Vector2(radius, radius)
 	if not _ordered(center - half, center + half) or not _ordered(center - circle, center + circle):
 		return false
-	var right := bounds.position.x + bounds.size.x
-	var bottom := bounds.position.y + bounds.size.y
-	if maxf(radius, half.x) > minf(center.x - bounds.position.x, right - center.x) or (
-			maxf(radius, half.y) > minf(center.y - bounds.position.y, bottom - center.y)):
+	var extent_x := maxf(radius, half.x)
+	var extent_y := maxf(radius, half.y)
+	if (_endpoint_less(center.x, -extent_x, bounds.position.x, 0.0)
+			or _endpoint_less(bounds.position.x, bounds.size.x, center.x, extent_x)
+			or _endpoint_less(center.y, -extent_y, bounds.position.y, 0.0)
+			or _endpoint_less(bounds.position.y, bounds.size.y, center.y, extent_y)):
 		return false
 	for obstacle: Dictionary in obstacles:
 		var rect: Rect2 = obstacle.rect
-		if center.x + half.x > rect.position.x and center.x - half.x < rect.position.x + rect.size.x and (
-				center.y + half.y > rect.position.y and center.y - half.y < rect.position.y + rect.size.y):
+		if (_endpoint_less(rect.position.x, 0.0, center.x, half.x)
+				and _endpoint_less(center.x, -half.x, rect.position.x, rect.size.x)
+				and _endpoint_less(rect.position.y, 0.0, center.y, half.y)
+				and _endpoint_less(center.y, -half.y, rect.position.y, rect.size.y)):
 			return false
 	return true
 

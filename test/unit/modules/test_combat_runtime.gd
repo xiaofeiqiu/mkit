@@ -2603,6 +2603,13 @@ func test_s06_swept_contacts(mode = use_parameters(["thin", "cross", "escape", "
 		assert_eq(ends[0].has("hit"), reason == "target")
 		if reason == "target":
 			assert_eq(ends[0].hit.target_id, target_id)
+		if mode in ["cross", "stop"]:
+			var center := Vector2(5, -5 + 10*u) if mode == "cross" else Vector2(8, 0)
+			for fact: Dictionary in [ends[0].hit, ends[0].end]:
+				assert_almost_eq(fact.position.x, 10*u, 1e-5)
+				assert_almost_eq(fact.position.y, 0.0, 1e-5)
+				assert_almost_eq(fact.target_position.x, center.x, 1e-5)
+				assert_almost_eq(fact.target_position.y, center.y, 1e-5)
 		if reason == "obstacle":
 			assert_eq(state.end.obstacle_id, "a")
 	assert_eq(context.read_actor(target).current_hp, 10.0)
@@ -2850,6 +2857,68 @@ func test_s06_admission_and_isolation() -> void:
 	assert_eq(pw.cancel(peer_flight, 10).reason, "cancelled")
 	assert_true(pr.close())
 	peer.dispose()
+
+
+func test_s06_delayed_first_dispatch() -> void:
+	_setup(10, 10)
+	var world := context.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	_flight_member(world, target, Vector2(5, 0))
+	var ticks := []
+	var ends := []
+	assert_true(world.install_tick(10, 30, func():
+		ticks.append(sim.clock.now_ms)
+		_drain(world, ends)))
+	assert_eq(_launch(world, origin, 1, 30, 3), {"ok": false, "reason": "invalid_window"})
+	sim.clock.advance(19)
+	assert_eq(_launch(world, origin, 2), {"ok": false, "reason": "invalid_window"})
+	sim.clock.advance(1)
+	assert_eq(ticks, [])
+	assert_true(_launch(world, origin, 1).ok)
+	sim.clock.advance(20)
+	assert_eq(ticks, [30, 40])
+	assert_eq(ends.size(), 1)
+	if ends.size() == 1:
+		assert_eq(ends[0].end.reason, "target")
+		assert_eq(ends[0].end.sequence, 1)
+		assert_eq(ends[0].end.at_ms, 30)
+		assert_eq(ends[0].end.u, 0.475)
+		assert_eq(ends[0].end.position, Vector2(4.75, 0))
+
+
+func test_s06_sibling_encounters_share_only_clock() -> void:
+	_setup(10, 10)
+	var sibling := runtime.create_context(sim.clock.root_scope, "hits")
+	var actor := _actor(runtime, sibling, 10, 10)
+	assert_true(runtime.bind_actors(sibling, [actor]))
+	var world := context.open_world(FLIGHT_MAP, [])
+	var other := sibling.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	var peer := _flight_member(other, actor, Vector2.ZERO, "party")
+	var left := []
+	var right := []
+	assert_true(world.install_tick(10, 10, func(): _drain(world, left)))
+	assert_true(other.install_tick(10, 10, func(): _drain(other, right)))
+	assert_eq(_launch(world, peer, 7), {"ok": false, "reason": "wrong_world"})
+	assert_eq(_launch(other, origin, 7), {"ok": false, "reason": "wrong_world"})
+	var flight: CombatWorld.Flight = _launch(world, origin, 7).flight
+	var survivor: CombatWorld.Flight = _launch(other, peer, 7, 15).flight
+	sim.clock.advance(5)
+	assert_eq(world.cancel(survivor, 5), {})
+	assert_eq(other.cancel(flight, 5), {})
+	assert_true(world.close())
+	assert_eq(flight.read().end.reason, "world_closed")
+	sim.clock.advance(5)
+	assert_eq(survivor.read().position, Vector2(10, 0))
+	assert_eq(right, [])
+	sim.clock.advance(20)
+	assert_eq(left, [])
+	assert_eq(right.size(), 1)
+	assert_eq(right[0].end.reason, "range")
+	assert_eq(right[0].end.at_ms, 20)
+	assert_eq(right[0].end.u, 0.5)
+	assert_eq(right[0].end.position, Vector2(15, 0))
+	assert_eq(right[0].end.sequence, 7)
 
 
 func test_s06_driver_tape(mode = use_parameters(["still", "cross", "escape", "retarget"])) -> void:

@@ -6,7 +6,7 @@ allowed but must be listed.
 
 ## Unreleased
 
-- WS1-M02-S06 adds world-owned point projectiles. Use `launch`, `next_projectile_contact` and `cancel` for release, ordered continuous contact and termination. Damage settlement remains explicit.
+- WS1-M02-S06 adds world-owned point projectiles. Use `launch`, `next_projectile_contact` and `cancel` for release, ordered continuous contact and termination. Launches open at the start of the first scheduled segment or at tick installation, whichever is later. Damage settlement remains explicit.
 
 - WS1-M02-S05 adds `CombatWorld.judge_attack`. Each successful world-local sequence returns ordered value facts for exact circle or oriented rectangle coverage at the current committed positions. Callers settle damage explicitly.
 

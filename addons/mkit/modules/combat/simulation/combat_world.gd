@@ -99,7 +99,7 @@ class Record:
 	var flights: Dictionary[Flight, InFlight] = {}
 	var flight_sequence := 0
 	var period := 0
-	var installed_ms := 0
+	var first_segment_start_ms := 0
 	var draining := false
 	var events: Array[Dictionary] = []
 	var invalidations: Array[Dictionary] = []
@@ -283,7 +283,7 @@ func install_tick(period_ms: int, first_delay_ms: int, dispatch: Callable) -> bo
 	if not task.is_pending():
 		return false
 	record.period = period_ms
-	record.installed_ms = clock.now_ms
+	record.first_segment_start_ms = clock.now_ms + first_delay_ms - period_ms
 	record.tick = task
 	record.dispatch = dispatch
 	return true
@@ -647,6 +647,8 @@ func close() -> bool:
 ## reason: world_closed, wrong_world (unsigned source: invalid_source), paused,
 ## stale_time/future_time, invalid_window, invalid_source, invalid_sequence or
 ## invalid_parameters. A rejected release leaves the sequence available.
+## When the first tick is delayed by more than one period, launches before
+## its segment start (first due time minus period) return invalid_window.
 func launch(sequence: int, source: Member, at_ms: int, origin: Vector2, direction: Vector2,
 		speed: float, travel_range: float, lifetime_ms: int, allowed_factions: PackedStringArray) -> Dictionary:
 	var record := _record()
@@ -661,7 +663,7 @@ func launch(sequence: int, source: Member, at_ms: int, origin: Vector2, directio
 		return _reject_launch("paused")
 	if at_ms != clock.now_ms:
 		return _reject_launch("stale_time" if at_ms < clock.now_ms else "future_time")
-	if record.tick == null or not record._admits_owner(true):
+	if record.tick == null or at_ms < record.first_segment_start_ms or not record._admits_owner(true):
 		return _reject_launch("invalid_window" if record._live() else "world_closed")
 	if clock.is_paused():
 		return _reject_launch("paused")
@@ -723,7 +725,7 @@ func _prepare_flights(record: Record, trajectories: Dictionary) -> void:
 	for flight: Flight in record.flights:
 		var data := record.flights[flight]
 		var state := flight._state
-		data.moving = a >= record.installed_ms and a >= int(state.at_ms)
+		data.moving = a >= int(state.at_ms)
 		var segment := _Segment.new(state.origin, data.vx, data.vy, data.elapsed, record.period)
 		data.segment = segment
 		if data.deadline <= b:

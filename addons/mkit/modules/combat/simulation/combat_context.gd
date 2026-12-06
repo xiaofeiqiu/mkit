@@ -62,3 +62,25 @@ func heal(source: CombatRuntime.Actor, target: CombatRuntime.Actor, amount: floa
 func apply_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary) -> Dictionary:
 	var runtime := _runtime()
 	return runtime._apply_stats(self, actor, bases, sources) if runtime != null else CombatRuntime._reject("inactive_context")
+
+
+## Open one world at idle. Obstacles are dictionaries with a unique nonempty String
+## id and a Rect2 rect fully inside bounds. Invalid layouts leave the slot available.
+func open_world(bounds: Rect2, obstacles: Array) -> CombatWorld:
+	var runtime := _runtime()
+	if runtime == null or not runtime._writable() or not runtime.is_context_live(self) or runtime._sim().clock.is_advancing():
+		return null
+	var context_record := runtime._contexts[self]
+	if context_record.world != null or not CombatWorld._valid_layout(bounds, obstacles):
+		return null
+	var record := CombatWorld.Record.new()
+	record.scope = context_record.scope.child()
+	if record.scope == null:
+		return null
+	record.context = self
+	record.bounds = bounds
+	record.obstacles = obstacles.duplicate(true)
+	record.handle = CombatWorld.new()
+	record.handle._owner = weakref(record)
+	context_record.world = record
+	return record.handle

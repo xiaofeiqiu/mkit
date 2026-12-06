@@ -10,6 +10,8 @@ Mkit 的当前分层模型、依赖规则、ServiceRegistry 服务边界、实�
 
 CombatContext.subscribe 将 Simulation EventBus 的订阅寿命绑定到 context。owner 交付最后一批 receipts 后，可在安全边界调用 retire_context，或先调用 retire_scope_contexts(parent) 同步退休活动子树中的 context，再取消自己的 parent。暂停期间无需推进时钟。Runtime 自动退休 context-scoped Actor；runtime-scoped Actor 保留原身份与 HP，可换绑或显式退休。若意外裸取消 Scope，旧回调立即停止交付。owner 可在安全交接用 `CombatRuntime.is_context_live(context)` 识别失效的 Context，再逐个调用 retire_context。查询支持无 Actor 的 Context，并可在暂停、发布、推进和完成回调中读取当下活性。整个 Simulation 或核心容器故障时调用 Runtime.close；正常顺序为先 Runtime.close，再 Simulation.dispose。
 
+CombatContext 可在 idle 打开一个 CombatWorld。布局由边界和带唯一 ID 的矩形障碍组成，成员以真实 Actor 句柄登记。世界保存空间几何；每次快照和资格判断都从当前绑定读取生命状态。解绑、退休 Actor 或移除成员会撤销该次成员资格。世界的周期任务使用 SimulationClock，事件订阅使用本地 EventBus。关闭世界会取消空间子树并释放订阅，同一遭遇保留原 Actor 绑定与 HP，可再次打开空世界。
+
 ## 当前层模型
 
 ```mermaid

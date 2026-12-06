@@ -1013,3 +1013,279 @@ func test_mk_ac07_equivalent_time_partitions_and_observation() -> void:
 	for parts: Array in [[30], [10, 10, 10], [7, 23]]:
 		for observe in [false, true]:
 			assert_eq(_run_timeline(parts, observe), control)
+
+
+const WORLD_BOUNDS := Rect2(0, 0, 10, 8)
+const WALL := {"id": "wall", "rect": Rect2(4, 2, 2, 2)}
+
+
+func _register(world: CombatWorld, actor: CombatRuntime.Actor, pos := Vector2(8, 6), faction := "C") -> CombatWorld.Member:
+	return world.register(actor, faction, pos, Vector2(2, 0), Vector2(0.5, 0.5), 0.5)
+
+
+func test_s02_v1_layout_copy_and_allocation_order() -> void:
+	_setup()
+	var obstacles := [WALL.duplicate()]
+	var world := context.open_world(WORLD_BOUNDS, obstacles)
+	var tenth: CombatRuntime.Actor
+	for i in 8:
+		tenth = _actor(runtime, context, 100, 100)
+	assert_true(runtime.bind_actors(context, [tenth]))
+	var before := _state()
+	assert_not_null(_register(world, tenth))
+	assert_not_null(_register(world, target, Vector2(3.5, 3), "B"))
+	assert_not_null(_register(world, source, Vector2(0.5, 1), "A"))
+	obstacles[0].rect = Rect2()
+	var copy := world.snapshot()
+	copy.members[0].position = Vector2.ZERO
+	copy.members.clear()
+	copy.obstacles.clear()
+	var read := world.snapshot()
+	assert_eq(read.bounds, WORLD_BOUNDS)
+	assert_eq(read.obstacles, [WALL])
+	var expected := [
+		["actor_1", "A", Vector2(0.5, 1)], ["actor_2", "B", Vector2(3.5, 3)], ["actor_10", "C", Vector2(8, 6)]]
+	assert_eq(read.members.size(), 3)
+	for i in expected.size():
+		var row: Dictionary = read.members[i]
+		assert_eq([row.actor_id, row.faction, row.position], expected[i])
+		assert_eq(row.facing, Vector2.RIGHT)
+	assert_eq(_state(), before)
+
+
+func test_s02_v2_rejection_is_atomic() -> void:
+	_setup()
+	assert_null(context.open_world(WORLD_BOUNDS, [WALL, WALL]))
+	for obstacle in [{"rect": WORLD_BOUNDS}, {"id": "a", "rect": Rect2(-1, 0, 1, 1)}, {"id": 2, "rect": WORLD_BOUNDS}]:
+		assert_null(context.open_world(WORLD_BOUNDS, [obstacle]))
+	assert_null(context.open_world(Rect2(1e20, 0, 1, 2), []))
+	var world := context.open_world(WORLD_BOUNDS, [WALL])
+	assert_null(context.open_world(WORLD_BOUNDS, []))
+	var peer := Simulation.new(12345)
+	peer.random.create_stream("hits", 777)
+	var owner := CombatRuntime.attach(peer, _policy, ["physical"])
+	var other := owner.create_context(peer.clock.root_scope, "hits")
+	var same_id := _actor(owner, other, 10, 10)
+	assert_true(owner.bind_actors(other, [same_id]))
+	assert_eq(same_id.id(), source.id())
+	var sibling := runtime.create_context(sim.clock.root_scope, "hits")
+	var foreign := _actor(runtime, sibling, 10, 10)
+	assert_true(runtime.bind_actors(sibling, [foreign]))
+	var before := _state()
+	var empty := world.snapshot()
+	for actor in [null, CombatRuntime.Actor.new(), same_id, foreign]:
+		assert_null(_register(world, actor))
+	var pos := Vector2(8, 6)
+	var half := Vector2(0.5, 0.5)
+	for bad in [
+		["A", Vector2(0.25, 1), Vector2.RIGHT, half, 0.5], ["A", Vector2(3.75, 3), Vector2.RIGHT, half, 0.5],
+		["A", Vector2(NAN, 1), Vector2.RIGHT, half, 0.5], ["A", pos, Vector2.ZERO, half, 0.5],
+		["A", pos, Vector2(1e30, 1), half, 0.5], ["A", pos, Vector2(1e-30, 0), half, 0.5],
+		["A", pos, Vector2.RIGHT, Vector2.ZERO, 0.5], ["A", pos, Vector2.RIGHT, half, 1e-30],
+		["A", Vector2(0.5, 1), Vector2.RIGHT, half, 0.50000000001], ["A", pos, Vector2.RIGHT, half, 3.0], ["  ", pos, Vector2.RIGHT, half, 0.5]]:
+		assert_null(world.register(source, bad[0], bad[1], bad[2], bad[3], bad[4]))
+		assert_eq(world.snapshot(), empty)
+		assert_eq(_state(), before)
+	assert_not_null(_register(world, source))
+	var first := world.snapshot()
+	assert_null(_register(world, source))
+	assert_eq(world.snapshot(), first)
+	assert_eq(_state(), before)
+	assert_eq(sibling.read_actor(foreign).current_hp, 10.0)
+	assert_eq(other.read_actor(same_id).current_hp, 10.0)
+	assert_true(owner.close())
+	peer.dispose()
+
+
+func test_s02_v3_death_removal_and_binding_revocation() -> void:
+	_setup(10, 10)
+	var world := context.open_world(WORLD_BOUNDS, [])
+	var b := _register(world, target)
+	var c := _register(world, source)
+	var observed := []
+	assert_true(world.subscribe("hit_resolved", func(_event): observed.append([world.snapshot().members[1].dead, world.eligible(b)])))
+	var lethal := _hit(5)
+	assert_eq(_types(context.submit(lethal)), ["hit_resolved", "damage_applied", "entity_died"])
+	assert_eq(_types(context.submit(lethal)), [])
+	assert_eq(observed, [[true, false]])
+	assert_eq(world.snapshot().members[1].position, Vector2(8, 6))
+	var calls := []
+	var listener := _observe.bind(calls)
+	assert_true(world.subscribe("probe", func(_event): assert_true(world.unsubscribe("probe", listener, c))))
+	assert_true(world.subscribe("probe", listener, c))
+	assert_true(sim.events.emit_event("probe"))
+	assert_eq(calls, [])
+	assert_true(world.eligible(c))
+	assert_true(world.subscribe("probe", listener, c))
+	assert_true(world.remove(c))
+	assert_eq(sim.events.get_subscription_count(), 2)
+	assert_false(world.remove(c))
+	assert_eq(world.snapshot().members.size(), 1)
+	for i in 2:
+		assert_true(runtime.unbind_actor(context, source))
+		assert_true(runtime.bind_actors(context, [source]))
+		assert_false(world.eligible(c))
+		assert_eq(context.read_actor(source).current_hp, 10.0)
+		c = _register(world, source)
+		assert_true(world.eligible(c))
+	assert_true(runtime.retire_actor(source))
+	assert_false(world.eligible(c))
+	assert_eq(world.snapshot().members.size(), 1)
+
+
+func test_s02_v4_scoped_world_cleanup(mode = use_parameters(["idle", "raw_paused", "raw_callback"])) -> void:
+	_setup()
+	var keep := context.open_world(WORLD_BOUNDS, [])
+	var sibling := _register(keep, source)
+	var peer := Simulation.new(12345)
+	peer.random.create_stream("hits", 777)
+	var peer_runtime := CombatRuntime.attach(peer, _policy, ["physical"])
+	var peer_context := peer_runtime.create_context(peer.clock.root_scope, "hits")
+	var peer_actor := _actor(peer_runtime, peer_context, 100, 100)
+	assert_true(peer_runtime.bind_actors(peer_context, [peer_actor]))
+	var peer_world := peer_context.open_world(WORLD_BOUNDS, [])
+	var peer_member := _register(peer_world, peer_actor)
+	assert_false(keep.remove(peer_member))
+	assert_false(peer_world.eligible(sibling))
+	var peer_ticks := []
+	var peer_events := []
+	assert_true(peer_world.install_tick(20, 20, func(): peer_ticks.append(peer.clock.now_ms)))
+	assert_true(peer_world.subscribe("probe", _observe.bind(peer_events)))
+	var parent := sim.clock.root_scope.child()
+	var ctx := runtime.create_context(parent, "hits")
+	var world := ctx.open_world(WORLD_BOUNDS, [])
+	var persistent := _actor(runtime, null, 7, 10)
+	var local := _actor(runtime, ctx, 10, 10)
+	assert_true(runtime.bind_actors(ctx, [persistent, local]))
+	var original := ctx.read_actor(persistent)
+	var old := _register(world, persistent)
+	assert_not_null(_register(world, local))
+	var active := []
+	var retired := []
+	assert_true(world.install_tick(20, 20, func(): retired.append("tick")))
+	assert_true(world.subscribe("probe", _observe.bind(retired)))
+	assert_true(keep.install_tick(20, 20, func(): active.append("tick")))
+	assert_true(keep.subscribe("probe", _observe.bind(active)))
+	if mode == "raw_callback":
+		sim.clock.after(1, func():
+			parent.cancel()
+			assert_eq(world.snapshot(), {})
+			assert_true(sim.events.emit_event("probe"))
+			assert_false(world.close()))
+		var reconcile := func(): assert_true(runtime.retire_context(ctx))
+		assert_true(sim.clock.connect_advance_completed(reconcile))
+		sim.clock.advance(1)
+		assert_true(sim.clock.disconnect_advance_completed(reconcile))
+	else:
+		sim.clock.pause(&"menu")
+		if mode == "raw_paused":
+			parent.cancel()
+			assert_false(world.eligible(old))
+			assert_true(sim.events.emit_event("probe"))
+		assert_true(runtime.retire_context(ctx))
+		sim.clock.resume(&"menu")
+	assert_eq(sim.events.get_subscription_count(), 1)
+	assert_true(world.close())
+	assert_true(world.close())
+	assert_eq(world.snapshot(), {})
+	assert_eq(parent.pending_count(), 0)
+	assert_eq(runtime.read_actor(local), {})
+	assert_eq(runtime.read_actor(persistent), original)
+	assert_true(keep.eligible(sibling))
+	active.clear()
+	assert_true(sim.events.emit_event("probe"))
+	sim.clock.advance(20)
+	assert_eq(active.size(), 2)
+	assert_eq(active.back(), "tick")
+	assert_eq(retired, [])
+	assert_true(peer_world.eligible(peer_member))
+	assert_eq(peer_ticks, [])
+	assert_eq(peer_events, [])
+	assert_true(peer.events.emit_event("probe"))
+	peer.clock.advance(20)
+	assert_eq(peer_events.size(), 1)
+	assert_eq(peer_ticks, [20])
+	assert_eq(peer_world.snapshot(), keep.snapshot())
+	assert_true(peer_runtime.close())
+	peer.dispose()
+
+
+func test_s02_v5_grid_order_and_reentry(mode = use_parameters([0, 1, 2, 3])) -> void:
+	_setup()
+	var world := context.open_world(WORLD_BOUNDS, [])
+	var order := []
+	var token := _register(world, source)
+	var sibling := runtime.create_context(sim.clock.root_scope, "hits")
+	var other := sibling.open_world(WORLD_BOUNDS, [])
+	var local := _actor(runtime, sibling, 10, 10)
+	assert_true(runtime.bind_actors(sibling, [local]))
+	var submitted := []
+	if mode % 2 == 1:
+		assert_true(world.subscribe("grid", func(_e):
+			assert_false(world.remove(token))
+			assert_false(world.close())
+			assert_eq(sim.clock.advance(1), 0)
+			assert_push_error("SimulationClock: invalid or reentrant advance")))
+	sim.clock.at(10, func():
+		order.append(["input", submitted.back()])
+		assert_false(world.remove(token)))
+	assert_true(world.install_tick(10, 10, func():
+		var now := sim.clock.now_ms
+		assert_null(_register(other, local))
+		var temporary := _register(world, target)
+		assert_true(world.eligible(temporary))
+		assert_true(world.remove(temporary))
+		submitted.append(now)
+		order.append(["grid", now])
+		assert_true(sim.events.emit_event("grid"))))
+	sim.clock.pause(&"menu")
+	assert_eq(sim.clock.advance(20), 0)
+	assert_eq(order, [])
+	sim.clock.resume(&"menu")
+	for delta: int in ([21] if mode < 2 else [1, 8, 2, 10]):
+		sim.clock.advance(delta)
+	assert_eq(order, [["grid", 10], ["input", 10], ["grid", 20]])
+	assert_eq(world.snapshot().members[0].actor_id, "actor_1")
+
+
+func test_s02_v6_reopen_releases_only_first_world() -> void:
+	_setup(10, 10)
+	var w1 := context.open_world(WORLD_BOUNDS, [])
+	var first := _register(w1, source)
+	var ticks := []
+	var events1 := []
+	var events2 := []
+	assert_true(w1.install_tick(10, 10, func(): ticks.append([w1, sim.clock.now_ms])))
+	assert_true(w1.subscribe("probe", _observe.bind(events1)))
+	var task := runtime._contexts[context].world.tick
+	var scope := runtime._contexts[context].world.scope
+	var wrapper := runtime._contexts[context].world.subscriptions[0]._forward
+	var before := context.read_actor(source)
+	sim.clock.advance(5)
+	assert_true(w1.close())
+	assert_false(task.is_pending())
+	assert_eq(scope.pending_count(), 0)
+	assert_false(sim.events.is_subscribed("probe", wrapper))
+	assert_eq(context.read_actor(source), before)
+	assert_true(w1.close())
+	var w2 := context.open_world(WORLD_BOUNDS, [])
+	assert_eq(w2.snapshot().members, [])
+	assert_false(w2.eligible(first))
+	assert_false(w2.remove(first))
+	assert_true(w2.eligible(_register(w2, source)))
+	var tick := func(): ticks.append([w2, sim.clock.now_ms])
+	assert_false(w2.install_tick(0, 5, tick))
+	assert_false(w2.install_tick(10, 0, tick))
+	assert_false(w2.install_tick(10, 9223372036854775807, tick))
+	assert_true(w2.install_tick(10, 5, tick))
+	assert_false(w2.install_tick(10, 1, tick))
+	assert_true(w2.subscribe("probe", _observe.bind(events2)))
+	assert_true(w1.close())
+	assert_false(w1.install_tick(10, 5, tick))
+	assert_true(sim.events.emit_event("probe"))
+	sim.clock.advance(16)
+	assert_eq(ticks, [[w2, 10], [w2, 20]])
+	assert_eq(events1.size(), 0)
+	assert_eq(events2.size(), 1)
+	assert_eq(sim.clock.root_scope.pending_count(), 1)
+	assert_eq(sim.clock.next_due_ms(), 30)

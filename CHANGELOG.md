@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M02-S02 adds optional spatial worlds via `CombatContext.open_world`. Each world validates static obstacles and member geometry, exposes independent snapshots and checks living membership against the current M01 binding. Unbinding or retiring an actor revokes its membership. Closing a world releases its periodic task and subscriptions while preserving encounter bindings and HP.
+
 - WS1-M01-S06 / MK-D06 §7.1 adds `CombatRuntime.is_context_live(context)` so simulation owners can identify invalid contexts at a safe handoff, including contexts with no actors. The query is read-only and can also run while paused or during publication and clock advance.
 
 - WS1-M01-S06 / MK-D06 adds synchronous `CombatRuntime.retire_scope_contexts(parent)` and context-owned EventBus subscriptions via `CombatContext.subscribe`. Retiring a context cancels its tasks, removes its subscriptions and releases its actor bindings even while paused. The simulation owner then cancels its own parent scope. `SimulationClock.owns_active_scope(scope, within)` can now verify live subtree membership.

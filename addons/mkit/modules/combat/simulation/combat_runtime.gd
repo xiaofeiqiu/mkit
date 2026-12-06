@@ -72,6 +72,7 @@ class Observer:
 				events.unsubscribe(type, _forward)
 
 class ContextRecord:
+	var world: CombatWorld.Record
 	var scope: TaskScope
 	var stream_id: String
 	var stream: RandomNumberGenerator
@@ -209,16 +210,22 @@ func _bound(context: CombatContext, actor: Actor) -> bool:
 	return _actors.has(actor) and _actors[actor].context == context
 
 
-## Unbind one actor and revoke its pending hits and retry eligibility.
+## Unbind one actor and revoke its spatial membership, pending hits and retry eligibility.
 func unbind_actor(context: CombatContext, actor: Actor) -> bool:
 	if not _writable() or not _live_context(context) or not _bound(context, actor):
 		return false
+	_busy = true
 	_unbind(actor)
+	_busy = false
 	return true
 
 
 func _unbind(actor: Actor) -> void:
 	var record := _actors[actor]
+	if record.context != null and _contexts.has(record.context):
+		var world := _contexts[record.context].world
+		if world != null and world.by_actor.has(actor):
+			world._remove(world.by_actor[actor])
 	for key: int in _issued.keys():
 		var hit := _issued[key]
 		if hit.source == actor or hit.target == actor:
@@ -233,8 +240,10 @@ func retire_actor(actor: Actor) -> bool:
 	var record := _actors[actor]
 	if (record.context != null and not _live_context(record.context)) or (record.lifetime != null and not _live_context(record.lifetime)):
 		return false
+	_busy = true
 	_unbind(actor)
 	_actors.erase(actor)
+	_busy = false
 	return true
 
 
@@ -469,6 +478,8 @@ func retire_context(context: CombatContext) -> bool:
 
 func _retire_context(context: CombatContext) -> void:
 	var record := _contexts[context]
+	if record.world != null:
+		record.world._close()
 	_contexts.erase(context)
 	context._owner = null
 	var events := _events.get_ref() as EventBus

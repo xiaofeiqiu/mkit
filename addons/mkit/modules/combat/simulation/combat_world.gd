@@ -1,0 +1,255 @@
+class_name CombatWorld
+extends RefCounted
+## Encounter-local spatial capability issued by CombatContext.open_world.
+## Positions use logical +X right, +Y down. The context owns all spatial state.
+
+## Exact, single-registration identity. Rebinding an actor issues a new membership.
+class Member:
+	extends RefCounted
+
+class Entry:
+	var actor: CombatRuntime.Actor
+	var scope: TaskScope
+	var ordinal: int
+	var geometry: Dictionary
+
+class Subscription:
+	var state: WeakRef
+	var member: Member
+	var listener: Callable
+	var type: String
+
+	func _forward(event: DomainEvent) -> void:
+		var record := state.get_ref() as Record
+		if record != null and record._live() and (member == null or record.entries.has(member)):
+			if listener.is_valid():
+				listener.call(event)
+			else:
+				record._drop_subscription(self)
+
+class Record:
+	var handle: CombatWorld
+	var context: CombatContext
+	var scope: TaskScope
+	var bounds: Rect2
+	var obstacles: Array
+	var entries: Dictionary[Member, Entry] = {}
+	var by_actor: Dictionary[CombatRuntime.Actor, Member] = {}
+	var subscriptions: Array[Subscription] = []
+	var tick: TaskHandle
+	var dispatch: Callable
+	var dispatching := false
+
+	func _live() -> bool:
+		var runtime := context._runtime()
+		return runtime != null and runtime.is_context_live(context) and not scope.is_closed
+
+	func _writable() -> bool:
+		return _live() and context._runtime()._writable() and (
+			not context._runtime()._sim().clock.is_advancing() or dispatching)
+
+	func _tick() -> void:
+		if _live() and context._runtime()._writable() and dispatch.is_valid():
+			dispatching = true
+			dispatch.call()
+			dispatching = false
+
+	func _drop_subscription(subscription: Subscription) -> void:
+		var events := context._runtime()._events.get_ref() as EventBus
+		if events != null and not events.is_closed:
+			events.unsubscribe(subscription.type, subscription._forward)
+		subscriptions.erase(subscription)
+
+	func _remove(member: Member) -> void:
+		var entry := entries[member]
+		entries.erase(member)
+		by_actor.erase(entry.actor)
+		entry.scope.cancel()
+		for subscription: Subscription in subscriptions.duplicate():
+			if subscription.member == member:
+				_drop_subscription(subscription)
+
+	func _close() -> void:
+		handle._owner = null
+		for member: Member in entries.keys():
+			_remove(member)
+		scope.cancel()
+		for subscription: Subscription in subscriptions.duplicate():
+			_drop_subscription(subscription)
+		dispatch = Callable()
+		context._runtime()._contexts[context].world = null
+
+var _owner: WeakRef
+
+
+func _record() -> Record:
+	var record := _owner.get_ref() as Record if _owner != null else null
+	return record if record != null and record.handle == self else null
+
+
+static func _ordered(lo: Vector2, hi: Vector2) -> bool:
+	return lo.is_finite() and hi.is_finite() and lo.x < hi.x and lo.y < hi.y
+
+
+static func _inside(bounds: Rect2, lo: Vector2, hi: Vector2) -> bool:
+	return _ordered(lo, hi) and lo.x >= bounds.position.x and lo.y >= bounds.position.y and hi.x <= bounds.end.x and hi.y <= bounds.end.y
+
+
+static func _valid_layout(bounds: Rect2, obstacles: Array) -> bool:
+	if not _ordered(bounds.position, bounds.end):
+		return false
+	var ids := {}
+	for item: Variant in obstacles:
+		if not item is Dictionary or item.size() != 2 or not item.get("id") is String or not item.get("rect") is Rect2:
+			return false
+		var rect: Rect2 = item.rect
+		if item.id.is_empty() or ids.has(item.id) or not _inside(bounds, rect.position, rect.end):
+			return false
+		ids[item.id] = true
+	return true
+
+
+## Install this world's sole order -1 periodic callback at idle. Both delays must be
+## positive milliseconds. The callback may register/remove members of this world.
+func install_tick(period_ms: int, first_delay_ms: int, dispatch: Callable) -> bool:
+	var record := _record()
+	if record == null or not record._writable() or record.tick != null or period_ms <= 0 or first_delay_ms <= 0:
+		return false
+	var clock := record.context._runtime()._sim().clock
+	if clock.is_advancing() or not dispatch.is_valid() or dispatch.get_argument_count() != 0 or not clock._can_add(clock.now_ms, first_delay_ms):
+		return false
+	var task := clock.every(period_ms, record._tick, first_delay_ms, record.scope, -1)
+	if not task.is_pending():
+		return false
+	record.tick = task
+	record.dispatch = dispatch
+	return true
+
+
+## Register a living bound actor once. Both complete shapes must fit within bounds.
+## The blocking box may touch obstacle faces. The hurt circle does not block.
+func register(actor: CombatRuntime.Actor, faction: String, position: Vector2, facing: Vector2, half_extents: Vector2, hurt_radius: float) -> Member:
+	var record := _record()
+	if record == null or not record._writable() or record.by_actor.has(actor) or faction.strip_edges().is_empty():
+		return null
+	var life := record.context.read_actor(actor)
+	var length := facing.length()
+	if life.is_empty() or life.dead or not is_finite(length) or length == 0:
+		return null
+	var direction := facing.normalized()
+	if not direction.is_normalized():
+		return null
+	var lo := position - half_extents
+	var hi := position + half_extents
+	var radius := Vector2(hurt_radius, hurt_radius)
+	if not _inside(record.bounds, lo, hi) or not _inside(record.bounds, position - radius, position + radius):
+		return null
+	# Vector2 uses engine precision, while hurt_radius is a 64-bit scalar.
+	# Rounding it to a vector must not admit a circle outside the layout.
+	if hurt_radius > minf(position.x - record.bounds.position.x, record.bounds.end.x - position.x) or (
+			hurt_radius > minf(position.y - record.bounds.position.y, record.bounds.end.y - position.y)):
+		return null
+	for obstacle: Dictionary in record.obstacles:
+		var rect: Rect2 = obstacle.rect
+		if lo.x < rect.end.x and hi.x > rect.position.x and lo.y < rect.end.y and hi.y > rect.position.y:
+			return null
+	var id: String = life.actor_id
+	var ordinal := id.trim_prefix("actor_").to_int()
+	if ordinal <= 0 or id != "actor_%d" % ordinal:
+		return null
+	var entry := Entry.new()
+	entry.scope = record.scope.child()
+	if entry.scope == null:
+		return null
+	entry.actor = actor
+	entry.ordinal = ordinal
+	entry.geometry = {"actor_id": id, "position": position, "facing": direction, "faction": faction,
+		"half_extents": half_extents, "hurt_radius": hurt_radius}
+	var member := Member.new()
+	record.entries[member] = entry
+	record.by_actor[actor] = member
+	return member
+
+
+## Return current combat qualification, including exact membership, binding and M01 life.
+func eligible(member: Member) -> bool:
+	var record := _record()
+	return record != null and record._live() and record.entries.has(member) and not record.context.read_actor(record.entries[member].actor).get("dead", true)
+
+
+## Copy bounds, obstacles and members in numeric actor allocation order. Dead rows
+## remain observable until removed. A revoked world returns an empty dictionary.
+func snapshot() -> Dictionary:
+	var record := _record()
+	if record == null or not record._live():
+		return {}
+	var entries := record.entries.values()
+	entries.sort_custom(func(a: Entry, b: Entry) -> bool: return a.ordinal < b.ordinal)
+	var rows := []
+	for entry: Entry in entries:
+		var life := record.context.read_actor(entry.actor)
+		if not life.is_empty():
+			var row := entry.geometry.duplicate()
+			row.dead = life.dead
+			rows.append(row)
+	return {"bounds": record.bounds, "obstacles": record.obstacles.duplicate(true), "members": rows}
+
+
+## Listen on the local bus until world closure or optional exact member removal.
+func subscribe(event_type: String, listener: Callable, member: Member = null) -> bool:
+	var record := _record()
+	if record == null or not record._writable() or (member != null and not record.entries.has(member)):
+		return false
+	if event_type.is_empty() or not listener.is_valid() or listener.get_argument_count() != 1:
+		return false
+	for existing in record.subscriptions:
+		if existing.type == event_type and existing.member == member and existing.listener == listener:
+			return true
+	var subscription := Subscription.new()
+	subscription.state = weakref(record)
+	subscription.type = event_type
+	subscription.listener = listener
+	subscription.member = member
+	record.context._runtime()._sim().events.subscribe(event_type, subscription._forward)
+	record.subscriptions.append(subscription)
+	return true
+
+
+## Release one matching observation, including during synchronous publication.
+## The local bus skips a revoked registration already in its dispatch snapshot.
+func unsubscribe(event_type: String, listener: Callable, member: Member = null) -> bool:
+	var record := _record()
+	if record == null or not record._live():
+		return false
+	for subscription in record.subscriptions:
+		if subscription.type == event_type and subscription.member == member and subscription.listener == listener:
+			record._drop_subscription(subscription)
+			return true
+	return false
+
+
+## Remove exactly this membership and its owned work. The actor retains its binding and HP.
+func remove(member: Member) -> bool:
+	var record := _record()
+	if record == null or not record._writable() or not record.entries.has(member):
+		return false
+	var runtime := record.context._runtime()
+	runtime._busy = true
+	record._remove(member)
+	runtime._busy = false
+	return true
+
+
+## At a safe boundary revoke all spatial work and release the encounter's world slot.
+## Repeated close succeeds even after the same context opens another world.
+func close() -> bool:
+	var record := _record()
+	if record == null:
+		return true
+	var runtime := record.context._runtime()
+	if not runtime._safe_retirement():
+		return false
+	runtime._busy = true
+	record._close()
+	runtime._busy = false
+	return true

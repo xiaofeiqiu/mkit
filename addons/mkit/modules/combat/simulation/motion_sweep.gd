@@ -38,16 +38,19 @@ class Ratio:
 class Contact:
 	var time := Ratio.new(Integer.unit(), Integer.unit())
 	var blocked := false
+	var first_id := "" # Map faces precede all nonempty obstacle IDs.
 	# Axes of entering faces at the earliest time (including simultaneous
 	# walls). Only these axes may need directional rounding.
 	var normals := 0
 
-	func consider(candidate: Ratio, axes: int) -> void:
+	func consider(candidate: Ratio, axes: int, source_id: String) -> void:
 		var order := candidate.compare(time)
 		if order <= 0 and candidate.n.signum >= 0:
 			if order < 0:
 				normals = 0
-			time = candidate
+			if order < 0 or not blocked or source_id < first_id:
+				time = candidate
+				first_id = source_id
 			normals |= axes
 			blocked = true
 
@@ -70,7 +73,7 @@ static func _faces(rect: Rect2, center: Array[Integer], half: Array[Integer], in
 	return [lo, hi]
 
 
-static func _obstacle(contact: Contact, faces: Array, delta: Array[Integer]) -> void:
+static func _obstacle(contact: Contact, faces: Array, delta: Array[Integer], obstacle_id: String) -> void:
 	var enter: Ratio
 	var exit_time: Ratio
 	var axes := 0
@@ -97,18 +100,18 @@ static func _obstacle(contact: Contact, faces: Array, delta: Array[Integer]) -> 
 			exit_time = far
 	# Start is feasible, so entering strictly before zero cannot block.
 	if enter != null and exit_time.compare(enter) > 0:
-		contact.consider(enter, axes)
+		contact.consider(enter, axes, obstacle_id)
 
 
-static func _sweep(map: Array, solids: Array, delta: Array[Integer]) -> Contact:
+static func _sweep(map: Array, solids: Dictionary[String, Array], delta: Array[Integer]) -> Contact:
 	var contact := Contact.new()
 	for axis in 2:
 		var direction := delta[axis].signum
 		if direction != 0:
 			var face: Integer = map[1 if direction > 0 else 0][axis]
-			contact.consider(Ratio.new(face, delta[axis]), 1 << axis)
-	for faces: Array in solids:
-		_obstacle(contact, faces, delta)
+			contact.consider(Ratio.new(face, delta[axis]), 1 << axis, "")
+	for id: String in solids:
+		_obstacle(contact, solids[id], delta, id)
 	return contact
 
 
@@ -165,9 +168,9 @@ static func resolve(bounds: Rect2, obstacles: Array, start: Vector2, movement: V
 	var delta := _components(movement)
 	var half := _components(extent)
 	var map := _faces(bounds, origin, half, true)
-	var solids := []
+	var solids: Dictionary[String, Array] = {}
 	for obstacle: Dictionary in obstacles:
-		solids.append(_faces(obstacle.rect, origin, half, false))
+		solids[obstacle.id] = _faces(obstacle.rect, origin, half, false)
 	var contact := _sweep(map, solids, delta)
 	var stored := Vector2.ZERO
 	var actual: Array[Integer] = []

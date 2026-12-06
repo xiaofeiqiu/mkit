@@ -1787,3 +1787,16 @@ func test_s03_sub_ulp_competing_faces(reverse = use_parameters([false, true])) -
 	# regardless of obstacle iteration order or lexicographic tie priority.
 	_motion_tape(world, member, [[Vector2.ONE, Vector2.ZERO, Vector2.ONE, Vector2.RIGHT, true,
 		_fraction("0fffffffffffffff", "1000000000000000")]])
+
+
+func test_s03_unblocked_endpoint_rounds_inside_map() -> void:
+	_setup(10, 10)
+	var bounds := Rect2(-pow(2, -26), 0, 4, 32)
+	var world := context.open_world(bounds, [])
+	var start := Vector2(1 + pow(2, -23), 4)
+	var member := _motion_member(world, source, start)
+	# The exact endpoint 3 - 2^-23 precedes the face 3 - 2^-26.
+	# Nearest-even rounds to 3, outside the exact map.
+	var delta := Vector2(2 - pow(2, -22), 0)
+	var stored := Vector2(3 - pow(2, -22), 4)
+	_motion_tape(world, member, [[delta, Vector2.ZERO, stored, Vector2.RIGHT, false, _fraction("01", "01")]])

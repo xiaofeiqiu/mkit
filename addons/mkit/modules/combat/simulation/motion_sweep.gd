@@ -126,6 +126,12 @@ static func _from_bits(bits: int) -> float:
 	return bytes.decode_float(0)
 
 
+static func _adjacent(bits: int, value: float, direction: int) -> float:
+	if value == 0:
+		return _from_bits(1 if direction > 0 else 0x80000001)
+	return _from_bits(bits + (direction if value > 0 else -direction))
+
+
 # The exact numerator is assembled before conversion, so cancellation cannot
 # corrupt the initial binary64 estimate. It is within one binary32 neighbour.
 # Classify against their exact midpoint, including subnormals and ties.
@@ -140,10 +146,7 @@ static func _coordinate(start: Integer, delta: Integer, contact: Contact, axis: 
 	if order == 0:
 		return rounded
 	var bits := bytes.decode_u32(0)
-	var adjacent_bits := bits + (order if rounded > 0 else -order)
-	if rounded == 0:
-		adjacent_bits = 1 if order > 0 else 0x80000001
-	var adjacent := _from_bits(adjacent_bits)
+	var adjacent := _adjacent(bits, rounded, order)
 	if not is_finite(adjacent):
 		return rounded
 	if contact.normals & (1 << axis):
@@ -170,7 +173,19 @@ static func resolve(bounds: Rect2, obstacles: Array, start: Vector2, movement: V
 	var actual: Array[Integer] = []
 	for axis in 2:
 		stored[axis] = _coordinate(origin[axis], delta[axis], contact, axis)
-		actual.append(Integer.from_component(stored[axis]).plus(origin[axis].negated()))
+		var offset := Integer.from_component(stored[axis]).plus(origin[axis].negated())
+		# Even an unblocked endpoint just inside the map can round outside.
+		# The exact endpoint is inside, so at most one neighbour is needed.
+		var inward := 0
+		if offset.compare(map[0][axis]) < 0:
+			inward = 1
+		elif offset.compare(map[1][axis]) > 0:
+			inward = -1
+		if inward != 0:
+			var bits := PackedFloat32Array([stored[axis]]).to_byte_array().decode_u32(0)
+			stored[axis] = _adjacent(bits, stored[axis], inward)
+			offset = Integer.from_component(stored[axis]).plus(origin[axis].negated())
+		actual.append(offset)
 	var check := _sweep(map, solids, actual)
 	if check.blocked and check.time.n.compare(check.time.d) < 0:
 		return {}

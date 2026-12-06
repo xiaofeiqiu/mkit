@@ -6,6 +6,10 @@ extends RefCounted
 const _MotionSweep = preload("motion_sweep.gd")
 const _TargetGeometry = preload("target_geometry.gd")
 
+const _Segment = preload("projectile_segment.gd")
+const _Rational = preload("projectile_number.gd").Q
+const _Root = preload("projectile_number.gd").Root
+
 ## Radial test used by query_direction.
 enum RadialMode {
 	## Require the target center to lie in the closed query circle.
@@ -18,7 +22,32 @@ enum RadialMode {
 class Member:
 	extends RefCounted
 
+	var _generation: RefCounted
+
+## Read-only identity for one world-local release. Terminal values survive closure.
+class Flight:
+	extends RefCounted
+	var _state: Dictionary
+
+	## Copy sequence, source_id, at_ms, origin, unit direction, speed, position,
+	## remaining_range, remaining_lifetime_ms, last_step_ms and status (active or
+	## ended). An ended flight also contains its immutable end fact.
+	func read() -> Dictionary:
+		return _state.duplicate(true)
+
+class InFlight:
+	var source: Member
+	var factions: Dictionary[String, bool] = {}
+	var vx: float
+	var vy: float
+	var elapsed := 0
+	var distance: float
+	var deadline: int
+	var segment: _Segment
+	var moving := false
+
 class Entry:
+	var registered_ms: int
 	var actor: CombatRuntime.Actor
 	var scope: TaskScope
 	var ordinal: int
@@ -53,6 +82,7 @@ class Subscription:
 class Record:
 	var handle: CombatWorld
 	var context: CombatContext
+	var clock: SimulationClock
 	var scope: TaskScope
 	var bounds: Rect2
 	var obstacles: Array
@@ -65,6 +95,26 @@ class Record:
 	var motion_committed := false
 	var attack_sequence := 0
 	var admits_input: Callable
+	var generation := RefCounted.new()
+	var flights: Dictionary[Flight, InFlight] = {}
+	var flight_sequence := 0
+	var period := 0
+	var installed_ms := 0
+	var draining := false
+	var events: Array[Dictionary] = []
+	var invalidations: Array[Dictionary] = []
+	var cursor: _Root
+	var index := 0
+
+	func _now() -> int:
+		return clock.now_ms
+
+	func _invalidate(member: Member) -> void:
+		for flight: Flight in flights.keys():
+			if flights[flight].source == member:
+				var end := handle._finish(self, flight, "source_invalid", cursor if draining else null)
+				if draining:
+					invalidations.append(end)
 
 	func _live() -> bool:
 		var runtime := context._runtime()
@@ -78,7 +128,9 @@ class Record:
 			not context._runtime()._sim().clock.is_advancing() or dispatching)
 
 	func _admits_owner(require_motion := false) -> bool:
-		if _writable() and (not require_motion or not dispatching or motion_committed):
+		if draining or (require_motion and dispatching and not motion_committed):
+			return false
+		if _writable():
 			return true
 		if not _live() or not admits_input.is_valid():
 			return false
@@ -98,6 +150,9 @@ class Record:
 			dispatching = true
 			dispatch.call()
 			dispatching = false
+			if handle._record() == self and _live() and (draining or (not flights.is_empty() and not motion_committed)):
+				# A partially drained tick cannot be resumed against another motion receipt.
+				context._runtime()._retire_context(context)
 
 	func _drop_subscription(subscription: Subscription) -> void:
 		var events := context._runtime()._events.get_ref() as EventBus
@@ -106,6 +161,7 @@ class Record:
 		subscriptions.erase(subscription)
 
 	func _remove(member: Member) -> void:
+		_invalidate(member)
 		var entry := entries[member]
 		entries.erase(member)
 		by_actor.erase(entry.actor)
@@ -115,12 +171,19 @@ class Record:
 				_drop_subscription(subscription)
 
 	func _close() -> void:
+		for flight: Flight in flights.keys():
+			handle._finish(self, flight, "world_closed")
+		events.clear()
+		invalidations.clear()
+		cursor = null
+		draining = false
 		handle._owner = null
 		for member: Member in entries.keys():
 			_remove(member)
 		scope.cancel()
 		for subscription: Subscription in subscriptions.duplicate():
 			_drop_subscription(subscription)
+		clock = null
 		dispatch = Callable()
 		admits_input = Callable()
 		context._runtime()._contexts[context].world = null
@@ -219,6 +282,8 @@ func install_tick(period_ms: int, first_delay_ms: int, dispatch: Callable) -> bo
 	var task := clock.every(period_ms, record._tick, first_delay_ms, record.scope, -1)
 	if not task.is_pending():
 		return false
+	record.period = period_ms
+	record.installed_ms = clock.now_ms
 	record.tick = task
 	record.dispatch = dispatch
 	return true
@@ -252,6 +317,8 @@ func register(actor: CombatRuntime.Actor, faction: String, position: Vector2, fa
 	entry.geometry = {"actor_id": id, "position": position, "facing": direction, "faction": faction,
 		"half_extents": half_extents, "hurt_radius": hurt_radius}
 	var member := Member.new()
+	member._generation = record.generation
+	entry.registered_ms = record._now()
 	record.entries[member] = entry
 	record.by_actor[actor] = member
 	return member
@@ -322,6 +389,11 @@ func _prepare_motion(record: Record, rows: Array) -> Dictionary:
 		entry.geometry.position = results[i].position
 		entry.geometry.facing = results[i].facing
 	record.motion_committed = true
+	if not record.flights.is_empty():
+		var trajectories := {}
+		for i in entries.size():
+			trajectories[record.by_actor[entries[i].actor]] = results[i]
+		_prepare_flights(record, trajectories)
 	return {"step_ms": record.context._runtime()._sim().clock.now_ms, "members": results}
 
 
@@ -566,3 +638,218 @@ func close() -> bool:
 	record._close()
 	runtime._busy = false
 	return true
+
+
+## Release a point projectile from an explicit world-space origin. Supply the current
+## clock millisecond, increasing world-local sequence, speed in units/second,
+## positive travel range and lifetime in milliseconds. Factions follow query_nearest.
+## Success returns ok and flight. Rejections return ok=false and the first applicable
+## reason: world_closed, wrong_world (unsigned source: invalid_source), paused,
+## stale_time/future_time, invalid_window, invalid_source, invalid_sequence or
+## invalid_parameters. A rejected release leaves the sequence available.
+func launch(sequence: int, source: Member, at_ms: int, origin: Vector2, direction: Vector2,
+		speed: float, travel_range: float, lifetime_ms: int, allowed_factions: PackedStringArray) -> Dictionary:
+	var record := _record()
+	if record == null or not record._live():
+		return _reject_launch("world_closed")
+	if source == null or source._generation == null:
+		return _reject_launch("invalid_source")
+	if source._generation != record.generation:
+		return _reject_launch("wrong_world")
+	var clock := record.context._runtime()._sim().clock
+	if clock.is_paused():
+		return _reject_launch("paused")
+	if at_ms != clock.now_ms:
+		return _reject_launch("stale_time" if at_ms < clock.now_ms else "future_time")
+	if record.tick == null or not record._admits_owner(true):
+		return _reject_launch("invalid_window" if record._live() else "world_closed")
+	if clock.is_paused():
+		return _reject_launch("paused")
+	if not eligible(source):
+		return _reject_launch("invalid_source")
+	if sequence <= record.flight_sequence:
+		return _reject_launch("invalid_sequence")
+	var data := InFlight.new()
+	if (not direction.is_finite() or direction == Vector2.ZERO or not is_finite(speed) or speed <= 0
+			or not is_finite(travel_range) or travel_range <= 0 or lifetime_ms <= 0
+			or not clock._can_add(at_ms, lifetime_ms) or not origin.is_finite()
+			or not _contains_extent(record.bounds, origin, 0, 0) or not _avoids_obstacles(record.obstacles, origin, Vector2.ZERO)
+			or not _collect_factions(allowed_factions, data.factions)):
+		return _reject_launch("invalid_parameters")
+	var scale := maxf(absf(direction.x), absf(direction.y))
+	var x := direction.x / scale
+	var y := direction.y / scale
+	var length := sqrt(x*x + y*y)
+	data.vx = x / length * speed
+	data.vy = y / length * speed
+	if data.vx == 0 and data.vy == 0:
+		return _reject_launch("invalid_parameters")
+	data.source = source
+	data.distance = travel_range
+	data.deadline = at_ms + lifetime_ms
+	var flight := Flight.new()
+	flight._state = {"sequence": sequence, "source_id": record.entries[source].geometry.actor_id,
+		"at_ms": at_ms, "origin": origin, "direction": Vector2(x / length, y / length), "speed": speed,
+		"position": origin, "remaining_range": travel_range, "remaining_lifetime_ms": lifetime_ms,
+		"last_step_ms": at_ms, "status": "active"}
+	record.flights[flight] = data
+	record.flight_sequence = sequence
+	return {"ok": true, "flight": flight}
+
+
+static func _reject_launch(reason: String) -> Dictionary:
+	return {"ok": false, "reason": reason}
+
+
+## End this exact active flight at its last committed position, during the current
+## unpaused owner input window. Returns the unique end fact or an empty dictionary.
+func cancel(flight: Flight, at_ms: int) -> Dictionary:
+	var record := _record()
+	if record == null or not record._live() or not record.flights.has(flight):
+		return {}
+	var clock := record.context._runtime()._sim().clock
+	if at_ms != clock.now_ms or clock.is_paused() or not record._admits_owner(true):
+		return {}
+	return {} if clock.is_paused() else _finish(record, flight, "cancelled")
+
+
+func _prepare_flights(record: Record, trajectories: Dictionary) -> void:
+	var b := record._now()
+	var a := b - record.period
+	record.cursor = _Root.rational(_Rational.whole(0))
+	record.draining = true
+	record.index = 0
+	record.events.clear()
+	for flight: Flight in record.flights:
+		var data := record.flights[flight]
+		var state := flight._state
+		data.moving = a >= record.installed_ms and a >= int(state.at_ms)
+		var segment := _Segment.new(state.origin, data.vx, data.vy, data.elapsed, record.period)
+		data.segment = segment
+		if data.deadline <= b:
+			segment.offer(_Root.rational(_Rational.whole(data.deadline - a).div(_Rational.whole(record.period))), "lifetime")
+		if data.moving:
+			segment.cutoff(data.distance, data.elapsed, record.period)
+			segment.solids(record.bounds)
+			for wall: Dictionary in record.obstacles:
+				segment.solids(wall.rect, wall.id)
+			for member in record.entries:
+				var entry := record.entries[member]
+				if (member == data.source or entry.registered_ms > a or not record._eligible(entry)
+						or not data.factions.has(entry.geometry.faction)):
+					continue
+				var row: Dictionary = trajectories.get(member, {})
+				var fraction := _Rational.whole(0)
+				if not row.is_empty():
+					fraction = _Rational.new(_Rational.magnitude(row.fraction.numerator), _Rational.magnitude(row.fraction.denominator))
+				segment.target(member, entry.ordinal, row.get("start", entry.geometry.position),
+					entry.geometry.position, fraction, entry.geometry.hurt_radius)
+		for event in segment.events:
+			event.flight = flight
+			record.events.append(event)
+		segment.events.clear()
+	# Segment geometry is fixed. A latched registration can lose qualification,
+	# but a new registration cannot acquire its trajectory. Scanning this sorted
+	# list once therefore preserves the exact global cursor across settlements.
+	record.events.sort_custom(_earlier_event)
+
+
+static func _earlier_event(lhs: Dictionary, rhs: Dictionary) -> bool:
+	var order: int = lhs.u.compare(rhs.u)
+	if order != 0:
+		return order < 0
+	const PRIORITY := ["boundary", "obstacle", "target", "range", "lifetime"]
+	var left := PRIORITY.find(lhs.reason)
+	var right := PRIORITY.find(rhs.reason)
+	if (left < 2) != (right < 2):
+		return left < 2
+	if lhs.flight != rhs.flight:
+		return lhs.flight._state.sequence < rhs.flight._state.sequence
+	if left != right:
+		return left < right
+	if left == 1:
+		return lhs.obstacle_id < rhs.obstacle_id
+	return lhs.get("ordinal", 0) < rhs.get("ordinal", 0)
+
+
+func _progress(record: Record, flight: Flight, u: _Root) -> void:
+	var state := flight._state
+	var data := record.flights[flight]
+	state.last_step_ms = record._now()
+	state.remaining_lifetime_ms = maxi(0, data.deadline - record._now())
+	if data.moving:
+		state.position = data.segment.path.position(u)
+		var steps := _Rational.whole(data.elapsed).div(_Rational.whole(record.period))
+		var path := data.segment.path
+		var length2 := path.x.slope.mul(path.x.slope).add(path.y.slope.mul(path.y.slope))
+		var travel2 := u.affine(steps, _Rational.whole(1)).squared().affine(_Rational.whole(0), length2)
+		state.remaining_range = travel2.remaining(_Rational.scalar(data.distance))
+
+
+func _finish(record: Record, flight: Flight, reason: String, u: _Root = null, extra := {}) -> Dictionary:
+	var state := flight._state
+	var end := {"sequence": state.sequence, "source_id": state.source_id, "at_ms": record._now(), "reason": reason}
+	if u != null:
+		_progress(record, flight, u)
+		end.a = record._now() - record.period
+		end.b = record._now()
+		end.u = u.project()
+	else:
+		state.last_step_ms = record._now()
+		state.remaining_lifetime_ms = maxi(0, record.flights[flight].deadline - record._now())
+	if reason == "range":
+		state.remaining_range = 0.0
+	end.position = state.position
+	end.merge(extra)
+	state.status = "ended"
+	state.end = end
+	record.flights.erase(flight)
+	return end.duplicate(true)
+
+
+## After commit_motion in the same tick, consume one earliest still-qualified end.
+## A target result includes hit, source and target (the original Member handles).
+## The owner may explicitly settle M01 before the next call. Drain to done=true
+## before ordinary input. Outside the post-motion dispatch this returns {}.
+func next_projectile_contact() -> Dictionary:
+	var record := _record()
+	if record == null or not record.dispatching or not record.motion_committed or not record._writable():
+		return {}
+	if not record.draining:
+		return {"done": true}
+	if not record.invalidations.is_empty():
+		return {"done": false, "end": record.invalidations.pop_front()}
+	while record.index < record.events.size():
+		var event := record.events[record.index]
+		record.index += 1
+		var flight: Flight = event.flight
+		if not record.flights.has(flight):
+			continue
+		var data := record.flights[flight]
+		var extra := {}
+		var result := {"done": false}
+		if event.reason == "target":
+			if not eligible(event.target):
+				continue
+			extra.target_id = record.entries[event.target].geometry.actor_id
+			extra.target_position = event.center.position(event.u)
+			result.source = data.source
+			result.target = event.target
+		elif event.reason == "obstacle":
+			extra.obstacle_id = event.obstacle_id
+		record.cursor = event.u
+		result.end = _finish(record, flight, event.reason, event.u, extra)
+		if event.reason == "target":
+			result.hit = result.end.duplicate(true)
+			result.hit.erase("reason")
+		return result
+	for flight in record.flights:
+		var data := record.flights[flight]
+		_progress(record, flight, data.segment.one)
+		if data.moving:
+			data.elapsed += record.period
+		data.segment = null
+	record.events.clear()
+	record.cursor = null
+	record.draining = false
+	return {"done": true}

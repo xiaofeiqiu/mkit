@@ -327,8 +327,15 @@ func _submit(context: CombatContext, hit: Hit) -> Dictionary:
 		return duplicate
 	_busy = true
 	var result := _settle(context, record)
+	_revoke_dead_source(context, record.target)
 	_busy = false
 	return result
+
+
+func _revoke_dead_source(context: CombatContext, actor: Actor) -> void:
+	var world := _contexts[context].world
+	if world != null and world._live() and world.by_actor.has(actor) and _actors[actor].life.is_dead():
+		world._invalidate(world.by_actor[actor])
 
 
 func _life_reading(life: ActorLife) -> Dictionary:
@@ -396,6 +403,7 @@ func _apply_stats(context: CombatContext, actor: Actor, bases: Dictionary, sourc
 		return _reject("invalid_actor")
 	_busy = true
 	var result := _commit_stats(context, actor, bases, sources)
+	_revoke_dead_source(context, actor)
 	_busy = false
 	return result
 

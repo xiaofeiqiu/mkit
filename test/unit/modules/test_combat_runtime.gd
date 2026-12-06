@@ -2482,3 +2482,571 @@ func test_s05_committed_source_and_completion_window() -> void:
 	var expected := _expected_attack(1, 10, {"actor_2": Vector2(3, 0)}, ATTACK_RECT)
 	expected.facts[0].source_position = Vector2.LEFT
 	assert_eq(_attack(world, origin, 1, ATTACK_RECT), expected)
+
+
+const FLIGHT_MAP := Rect2(-16, -16, 48, 48)
+
+
+func _flight_member(world: CombatWorld, actor: CombatRuntime.Actor, pos: Vector2,
+		faction := "enemy", radius := 0.25) -> CombatWorld.Member:
+	return world.register(actor, faction, pos, Vector2.RIGHT, Vector2(0.125, 0.125), radius)
+
+
+func _launch(world: CombatWorld, member: CombatWorld.Member, sequence := 1, distance := 30.0,
+		lifetime := 100, factions := PackedStringArray(ENEMIES)) -> Dictionary:
+	return world.launch(sequence, member, sim.clock.now_ms, Vector2.ZERO, Vector2.RIGHT,
+		1000, distance, lifetime, factions)
+
+
+func _drain(world: CombatWorld, ends: Array, rows := []) -> void:
+	assert_false(world.commit_motion(rows).is_empty())
+	var event := world.next_projectile_contact()
+	while event.has("end"):
+		ends.append(event)
+		event = world.next_projectile_contact()
+	assert_eq(event, {"done": true})
+	assert_eq(world.next_projectile_contact(), event)
+
+
+func test_s06_swept_contacts(mode = use_parameters(["thin", "cross", "escape", "tangent",
+		"outside", "overlap", "parallel", "stop", "wall", "wall_tie", "boundary", "range",
+		"lifetime", "both", "endpoint", "beyond", "empty", "near_ulp", "huge_speed"])) -> void:
+	_setup(10, 10)
+	var pos := Vector2(5, 0)
+	var delta := Vector2.ZERO
+	var walls := []
+	var bounds := FLIGHT_MAP
+	var distance := 30.0
+	var lifetime := 100
+	var u := 19.0 / 40
+	var reason := "target"
+	var target_id := "actor_2"
+	match mode:
+		"cross":
+			pos.y = -5
+			delta.y = 10
+			# Correct binary64 rounding of the analytic crossing (100-digit Decimal oracle).
+			u = 0.4823223304703363
+		"escape":
+			delta.y = 10
+			reason = ""
+		"tangent":
+			pos.y = 0.25
+			u = 0.5
+		"outside":
+			pos.y = 0.2500000298023224
+			reason = ""
+		"overlap", "parallel":
+			pos = Vector2.ZERO if mode == "overlap" else Vector2.DOWN
+			delta.x = 10
+			u = 0.0
+			reason = "target" if mode == "overlap" else ""
+		"stop":
+			pos = Vector2(8, -2)
+			delta.y = 10
+			walls = [{"id": "ledge", "rect": Rect2(7, 0.125, 2, 1)}]
+			u = 31.0/40
+		"wall", "wall_tie":
+			var x := 4.0 if mode == "wall" else 4.75
+			for id in ["z", "a"]:
+				walls.append({"id": id, "rect": Rect2(x, -2, 0.125, 4)})
+			reason = "obstacle"
+			u = x/10
+		"boundary":
+			bounds.size.x = 22
+			pos.y = 2
+			reason = "boundary"
+			u = 0.6
+		"range", "lifetime", "both", "endpoint", "beyond":
+			u = 0.3
+			distance = 30 if mode == "lifetime" else 3
+			lifetime = 3 if mode in ["lifetime", "both"] else 100
+			reason = "lifetime" if mode == "lifetime" else "range"
+			if mode == "endpoint":
+				pos.x = 3.25
+				reason = "target"
+			if mode == "beyond":
+				pos.x = 3.250000238418579
+		"empty":
+			reason = ""
+		"near_ulp":
+			target_id = "actor_3"
+			u = PackedInt64Array([0x3fd9999999999999]).to_byte_array().decode_double(0)
+		"huge_speed":
+			u = 4.75e-305
+	var world := context.open_world(bounds, walls)
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	var enemy := _flight_member(world, target, pos, "enemy", 1.0 if mode == "near_ulp" else 0.25)
+	if mode == "near_ulp":
+		var later := _actor(runtime, context, 10, 10)
+		assert_true(runtime.bind_actors(context, [later]))
+		var radius := PackedInt64Array([0x3ff0000000000001]).to_byte_array().decode_double(0)
+		assert_not_null(_flight_member(world, later, pos, "enemy", radius))
+	var ends := []
+	assert_true(world.install_tick(10, 10, func(): _drain(world, ends,
+		[] if delta == Vector2.ZERO else [_motion_row(enemy, delta)])))
+	var factions := PackedStringArray([] if mode == "empty" else ENEMIES)
+	var release := world.launch(1, origin, 0, Vector2.ZERO, Vector2.RIGHT,
+		1e307 if mode == "huge_speed" else 1000.0, distance, lifetime, factions)
+	assert_true(release.ok)
+	sim.clock.advance(10)
+	var state: Dictionary = release.flight.read()
+	assert_eq(ends.size(), 0 if reason.is_empty() else 1)
+	if reason.is_empty():
+		assert_eq(state.position, Vector2(10, 0))
+		assert_eq(state.remaining_range, 20.0)
+	else:
+		assert_eq(state.end.reason, reason)
+		assert_eq(state.end.at_ms, 10)
+		assert_eq(state.end.u, u)
+		assert_almost_eq(state.position.x, 4.75 if mode == "huge_speed" else 10*u, 1e-5)
+		assert_eq(ends[0].has("hit"), reason == "target")
+		if reason == "target":
+			assert_eq(ends[0].hit.target_id, target_id)
+		if reason == "obstacle":
+			assert_eq(state.end.obstacle_id, "a")
+	assert_eq(context.read_actor(target).current_hp, 10.0)
+	assert_eq(sim.events.recent_events.size(), 0)
+
+
+func test_s06_reopen(slices = use_parameters([[15], [5,5,5], [2,11,2]])) -> void:
+	_setup(10, 10)
+	var old := context.open_world(FLIGHT_MAP, [])
+	var callbacks := []
+	assert_true(old.install_tick(10, 10, func(): callbacks.append("old")))
+	sim.clock.advance(5)
+	assert_true(old.close())
+	var world := context.open_world(FLIGHT_MAP, [])
+	var member := _flight_member(world, source, Vector2.ZERO, "party")
+	var victim := _flight_member(world, target, Vector2(5, 0))
+	var ends := []
+	var flights := []
+	assert_true(world.install_tick(10, 5, func():
+		callbacks.append(sim.clock.now_ms)
+		_drain(world, ends)
+		if sim.clock.now_ms == 10:
+			assert_eq(flights[0].read().position, Vector2.ZERO)
+			assert_eq(ends.size(), 0)
+			assert_eq(context.read_actor(target).current_hp, 10.0)
+		else:
+			assert_eq(ends[0].target, victim)
+			assert_eq(ends[0].hit.position, Vector2(4.75, 0))
+			assert_eq(ends[0].end.u, 19.0/40)
+			var hit := _hit(5)
+			assert_eq(_types(context.submit(hit)), ["hit_resolved", "damage_applied", "entity_died"])
+			assert_eq(context.submit(hit).receipts, [])))
+	flights.append(_launch(world, member).flight)
+	for dt: int in slices:
+		sim.clock.advance(dt)
+	assert_eq(callbacks, [10,20])
+	assert_eq(ends.size(), 1)
+	assert_eq(context.read_actor(target).current_hp, 0.0)
+
+
+func test_s06_late_registration(rebind = use_parameters([false, true])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(FLIGHT_MAP, [])
+	var member := _flight_member(world, source, Vector2.ZERO, "party")
+	var pos := Vector2(2.25, 0)
+	var old := _flight_member(world, target, pos) if rebind else null
+	var ends := []
+	assert_true(world.install_tick(10, 10, func(): _drain(world, ends)))
+	var first: CombatWorld.Flight = _launch(world, member).flight
+	sim.clock.advance(8)
+	if rebind:
+		assert_true(world.remove(old))
+	var current := _flight_member(world, target, pos)
+	sim.clock.advance(2)
+	assert_eq(ends, [])
+	assert_eq(first.read().position, Vector2(10,0))
+	assert_true(_launch(world, member, 2).ok)
+	sim.clock.advance(10)
+	assert_eq(first.read().position, Vector2(20,0))
+	assert_eq(ends.size(), 1)
+	assert_eq(ends[0].target, current)
+	assert_eq(ends[0].end.u, 0.2)
+	assert_eq(ends[0].end.position, Vector2(2,0))
+
+
+func test_s06_ordered_settlement(mode = use_parameters(["retarget", "ordinal", "range_tie",
+		"source_died", "partial"])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	var later := _actor(runtime, context, 10, 10)
+	if mode == "ordinal":
+		for unused in 6:
+			_actor(runtime, context, 10, 10)
+		later = _actor(runtime, context, 10, 10)
+	assert_true(runtime.bind_actors(context, [later]))
+	var second := _flight_member(world, later, Vector2(5 if mode == "ordinal" else 8, 0))
+	var first := _flight_member(world, target, Vector2(5,0))
+	var actors := {first: target, second: later}
+	var facts := []
+	var ends := []
+	var remaining := []
+	if mode == "partial":
+		sim.events.subscribe("hit_resolved", func(_event: DomainEvent):
+			assert_eq(_launch(world, origin, 9), {"ok": false, "reason": "invalid_window"})
+			assert_eq(world.next_projectile_contact(), {})
+			sim.events.close())
+	assert_true(world.install_tick(10, 10, func():
+		assert_false(world.commit_motion([]).is_empty())
+		var event := world.next_projectile_contact()
+		while event.has("end"):
+			if event.has("hit"):
+				facts.append(["hit", event.hit.sequence, event.hit.target_id, event.hit.at_ms])
+			ends.append(event.end)
+			facts.append([event.end.reason, event.end.sequence, event.end.u, event.end.at_ms])
+			if event.has("hit"):
+				assert_true(world.eligible(event.source) and world.eligible(event.target))
+				var hit := context.issue_hit(activation, source, actors[event.target], "physical", {"x": 5, "p": 0})
+				var settlement := context.submit(hit)
+				facts.append_array(_types(settlement))
+				if mode == "partial":
+					assert_eq(settlement.status, "ACCEPTED_FAILED")
+					assert_eq(world.next_projectile_contact(), {})
+					return
+				assert_eq(settlement.status, "COMMITTED")
+				assert_eq(context.submit(hit).receipts, [])
+			event = world.next_projectile_contact()
+		assert_eq(event, {"done": true})))
+	assert_true(_launch(world, origin, 1, 4.75 if mode == "range_tie" else 30.0, 100,
+		PackedStringArray([] if mode == "range_tie" else ENEMIES)).ok)
+	remaining.append(_launch(world, first if mode == "source_died" else origin, 2,
+		4.75 if mode == "range_tie" else 30.0).flight)
+	sim.clock.advance(20)
+	var expected := []
+	if mode == "range_tie":
+		expected.append(["range", 1, 0.475, 10])
+	var n := 2 if mode == "range_tie" else 1
+	expected.append_array([["hit", n, "actor_2", 10], ["target", n, 0.475, 10], "hit_resolved"])
+	if mode != "partial":
+		expected.append_array(["damage_applied", "entity_died"])
+	if mode in ["retarget", "ordinal"]:
+		var u := 0.475 if mode == "ordinal" else 0.775
+		expected.append_array([["hit", 2, "actor_10" if mode == "ordinal" else "actor_3", 10],
+			["target", 2, u, 10], "hit_resolved", "damage_applied", "entity_died"])
+	if mode == "source_died":
+		expected.append(["source_invalid", 2, 0.475, 10])
+		assert_eq(remaining[0].read().end.position, Vector2(4.75,0))
+	assert_eq(facts, expected)
+	assert_eq(runtime.read_actor(target).current_hp, 0.0)
+	if mode == "partial":
+		assert_true(runtime.close())
+		assert_eq(remaining[0].read().end.reason, "world_closed")
+
+
+func test_s06_wait_and_pause(short_life = use_parameters([false, true])) -> void:
+	_setup(10,10)
+	var world := context.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	_flight_member(world, target, Vector2(5,0))
+	var ends := []
+	assert_true(world.install_tick(10, 10, func(): _drain(world, ends)))
+	sim.clock.advance(5)
+	var flight: CombatWorld.Flight = _launch(world, origin, 1, 30, 3 if short_life else 100).flight
+	sim.clock.advance(10)
+	assert_eq(flight.read().position, Vector2.ZERO)
+	assert_eq(flight.read().last_step_ms, 10)
+	sim.clock.pause("test")
+	assert_eq(_launch(world, origin, 2), {"ok": false, "reason":"paused"})
+	sim.clock.advance(1000)
+	assert_eq(sim.clock.now_ms, 15)
+	sim.clock.resume("test")
+	sim.clock.advance(5)
+	assert_eq(ends.size(), 1)
+	assert_eq(ends[0].end.reason, "lifetime" if short_life else "target")
+	assert_eq(ends[0].end.at_ms, 10 if short_life else 20)
+	assert_eq(ends[0].end.u, 0.8 if short_life else 0.475)
+	assert_eq(ends[0].end.position, Vector2.ZERO if short_life else Vector2(4.75,0))
+
+
+func test_s06_retirement(mode = use_parameters(["cancel", "remove", "unbind", "close", "parent", "kill"])) -> void:
+	_setup(10,10)
+	var before := sim.clock.root_scope.pending_count()
+	var world := context.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	var ends := []
+	assert_true(world.install_tick(10, 10, func(): _drain(world, ends)))
+	var flight: CombatWorld.Flight = _launch(world, origin).flight
+	var other: CombatWorld.Flight = _launch(world, origin, 2).flight
+	sim.clock.advance(5)
+	var reason := "source_invalid"
+	match mode:
+		"cancel":
+			reason = "cancelled"
+			assert_eq(world.cancel(flight, 5).reason, reason)
+			assert_eq(world.cancel(flight, 5), {})
+			assert_eq(world.cancel(other, 5).reason, reason)
+		"remove":
+			assert_true(world.remove(origin))
+			assert_not_null(_flight_member(world, source, Vector2.ZERO))
+		"unbind":
+			assert_true(runtime.unbind_actor(context, source))
+			assert_true(runtime.bind_actors(context, [source]))
+			assert_not_null(_flight_member(world, source, Vector2.ZERO))
+		"kill":
+			var hit := context.issue_hit(activation, target, source, "physical", {"x": 5, "p": 0})
+			assert_eq(_types(context.submit(hit)), ["hit_resolved", "damage_applied", "entity_died"])
+		"parent", "close":
+			reason = "world_closed"
+			if mode == "parent":
+				sim.clock.root_scope.cancel()
+				assert_eq(_launch(world, origin, 3), {"ok": false, "reason":"world_closed"})
+			assert_true(world.close())
+	var saved := flight.read()
+	assert_eq(saved.end.reason, reason)
+	assert_eq(saved.end.at_ms, 5)
+	assert_eq(saved.end.position, Vector2.ZERO)
+	assert_eq(other.read().end.reason, reason)
+	assert_true(world.close())
+	if mode != "parent":
+		sim.clock.advance(25)
+	assert_eq(flight.read(), saved)
+	assert_eq(ends, [])
+	assert_eq(sim.clock.root_scope.pending_count(), before)
+
+
+func test_s06_admission_and_isolation() -> void:
+	_setup(10,10)
+	var world := context.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	var revoked := _flight_member(world, target, Vector2.ZERO)
+	assert_true(world.remove(revoked))
+	var peer := Simulation.new(12345)
+	peer.random.create_stream("hits", 777)
+	var pr := CombatRuntime.attach(peer, _policy, ["physical"])
+	var pc := pr.create_context(peer.clock.root_scope, "hits")
+	var pa := _actor(pr, pc, 10, 10)
+	assert_true(pr.bind_actors(pc, [pa]))
+	var pw := pc.open_world(FLIGHT_MAP, [])
+	var pm := _flight_member(pw, pa, Vector2.ZERO, "party")
+	var ends := []
+	assert_eq(_launch(world, origin), {"ok": false, "reason":"invalid_window"})
+	assert_true(world.install_tick(10, 10, func(): _drain(world, ends)))
+	assert_true(pw.install_tick(10, 10, func(): _drain(pw, ends)))
+	var peer_flight: CombatWorld.Flight = pw.launch(7, pm, 0, Vector2.ZERO, Vector2.RIGHT,
+		1000, 30, 100, PackedStringArray()).flight
+	sim.clock.advance(5)
+	var before := _state()
+	var valid := [7, origin, 5, Vector2.ZERO, Vector2.RIGHT, 1000.0, 30.0, 100, PackedStringArray(ENEMIES)]
+	for change in [[2,4,"stale_time"], [2,6,"future_time"], [1,null,"invalid_source"],
+			[1,CombatWorld.Member.new(),"invalid_source"], [1,pm,"wrong_world"], [1,revoked,"invalid_source"],
+			[4,Vector2.ZERO,"invalid_parameters"], [5,NAN,"invalid_parameters"], [6,-1,"invalid_parameters"],
+			[7,9223372036854775807,"invalid_parameters"], [8,PackedStringArray([" "]),"invalid_parameters"]]:
+		var args := valid.duplicate()
+		args[change[0]] = change[1]
+		assert_eq(world.launch.callv(args), {"ok": false, "reason": change[2]})
+		assert_eq(_state(), before)
+	assert_eq(world.cancel(peer_flight, 5), {})
+	assert_true(world.launch.callv(valid).ok)
+	assert_eq(world.launch.callv(valid), {"ok": false, "reason":"invalid_sequence"})
+	assert_true(world.close())
+	peer.clock.advance(10)
+	var copy := peer_flight.read()
+	copy.position = Vector2.ZERO
+	assert_eq(peer_flight.read().position, Vector2(10,0))
+	assert_eq(pw.cancel(peer_flight, 10).reason, "cancelled")
+	assert_true(pr.close())
+	peer.dispose()
+
+
+func test_s06_driver_tape(mode = use_parameters(["still", "cross", "escape", "retarget"])) -> void:
+	var reference := []
+	for multiplier: float in [0.0, 1.0, 0.25]:
+		for slices: Array in [[30], [5,5,5,5,5,5], [3,16,11]]:
+			var trace := _run_flight_tape(mode, multiplier, slices)
+			if reference.is_empty():
+				reference = trace
+				print("S06 tape ", mode, " seed=12345/777 ", trace)
+			else:
+				assert_eq(trace, reference)
+
+
+func _run_flight_tape(mode: String, multiplier: float, slices: Array) -> Array:
+	_setup(10,10)
+	var world := context.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	var moving := _flight_member(world, target, Vector2(5,-5 if mode == "cross" else 0))
+	var actors := {moving: target}
+	var other: CombatRuntime.Actor
+	if mode == "retarget":
+		other = _actor(runtime, context, 10, 10)
+		assert_true(runtime.bind_actors(context, [other]))
+		actors[_flight_member(world, other, Vector2(8,0))] = other
+	var trace := []
+	var flights := []
+	assert_true(world.install_tick(10, 10, func():
+		var b := sim.clock.now_ms
+		var rows := []
+		if b == 40 and mode in ["escape", "cross"]:
+			rows.append(_motion_row(moving, Vector2(0,10)))
+		assert_false(world.commit_motion(rows).is_empty())
+		var facts := []
+		var summary := []
+		var event := world.next_projectile_contact()
+		while event.has("end"):
+			if event.has("hit"):
+				facts.append(event.hit)
+				summary.append(["hit", event.hit.target_id])
+			facts.append(event.end)
+			summary.append([event.end.reason, event.end.sequence, event.end.u, event.end.at_ms])
+			if event.has("hit"):
+				assert_eq(event.source, origin)
+				assert_true(world.eligible(event.target))
+				var hit := context.issue_hit(activation, source, actors[event.target], "physical", {"x":5,"p":0})
+				var result := context.submit(hit)
+				facts.append_array(result.receipts)
+				summary.append_array(_types(result))
+			event = world.next_projectile_contact()
+		assert_eq(event, {"done":true})
+		var expected := []
+		if b == 40:
+			if mode == "escape":
+				expected = [["range",1,1.0,40]]
+			else:
+				var u := 0.4823223304703363 if mode == "cross" else 0.475
+				expected = [["hit","actor_2"],["target",1,u,40],"hit_resolved","damage_applied","entity_died"]
+				if mode == "retarget":
+					expected.append_array([["hit","actor_3"],["target",2,0.775,40],"hit_resolved","damage_applied","entity_died"])
+			for flight: CombatWorld.Flight in flights:
+				assert_eq(flight.read().status, "ended")
+		assert_eq(summary, expected)
+		var hp: float = context.read_actor(target).current_hp
+		assert_eq(hp, 0.0 if b >= 40 and mode != "escape" else 10.0)
+		if other != null:
+			assert_eq(context.read_actor(other).current_hp, 0.0 if b >= 40 else 10.0)
+		trace.append([b, facts, hp])))
+	var driver: RealtimeDriver
+	if multiplier > 0.0:
+		driver = RealtimeDriver.new()
+		assert_true(driver.bind(sim))
+		assert_true(driver.set_speed(multiplier))
+		driver._process(0)
+		driver._process(0.03/multiplier)
+	else:
+		sim.clock.advance(30)
+	flights.append(_launch(world, origin, 1, 10).flight)
+	if mode == "retarget":
+		flights.append(_launch(world, origin, 2, 10).flight)
+	for dt: int in slices:
+		if driver != null:
+			driver._process(dt/1000.0/multiplier)
+		else:
+			sim.clock.advance(dt)
+	assert_eq(trace.map(func(row: Array): return row[0]), [10,20,30,40,50,60])
+	if driver != null:
+		driver.unbind()
+		driver.free()
+	assert_true(runtime.close())
+	sim.dispose()
+	return trace
+
+
+func test_s06_tick_reference_measurement() -> void:
+	_setup(10,10)
+	var world := context.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	_flight_member(world, target, Vector2(5,0))
+	var timings := []
+	var ends := []
+	assert_true(world.install_tick(10, 10, func(): _drain(world, ends)))
+	for i in 120:
+		assert_true(_launch(world, origin, i+1).ok)
+		var start := Time.get_ticks_usec()
+		sim.clock.advance(10)
+		if i >= 20:
+			timings.append(Time.get_ticks_usec()-start)
+	assert_eq(ends.size(), 120)
+	timings.sort()
+	print("S06 10ms tick, warmup=20 samples=100 launches=120 motion_commits=120 targets=1 hits=120 ends=120 p95=",
+		timings[94], "us p99=", timings[98], "us targets=2000/4000us")
+
+
+func test_s06_incomplete_motion_retires_encounter(commit = use_parameters([true, false])) -> void:
+	_setup()
+	var world := context.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	var ticks := []
+	assert_true(world.install_tick(10, 10, func():
+		ticks.append(sim.clock.now_ms)
+		if commit:
+			assert_false(world.commit_motion([]).is_empty())
+		assert_eq(_launch(world, origin, 2), {"ok":false,"reason":"invalid_window"})))
+	var flight: CombatWorld.Flight = _launch(world, origin).flight
+	sim.clock.advance(30)
+	assert_eq(ticks, [10])
+	assert_false(runtime.is_context_live(context))
+	assert_eq(flight.read().end.reason, "world_closed")
+	assert_eq(flight.read().end.at_ms, 10)
+	assert_eq(sim.clock.root_scope.pending_count(), 0)
+
+
+func test_s06_owner_probe() -> void:
+	_setup()
+	var members := []
+	var parent := sim.clock.root_scope.child()
+	var local := runtime.create_context(parent, "hits")
+	var actor := _actor(runtime, local, 10, 10)
+	assert_true(runtime.bind_actors(local, [actor]))
+	var state := {"admit":false, "close":false}
+	var world := local.open_world(FLIGHT_MAP, [], func(candidate: CombatWorld):
+		assert_eq(_launch(candidate, members[0], 99), {"ok":false, "reason":"invalid_window"})
+		if state.close:
+			parent.cancel()
+		return state.admit)
+	members.append(_flight_member(world, actor, Vector2.ZERO, "party"))
+	var results := []
+	assert_true(world.install_tick(10, 10, func(): _drain(world, results)))
+	var flights := []
+	sim.clock.after(5, func():
+		assert_eq(_launch(world, members[0], 7), {"ok":false,"reason":"invalid_window"})
+		state.admit = true
+		flights.append(_launch(world, members[0], 7).flight))
+	assert_true(sim.clock.connect_advance_completed(func():
+		if sim.clock.now_ms == 5:
+			assert_eq(_launch(world, members[0], 8), {"ok":false,"reason":"invalid_window"})
+			assert_eq(world.cancel(flights[0], 5), {})))
+	sim.clock.advance(5)
+	sim.clock.after(1, func():
+		state.close = true
+		assert_eq(_launch(world, members[0], 8), {"ok":false,"reason":"world_closed"}))
+	sim.clock.advance(1)
+	assert_true(runtime.retire_context(local))
+	assert_eq(flights[0].read().end.reason, "world_closed")
+
+
+func test_s06_simulation_disposal_keeps_terminal_time() -> void:
+	_setup()
+	var world := context.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	assert_true(world.install_tick(10, 10, func(): pass))
+	sim.clock.advance(2)
+	var flight: CombatWorld.Flight = _launch(world, origin).flight
+	sim.clock.advance(3)
+	sim.dispose()
+	assert_eq(world.cancel(flight, 5), {})
+	assert_true(runtime.close())
+	assert_eq(flight.read().end, {"sequence":1,"source_id":"actor_1","at_ms":5,
+		"reason":"world_closed","position":Vector2.ZERO})
+	assert_true(world.close())
+
+
+func test_s06_solid_order_and_closed_faces() -> void:
+	_setup()
+	var world := context.open_world(FLIGHT_MAP, [{"id":"wall", "rect":Rect2(5,4,2,2)}])
+	var origin := _flight_member(world, source, Vector2.ZERO, "party")
+	var ends := []
+	assert_true(world.install_tick(10, 10, func(): _drain(world, ends)))
+	# Range and obstacle at u=1/2 on separate paths. Also exercise a surface
+	# release heading away and both parallel and inward releases on the map edge.
+	for input in [[1, Vector2.ZERO, Vector2.RIGHT, 5], [2, Vector2(0,4), Vector2.RIGHT, 30],
+			[3, Vector2(5,4), Vector2.LEFT, 30], [4, Vector2(32,0), Vector2.UP, 30],
+			[5, Vector2(32,0), Vector2.LEFT, 30]]:
+		assert_true(world.launch(input[0], origin, 0, input[1], input[2], 1000, input[3], 100, []).ok)
+	sim.clock.advance(10)
+	var ordered := []
+	for row: Dictionary in ends:
+		ordered.append([row.end.sequence, row.end.reason, row.end.u])
+	assert_eq(ordered, [[3,"obstacle",0.0],[4,"boundary",0.0],[2,"obstacle",0.5],[1,"range",0.5]])

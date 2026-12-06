@@ -1,0 +1,155 @@
+extends RefCounted
+
+const Integer = preload("motion_integer.gd").Integer
+const Radius = preload("target_geometry.gd").Radius
+
+# Signed rational coefficients. Strip shared binary factors after each operation.
+class Q:
+	var n: Integer
+	var d: Integer
+
+	func _init(num: Integer, den := Integer.unit()) -> void:
+		if den.signum < 0:
+			num = num.negated()
+			den = den.negated()
+		var shift := mini(num.trailing_zeros(), den.trailing_zeros())
+		n = num.shifted_right(shift)
+		d = den.shifted_right(shift) if n.signum else Integer.unit()
+
+	static func whole(i: int) -> Q:
+		var v := Integer.from_unsigned(absi(i))
+		return Q.new(v.negated() if i < 0 else v)
+
+	static func scalar(value: float) -> Q:
+		var parts := Radius.new(absf(value))
+		var num := parts.significand.shifted_left(maxi(parts.exponent, 0))
+		return Q.new(num.negated() if value < 0 else num, Integer.unit().shifted_left(maxi(-parts.exponent, 0)))
+
+	static func magnitude(bytes: PackedByteArray) -> Integer:
+		var result := Integer.new()
+		for octet in bytes:
+			result = result.shifted_left(8).plus(Integer.from_unsigned(octet))
+		return result
+
+	func add(o: Q) -> Q:
+		return Q.new(n.times(o.d).plus(o.n.times(d)), d.times(o.d))
+
+	func sub(o: Q) -> Q:
+		return Q.new(n.times(o.d).plus(o.n.negated().times(d)), d.times(o.d))
+
+	func mul(o: Q) -> Q:
+		return Q.new(n.times(o.n), d.times(o.d))
+
+	func div(o: Q) -> Q:
+		return Q.new(n.times(o.d), d.times(o.n))
+
+
+# (p + k sqrt(rad)) / q. The sign of a two-radical difference needs at
+# most two squarings; equality terminates even for different polynomials.
+class Root:
+	var p: Integer
+	var q: Integer
+	var k := Integer.new()
+	var rad := Integer.new()
+
+	static func rational(value: Q) -> Root:
+		var r := Root.new()
+		r.p = value.n
+		r.q = value.d
+		return r
+
+	static func quadratic(a: Q, b: Q, c: Q, upper: bool) -> Root:
+		var aa := a.n.times(b.d).times(c.d)
+		var bb := b.n.times(a.d).times(c.d)
+		var cc := c.n.times(a.d).times(b.d)
+		var disc := bb.times(bb).plus(aa.times(cc).shifted_left(2).negated())
+		if disc.signum < 0:
+			return null
+		var r := Root.new()
+		r.p = bb.negated()
+		r.q = aa.shifted_left(1)
+		r.rad = disc
+		r.k = Integer.unit() if upper else Integer.unit().negated()
+		return r
+
+	static func _radical_sign(a: Integer, b: Integer, d: Integer) -> int:
+		if d.signum == 0 or b.signum == 0:
+			return a.signum
+		if a.signum == 0 or a.signum == b.signum:
+			return b.signum
+		return a.signum * a.times(a).compare(b.times(b).times(d))
+
+	func compare(o: Root) -> int:
+		var a := p.times(o.q).plus(o.p.times(q).negated())
+		var b := k.times(o.q)
+		var c := o.k.times(q).negated()
+		var left := _radical_sign(a, b, rad)
+		if c.signum == 0 or o.rad.signum == 0:
+			return left
+		if left == 0 or left == c.signum:
+			return c.signum
+		var constant := a.times(a).plus(b.times(b).times(rad)).plus(c.times(c).times(o.rad).negated())
+		return left * _radical_sign(constant, a.times(b).shifted_left(1), rad)
+
+	func affine(offset: Q, slope: Q) -> Root:
+		var r := Root.new()
+		r.p = offset.n.times(q).times(slope.d).plus(p.times(slope.n).times(offset.d))
+		r.q = q.times(slope.d).times(offset.d)
+		r.k = k.times(slope.n).times(offset.d)
+		r.rad = rad
+		return r
+
+	func squared() -> Root:
+		var r := Root.new()
+		r.p = p.times(p).plus(k.times(k).times(rad))
+		r.k = p.times(k).shifted_left(1)
+		r.q = q.times(q)
+		r.rad = rad
+		return r
+
+	func _compare_rational(value: Q) -> int:
+		return _radical_sign(p.times(value.d).plus(value.n.times(q).negated()), k.times(value.d), rad)
+
+	# Compare range - sqrt(self) with sample without rounding the travelled distance.
+	func _compare_remaining(sample: Q, limit: Q) -> int:
+		var gap := limit.sub(sample)
+		if gap.n.signum < 0:
+			return -1
+		return -_compare_rational(gap.mul(gap))
+
+	func remaining(limit: Q) -> float:
+		return _rounded_positive(_compare_remaining.bind(limit))
+
+	func project(single_precision := false) -> float:
+		var sign_value := _radical_sign(p, k, rad)
+		if sign_value == 0:
+			return 0.0
+		if sign_value < 0:
+			return -affine(Q.whole(0), Q.whole(-1)).project(single_precision)
+		return _rounded_positive(_compare_rational, single_precision)
+
+	# Adjacent ordered IEEE encodings enclose the result. Compare their exact
+	# midpoint for the final ties-to-even decision, including underflow to zero.
+	static func _rounded_positive(compare_sample: Callable, single_precision := false) -> float:
+		var lo := 0
+		var hi := 0x7f7fffff if single_precision else 0x7fefffffffffffff
+		var bits := PackedByteArray()
+		bits.resize(8)
+		while hi - lo > 1:
+			var mid := lo + ((hi - lo) >> 1)
+			bits.encode_s64(0, mid)
+			var sample := bits.decode_float(0) if single_precision else bits.decode_double(0)
+			var order: int = compare_sample.call(Q.scalar(sample))
+			if order == 0:
+				return sample
+			if order < 0:
+				hi = mid
+			else:
+				lo = mid
+		bits.encode_s64(0, lo)
+		var low := bits.decode_float(0) if single_precision else bits.decode_double(0)
+		bits.encode_s64(0, hi)
+		var high := bits.decode_float(0) if single_precision else bits.decode_double(0)
+		var midpoint := Q.scalar(low).add(Q.scalar(high)).mul(Q.scalar(0.5))
+		var side: int = compare_sample.call(midpoint)
+		return low if side < 0 or (side == 0 and lo % 2 == 0) else high

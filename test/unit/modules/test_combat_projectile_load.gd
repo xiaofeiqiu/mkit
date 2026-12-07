@@ -9,6 +9,7 @@ extends GutTest
 
 const ProjectileRoot = preload("res://addons/mkit/modules/combat/simulation/projectile_number.gd").Root
 const ORACLE := "res://test/oracles/projectile_equivalence.json"
+const ORACLE_BASELINE := "ee34764b2a55fd7f46ecbcc3a45d645b6444db2f"
 const ENEMIES := ["enemy"]
 
 var sim: Simulation
@@ -97,7 +98,6 @@ class Scenario:
 	var sequence := 0
 	var rng := RandomNumberGenerator.new()
 	var trace := PackedStringArray()
-	var inputs := PackedStringArray()
 	var counts := {}
 	var settle := false
 
@@ -126,7 +126,10 @@ static func _direction(rng: RandomNumberGenerator) -> Vector2:
 		2:
 			return Vector2(rng.randi_range(-4, 4), rng.randi_range(-4, 4))
 		_:
-			return Vector2.from_angle(rng.randf() * TAU)
+			# Split a single RNG word into exact, signed binary32 components.
+			# This fixture hashes float bits and cannot depend on native sin/cos.
+			var word := rng.randi()
+			return Vector2((word & 0xffff) - 32768, (word >> 16) - 32768)
 
 
 func _launch_random(state: Scenario) -> void:
@@ -161,7 +164,6 @@ func _launch_random(state: Scenario) -> void:
 	var lifetime: int = _pick(rng, [100, 3, 15, 25, rng.randi_range(1, 60)])
 	var factions := PackedStringArray(ENEMIES if rng.randf() < 0.85 else [])
 	state.sequence += 1
-	state.inputs.append(_encode([sim.clock.now_ms, state.sequence, origin, direction, speed, travel, lifetime, Array(factions)], {}))
 	var release := state.world.launch(state.sequence, state.origin, sim.clock.now_ms, origin, direction,
 		speed, travel, lifetime, factions)
 	if release.ok:
@@ -266,20 +268,13 @@ func _scenario_digest(scenario_seed: int) -> Dictionary:
 		else:
 			assert_eq(text.sha256_text(), digest, "seed %d differs across clock slicing" % scenario_seed)
 		after_each()
-	var result := {"seed": scenario_seed, "sha256": digest, "counts": reference.counts}
-	if not OS.get_environment("MKIT_PROJECTILE_DIAGNOSTIC").is_empty():
-		result.trace = Array(reference.trace)
-		result.inputs = Array(reference.inputs)
-	return result
+	return {"seed": scenario_seed, "sha256": digest, "counts": reference.counts}
 
 
 func test_s06_discrete_facts_match_unoptimized_oracle() -> void:
 	var rows := []
 	var totals := {}
-	var seeds: Array = range(1, 161)
-	if not OS.get_environment("MKIT_PROJECTILE_DIAGNOSTIC").is_empty():
-		seeds = [1, 2, 10, 12, 44, 82, 102, 156]
-	for scenario_seed: int in seeds:
+	for scenario_seed in range(1, 161):
 		var row := _scenario_digest(scenario_seed)
 		rows.append(row)
 		for reason: String in row.counts:
@@ -294,6 +289,7 @@ func test_s06_discrete_facts_match_unoptimized_oracle() -> void:
 		pass_test("recorded oracle to " + out)
 		return
 	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string(ORACLE))
+	assert_eq(fixture.recorded_by, ORACLE_BASELINE)
 	assert_eq(fixture.scenarios.size(), rows.size())
 	for i in mini(rows.size(), fixture.scenarios.size()):
 		var expected: Dictionary = fixture.scenarios[i]

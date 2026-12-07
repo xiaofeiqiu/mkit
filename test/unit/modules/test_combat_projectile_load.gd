@@ -97,6 +97,7 @@ class Scenario:
 	var sequence := 0
 	var rng := RandomNumberGenerator.new()
 	var trace := PackedStringArray()
+	var inputs := PackedStringArray()
 	var counts := {}
 	var settle := false
 
@@ -160,6 +161,7 @@ func _launch_random(state: Scenario) -> void:
 	var lifetime: int = _pick(rng, [100, 3, 15, 25, rng.randi_range(1, 60)])
 	var factions := PackedStringArray(ENEMIES if rng.randf() < 0.85 else [])
 	state.sequence += 1
+	state.inputs.append(_encode([sim.clock.now_ms, state.sequence, origin, direction, speed, travel, lifetime, Array(factions)], {}))
 	var release := state.world.launch(state.sequence, state.origin, sim.clock.now_ms, origin, direction,
 		speed, travel, lifetime, factions)
 	if release.ok:
@@ -264,13 +266,20 @@ func _scenario_digest(scenario_seed: int) -> Dictionary:
 		else:
 			assert_eq(text.sha256_text(), digest, "seed %d differs across clock slicing" % scenario_seed)
 		after_each()
-	return {"seed": scenario_seed, "sha256": digest, "counts": reference.counts}
+	var result := {"seed": scenario_seed, "sha256": digest, "counts": reference.counts}
+	if not OS.get_environment("MKIT_PROJECTILE_DIAGNOSTIC").is_empty():
+		result.trace = Array(reference.trace)
+		result.inputs = Array(reference.inputs)
+	return result
 
 
 func test_s06_discrete_facts_match_unoptimized_oracle() -> void:
 	var rows := []
 	var totals := {}
-	for scenario_seed in range(1, 161):
+	var seeds: Array = range(1, 161)
+	if not OS.get_environment("MKIT_PROJECTILE_DIAGNOSTIC").is_empty():
+		seeds = [1, 2, 10, 12, 44, 82, 102, 156]
+	for scenario_seed: int in seeds:
 		var row := _scenario_digest(scenario_seed)
 		rows.append(row)
 		for reason: String in row.counts:

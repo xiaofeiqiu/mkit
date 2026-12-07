@@ -86,6 +86,61 @@ jobs:
         if: steps.scope.outputs.docs_only != 'true'
         run: test "$(godot --version)" = "4.7.dev5.official.a8643700c"
 
+      - name: Diagnose S06 oracle on identical Linux inputs
+        if: github.event_name == 'pull_request' && github.head_ref == 'codex/ws1-m02-s09-spatial-performance'
+        shell: bash
+        run: |
+          set -euo pipefail
+          base=ee34764b2a55fd7f46ecbcc3a45d645b6444db2f
+          git fetch --no-tags --depth=1 origin "$base"
+          work="$(mktemp -d)"
+          mkdir -p "$work/base"
+          git archive "$base" | tar -x -C "$work/base"
+          probe=test/unit/modules/test_combat_projectile_load.gd
+          sed '/# Load reference/,$d' "$probe" > "$work/probe.gd"
+          cp "$work/probe.gd" "$work/base/$probe"
+          for variant in baseline candidate; do
+            if [[ "$variant" == baseline ]]; then
+              project="$work/base"
+            else
+              project="$GITHUB_WORKSPACE"
+            fi
+            (
+              cd "$project"
+              godot --headless --import > "$work/$variant-import.log" 2>&1
+              MKIT_PROJECTILE_DIAGNOSTIC=1 MKIT_PROJECTILE_ORACLE_OUT="$work/$variant.json" \
+                GODOT_BIN=godot tools/godot_sandbox.sh --headless -s addons/gut/gut_cmdln.gd \
+                -gtest=res://"$probe" -gunit_test_name=discrete_facts -gexit > "$work/$variant.log" 2>&1
+            ) || { tail -100 "$work/$variant-import.log" "$work/$variant.log"; exit 1; }
+          done
+          python3 - "$work" <<'PYTHON'
+          import json
+          import sys
+          from pathlib import Path
+          from itertools import zip_longest
+          root = Path(sys.argv[1])
+          baseline = json.loads((root / "baseline.json").read_text())["scenarios"]
+          candidate = json.loads((root / "candidate.json").read_text())["scenarios"]
+          golden = {row["seed"]: row["sha256"] for row in json.loads(
+              Path("test/oracles/projectile_equivalence.json").read_text())["scenarios"]}
+          for left, right in zip(baseline, candidate, strict=True):
+              seed = left["seed"]
+              assert seed == right["seed"]
+              print("S06_DIAGNOSTIC", seed, "input_equal", left["inputs"] == right["inputs"],
+                    "trace_equal", left["trace"] == right["trace"],
+                    "baseline_matches_mac", left["sha256"] == golden[seed])
+              for name in ("inputs", "trace"):
+                  for a, b in zip_longest(left[name], right[name]):
+                      if a != b:
+                          print("S06_FIRST_DIFFERENCE", seed, name, "baseline", a, "candidate", b)
+                          break
+              if seed == 2:
+                  for item in left["inputs"][:12]:
+                      print("S06_LINUX_BASELINE_INPUT", item)
+                  if left["trace"]:
+                      print("S06_LINUX_BASELINE_TICK", left["trace"][0][:6000])
+          PYTHON
+
       - name: Full framework checks
         if: steps.scope.outputs.docs_only != 'true'
         run: make check GODOT=godot

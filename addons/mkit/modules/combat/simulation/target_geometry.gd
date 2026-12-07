@@ -2,6 +2,27 @@ extends RefCounted
 
 const Integer = preload("motion_integer.gd").Integer
 
+# Positions in Vector2 are binary32 on the locked engine. Differences and
+# squared distances computed in binary64 cannot underflow or overflow here.
+static func distance_estimate(origin: Vector2, to: Vector2) -> float:
+	var x := float(to.x) - origin.x
+	var y := float(to.y) - origin.y
+	return x * x + y * y
+
+
+# Accept a separation only beyond the rounding error of the two component
+# subtractions, squares and sum, or the radius addition and square. The
+# absolute term also sends near-underflow radius squares to the exact path.
+static func certified_squared_order(left: float, right: float) -> int:
+	if not is_finite(left) or not is_finite(right):
+		return 0
+	var difference := left - right
+	var error := maxf(left, right) * 3.552713678800501e-15 + 1.0e-300
+	if absf(difference) <= error:
+		return 0
+	return -1 if difference < 0.0 else 1
+
+
 # Both coordinates start in units of 2^-149. Factor out common trailing bits
 # before multiplying. The cone comparison is invariant under that scaling.
 class Components:
@@ -32,10 +53,12 @@ class Components:
 
 
 class Radius:
+	var magnitude: float
 	var significand: Integer
 	var exponent: int
 
 	func _init(value: float) -> void:
+		magnitude = value
 		var bits := PackedFloat64Array([value]).to_byte_array().decode_u64(0)
 		var biased := (bits >> 52) & 2047
 		var fraction := bits & ((1 << 52) - 1)

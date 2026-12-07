@@ -161,15 +161,69 @@ static func _coordinate(start: Integer, delta: Integer, contact: Contact, axis: 
 	return rounded
 
 
+# Enclose the exact sweep and any rounded endpoint of an exact contact.
+# The pad covers the nearest binary32, directional face rounding and the
+# final map correction, including near zero. It also covers binary64 error.
+static func _swept_bounds(start: Vector2, movement: Vector2, extent: Vector2) -> PackedFloat64Array:
+	const ROUNDING_PAD := 9.5367431640625e-7 # 2^-20
+	const SUBNORMAL_PAD := 1.0e-42
+	var end_x := float(start.x) + movement.x
+	var end_y := float(start.y) + movement.y
+	var pad_x := (absf(start.x) + absf(movement.x) + extent.x) * ROUNDING_PAD + SUBNORMAL_PAD
+	var pad_y := (absf(start.y) + absf(movement.y) + extent.y) * ROUNDING_PAD + SUBNORMAL_PAD
+	return PackedFloat64Array([
+		minf(start.x, end_x) - extent.x - pad_x,
+		minf(start.y, end_y) - extent.y - pad_y,
+		maxf(start.x, end_x) + extent.x + pad_x,
+		maxf(start.y, end_y) + extent.y + pad_y,
+	])
+
+
+# Exact platform inputs are binary32. For summed far faces allow more than
+# the binary64 addition and margin rounding error. Near faces need no sum.
+static func _far_face_error(origin: float, size: float) -> float:
+	return (absf(origin) + size) * 3.552713678800501e-15 # 2^-48
+
+
+static func _strictly_inside(bounds: Rect2, sweep: PackedFloat64Array) -> bool:
+	var right := float(bounds.position.x) + bounds.size.x
+	var bottom := float(bounds.position.y) + bounds.size.y
+	return (sweep[0] > bounds.position.x and sweep[1] > bounds.position.y
+		and sweep[2] < right - _far_face_error(bounds.position.x, bounds.size.x)
+		and sweep[3] < bottom - _far_face_error(bounds.position.y, bounds.size.y))
+
+
+static func _may_reach(rect: Rect2, sweep: PackedFloat64Array) -> bool:
+	if sweep[2] < rect.position.x or sweep[3] < rect.position.y:
+		return false
+	var right := float(rect.position.x) + rect.size.x
+	if sweep[0] > right + _far_face_error(rect.position.x, rect.size.x):
+		return false
+	var bottom := float(rect.position.y) + rect.size.y
+	return sweep[1] <= bottom + _far_face_error(rect.position.y, rect.size.y)
+
+
 static func resolve(bounds: Rect2, obstacles: Array, start: Vector2, movement: Vector2, extent: Vector2) -> Dictionary:
-	if not movement.is_finite() or not is_finite(movement.length()) or not (start + movement).is_finite():
+	# This native binary32 vector sum stores the exact endpoint rounded once.
+	var endpoint := start + movement
+	if not movement.is_finite() or not is_finite(movement.length()) or not endpoint.is_finite():
 		return {}
+	var sweep := _swept_bounds(start, movement, extent)
+	var nearby: Array[Dictionary] = []
+	for obstacle: Dictionary in obstacles:
+		if _may_reach(obstacle.rect, sweep):
+			nearby.append(obstacle)
+	if nearby.is_empty() and _strictly_inside(bounds, sweep):
+		# The exact solver represents a zero component as positive zero.
+		endpoint = Vector2(endpoint.x if endpoint.x != 0.0 else 0.0, endpoint.y if endpoint.y != 0.0 else 0.0)
+		return {"position": endpoint, "blocked": false,
+			"fraction": {"numerator": PackedByteArray([1]), "denominator": PackedByteArray([1])}}
 	var origin := _components(start)
 	var delta := _components(movement)
 	var half := _components(extent)
 	var map := _faces(bounds, origin, half, true)
 	var solids: Dictionary[String, Array] = {}
-	for obstacle: Dictionary in obstacles:
+	for obstacle: Dictionary in nearby:
 		solids[obstacle.id] = _faces(obstacle.rect, origin, half, false)
 	var contact := _sweep(map, solids, delta)
 	var stored := Vector2.ZERO

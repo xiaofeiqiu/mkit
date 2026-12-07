@@ -7,6 +7,7 @@ const _MotionSweep = preload("motion_sweep.gd")
 const _TargetGeometry = preload("target_geometry.gd")
 
 const _Segment = preload("projectile_segment.gd")
+const _Number = preload("projectile_number.gd")
 const _Rational = preload("projectile_number.gd").Q
 const _Root = preload("projectile_number.gd").Root
 
@@ -42,7 +43,12 @@ class InFlight:
 	var vy: float
 	var elapsed := 0
 	var distance: float
+	# Exact squared speed per millisecond, (vx^2 + vy^2) / 10^6.
+	var speed2: _Rational
+	var range_value: _Rational
+	var approximate_speed: float
 	var deadline: int
+	# Built on demand for the current segment only when exact work is needed.
 	var segment: _Segment
 	var moving := false
 
@@ -55,14 +61,23 @@ class Entry:
 
 class TargetMatch:
 	var entry: Entry
+	var estimated_distance: float
 	var distance_squared: _TargetGeometry.Integer
 
-	func _init(actor_entry: Entry, distance: _TargetGeometry.Integer) -> void:
+	func _init(actor_entry: Entry, estimate: float, exact_distance: _TargetGeometry.Integer) -> void:
 		entry = actor_entry
-		distance_squared = distance
+		estimated_distance = estimate
+		distance_squared = exact_distance
 
-	func _precedes(other: TargetMatch) -> bool:
-		var order := distance_squared.compare(other.distance_squared)
+	func _exact_distance(negative_x: _TargetGeometry.Integer, negative_y: _TargetGeometry.Integer) -> _TargetGeometry.Integer:
+		if distance_squared == null:
+			distance_squared = _TargetGeometry.Components.difference(entry.geometry.position, negative_x, negative_y).distance_squared()
+		return distance_squared
+
+	func _precedes(other: TargetMatch, negative_x: _TargetGeometry.Integer, negative_y: _TargetGeometry.Integer) -> bool:
+		var order := _TargetGeometry.certified_squared_order(estimated_distance, other.estimated_distance)
+		if order == 0:
+			order = _exact_distance(negative_x, negative_y).compare(other._exact_distance(negative_x, negative_y))
 		return order < 0 if order != 0 else entry.ordinal < other.entry.ordinal
 
 class Subscription:
@@ -466,15 +481,25 @@ func _query_targets(source: Member, allowed_factions: PackedStringArray,
 		var entry := record.entries[member]
 		if member == source or not factions.has(entry.geometry.faction) or not record._eligible(entry):
 			continue
-		var offset := _TargetGeometry.Components.difference(entry.geometry.position, negative_x, negative_y)
-		var distance := offset.distance_squared()
+		var estimate := _TargetGeometry.distance_estimate(center, entry.geometry.position)
 		var hurt_radius: float = entry.geometry.hurt_radius if radial_mode == RadialMode.HURT_CIRCLE else 0.0
-		if radius != null and not radius.contains(distance, hurt_radius):
+		var order := -1
+		if radius != null:
+			var limit := radius.magnitude + hurt_radius
+			order = _TargetGeometry.certified_squared_order(estimate, limit * limit)
+		if order > 0:
 			continue
-		if cone != null and not cone.contains(offset):
-			continue
-		matches.append(TargetMatch.new(entry, distance))
-	matches.sort_custom(func(a: TargetMatch, b: TargetMatch) -> bool: return a._precedes(b))
+		var distance: _TargetGeometry.Integer
+		if order == 0 or cone != null:
+			var offset := _TargetGeometry.Components.difference(entry.geometry.position, negative_x, negative_y)
+			if order == 0:
+				distance = offset.distance_squared()
+				if not radius.contains(distance, hurt_radius):
+					continue
+			if cone != null and not cone.contains(offset):
+				continue
+		matches.append(TargetMatch.new(entry, estimate, distance))
+	matches.sort_custom(func(a: TargetMatch, b: TargetMatch) -> bool: return a._precedes(b, negative_x, negative_y))
 	for match_row: TargetMatch in matches:
 		ids.append(match_row.entry.geometry.actor_id)
 	return {"actor_ids": ids}
@@ -688,6 +713,11 @@ func launch(sequence: int, source: Member, at_ms: int, origin: Vector2, directio
 		return _reject_launch("invalid_parameters")
 	data.source = source
 	data.distance = travel_range
+	data.range_value = _Rational.scalar(travel_range)
+	data.approximate_speed = sqrt(data.vx * data.vx + data.vy * data.vy) / 1000.0
+	var exact_x := _Rational.scalar(data.vx)
+	var exact_y := _Rational.scalar(data.vy)
+	data.speed2 = exact_x.mul(exact_x).add(exact_y.mul(exact_y)).div(_Rational.whole(1000000))
 	data.deadline = at_ms + lifetime_ms
 	var flight := Flight.new()
 	flight._state = {"sequence": sequence, "source_id": record.entries[source].geometry.actor_id,
@@ -722,38 +752,62 @@ func _prepare_flights(record: Record, trajectories: Dictionary) -> void:
 	record.draining = true
 	record.index = 0
 	record.events.clear()
+	# No owner code runs while the segment is prepared, so per-member target
+	# qualification is the same for every flight. Keep registration order.
+	var targets: Array[Entry] = []
+	var rows: Array[Dictionary] = []
+	for member in record.entries:
+		var entry := record.entries[member]
+		if entry.registered_ms <= a and record._eligible(entry):
+			targets.append(entry)
+			rows.append(trajectories.get(member, {}))
 	for flight: Flight in record.flights:
 		var data := record.flights[flight]
 		var state := flight._state
 		data.moving = a >= int(state.at_ms)
-		var segment := _Segment.new(state.origin, data.vx, data.vy, data.elapsed, record.period)
-		data.segment = segment
+		data.segment = null
 		if data.deadline <= b:
-			segment.offer(_Root.rational(_Rational.whole(data.deadline - a).div(_Rational.whole(record.period))), "lifetime")
+			_segment(record, flight).offer(_Root.rational(_Rational.whole(data.deadline - a).div(_Rational.whole(record.period))), "lifetime")
 		if data.moving:
-			segment.cutoff(data.distance, data.elapsed, record.period)
-			segment.solids(record.bounds)
+			# The float sweep only skips exact tests that cannot offer an event.
+			var sweep := _Segment.Sweep.new(state.origin, data.vx, data.vy, data.elapsed, record.period)
+			if not sweep.short_of(data.distance):
+				_segment(record, flight).cutoff(data.distance, data.elapsed, record.period)
+			if not sweep.inside(record.bounds):
+				_segment(record, flight).solids(record.bounds)
 			for wall: Dictionary in record.obstacles:
-				segment.solids(wall.rect, wall.id)
-			for member in record.entries:
-				var entry := record.entries[member]
-				if (member == data.source or entry.registered_ms > a or not record._eligible(entry)
-						or not data.factions.has(entry.geometry.faction)):
+				if sweep.reaches_rect(wall.rect):
+					_segment(record, flight).solids(wall.rect, wall.id)
+			for i in targets.size():
+				var entry := targets[i]
+				var member := record.by_actor[entry.actor]
+				if member == data.source or not data.factions.has(entry.geometry.faction):
 					continue
-				var row: Dictionary = trajectories.get(member, {})
+				var row := rows[i]
+				var start: Vector2 = row.get("start", entry.geometry.position)
+				if not sweep.reaches_span(start, entry.geometry.position, entry.geometry.hurt_radius):
+					continue
 				var fraction := _Rational.whole(0)
 				if not row.is_empty():
 					fraction = _Rational.new(_Rational.magnitude(row.fraction.numerator), _Rational.magnitude(row.fraction.denominator))
-				segment.target(member, entry.ordinal, row.get("start", entry.geometry.position),
+				_segment(record, flight).target(member, entry.ordinal, start,
 					entry.geometry.position, fraction, entry.geometry.hurt_radius)
-		for event in segment.events:
-			event.flight = flight
-			record.events.append(event)
-		segment.events.clear()
+		if data.segment != null:
+			for event in data.segment.events:
+				event.flight = flight
+				record.events.append(event)
+			data.segment.events.clear()
 	# Segment geometry is fixed. A latched registration can lose qualification,
 	# but a new registration cannot acquire its trajectory. Scanning this sorted
 	# list once therefore preserves the exact global cursor across settlements.
 	record.events.sort_custom(_earlier_event)
+
+
+func _segment(record: Record, flight: Flight) -> _Segment:
+	var data := record.flights[flight]
+	if data.segment == null:
+		data.segment = _Segment.new(flight._state.origin, data.vx, data.vy, data.elapsed, record.period)
+	return data.segment
 
 
 static func _earlier_event(lhs: Dictionary, rhs: Dictionary) -> bool:
@@ -774,18 +828,45 @@ static func _earlier_event(lhs: Dictionary, rhs: Dictionary) -> bool:
 	return lhs.get("ordinal", 0) < rhs.get("ordinal", 0)
 
 
-func _progress(record: Record, flight: Flight, u: _Root) -> void:
+# Without u, progress to the segment end. Remaining range is the rounded
+# distance - |v| * ms / 1000 at the exact elapsed millisecond ms of u.
+func _progress(record: Record, flight: Flight, u: _Root = null) -> void:
 	var state := flight._state
 	var data := record.flights[flight]
 	state.last_step_ms = record._now()
 	state.remaining_lifetime_ms = maxi(0, data.deadline - record._now())
-	if data.moving:
-		state.position = data.segment.path.position(u)
-		var steps := _Rational.whole(data.elapsed).div(_Rational.whole(record.period))
-		var path := data.segment.path
-		var length2 := path.x.slope.mul(path.x.slope).add(path.y.slope.mul(path.y.slope))
-		var travel2 := u.affine(steps, _Rational.whole(1)).squared().affine(_Rational.whole(0), length2)
-		state.remaining_range = travel2.remaining(_Rational.scalar(data.distance))
+	if not data.moving:
+		return
+	if u == null:
+		var finish := data.elapsed + record.period
+		var ms := _Rational.whole(finish)
+		var travel2 := _Root.rational(data.speed2.mul(ms.mul(ms)))
+		state.position = _end_position(record, flight, finish)
+		# The estimate only selects a rounding cell. Its midpoints are still
+		# checked with the exact squared distance before accepting the result.
+		state.remaining_range = travel2.remaining(data.range_value, data.distance - data.approximate_speed * finish)
+	else:
+		var ms := u.affine(_Rational.whole(data.elapsed), _Rational.whole(record.period))
+		var travel2 := ms.squared().affine(_Rational.whole(0), data.speed2)
+		state.position = _segment(record, flight).path.position(u)
+		state.remaining_range = travel2.remaining(data.range_value)
+
+
+# Each coordinate is origin + v * ms / 1000, evaluated in binary64 within
+# 3 * 2^-53 * (|origin| + |offset|). Only an uncertain rounding uses exact work.
+func _end_position(record: Record, flight: Flight, finish: int) -> Vector2:
+	var data := record.flights[flight]
+	var origin: Vector2 = flight._state.origin
+	var position := Vector2.ZERO
+	for axis in 2:
+		var offset := (data.vx if axis == 0 else data.vy) * finish / 1000.0
+		var value := _Number.certified_single(origin[axis] + offset,
+			(absf(origin[axis]) + absf(offset)) * _Segment.Sweep.RELATIVE + _Segment.Sweep.ABSOLUTE)
+		if is_nan(value):
+			var segment := _segment(record, flight)
+			return segment.path.position(segment.one)
+		position[axis] = value
+	return position
 
 
 func _finish(record: Record, flight: Flight, reason: String, u: _Root = null, extra := {}) -> Dictionary:
@@ -847,7 +928,7 @@ func next_projectile_contact() -> Dictionary:
 		return result
 	for flight in record.flights:
 		var data := record.flights[flight]
-		_progress(record, flight, data.segment.one)
+		_progress(record, flight)
 		if data.moving:
 			data.elapsed += record.period
 		data.segment = null

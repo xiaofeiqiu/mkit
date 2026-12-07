@@ -26,6 +26,82 @@ class Path:
 	func position(u: Root) -> Vector2:
 		return Vector2(u.affine(x.intercept, x.slope).project(true), u.affine(y.intercept, y.slope).project(true))
 
+# Conservative binary64 enclosure of one segment, used only to skip exact work
+# that provably cannot offer an event. Every rejection must hold for the exact
+# point origin + velocity * ms / 1000 at each ms in [elapsed, elapsed + period].
+# A skipped test never changes a fact. Doubt, overflow and underflow keep the
+# exact test.
+class Sweep:
+	# 2^-40 absorbs every rounding below by a factor of at least 2^8. 2^-1000
+	# covers subnormal results, which have absolute rather than relative error.
+	const RELATIVE := 9.094947017729282e-13
+	const ABSOLUTE := 9.332636185032189e-302
+	const LIMIT := 1e250
+
+	var valid := false
+	var low := PackedFloat64Array([0.0, 0.0])
+	var high := PackedFloat64Array([0.0, 0.0])
+	var slack := 0.0
+	var travel := INF
+
+	func _init(origin: Vector2, vx: float, vy: float, elapsed: int, period: int) -> void:
+		var finish := elapsed + period
+		var magnitude := 0.0
+		for axis in 2:
+			var velocity := vx if axis == 0 else vy
+			# Each endpoint is within 3 * 2^-53 * (|origin| + |offset|) of exact.
+			var first := velocity * elapsed / 1000.0
+			var last := velocity * finish / 1000.0
+			var start := origin[axis] + first
+			var end := origin[axis] + last
+			low[axis] = minf(start, end)
+			high[axis] = maxf(start, end)
+			magnitude = maxf(magnitude, absf(origin[axis]) + maxf(absf(first), absf(last)))
+		var speed2 := vx * vx + vy * vy
+		valid = is_finite(magnitude) and magnitude < LIMIT and finish < (1 << 52)
+		slack = magnitude * RELATIVE + ABSOLUTE
+		# The travelled length is within 5 * 2^-53 relative error unless the
+		# squared speed leaves the normal range.
+		if valid and speed2 > 1e-250 and speed2 < LIMIT:
+			travel = sqrt(speed2) * finish / 1000.0
+
+	func _tolerance(a: float, b: float, pad: float) -> float:
+		return slack + (absf(a) + absf(b) + pad) * RELATIVE + ABSOLUTE
+
+	## Exact travel at the segment end is certainly below distance.
+	func short_of(distance: float) -> bool:
+		return valid and is_finite(travel) and travel * (1.0 + RELATIVE) < distance
+
+	## Both endpoints, hence the whole segment, are strictly inside rect.
+	func inside(rect: Rect2) -> bool:
+		if not valid:
+			return false
+		for axis in 2:
+			var lo: float = rect.position[axis]
+			var hi: float = lo + rect.size[axis]
+			var tolerance := _tolerance(lo, hi, 0.0)
+			if low[axis] <= lo + tolerance or high[axis] >= hi - tolerance:
+				return false
+		return true
+
+	## The segment may touch the closed rect. Its far faces are summed in binary64.
+	func reaches_rect(rect: Rect2) -> bool:
+		return _reaches(rect.position.x, rect.position.y, rect.position.x + rect.size.x,
+			rect.position.y + rect.size.y, 0.0)
+
+	## The segment may come within pad of the closed box spanned by two points.
+	func reaches_span(a: Vector2, b: Vector2, pad: float) -> bool:
+		return _reaches(minf(a.x, b.x), minf(a.y, b.y), maxf(a.x, b.x), maxf(a.y, b.y), pad)
+
+	func _reaches(lo_x: float, lo_y: float, hi_x: float, hi_y: float, pad: float) -> bool:
+		if not valid or not is_finite(pad) or absf(pad) >= LIMIT:
+			return true
+		var tolerance := _tolerance(lo_x, hi_x, pad)
+		if low[0] > hi_x + pad + tolerance or high[0] < lo_x - pad - tolerance:
+			return false
+		tolerance = _tolerance(lo_y, hi_y, pad)
+		return low[1] <= hi_y + pad + tolerance and high[1] >= lo_y - pad - tolerance
+
 var path: Path
 var zero := Root.rational(Q.whole(0))
 var one := Root.rational(Q.whole(1))

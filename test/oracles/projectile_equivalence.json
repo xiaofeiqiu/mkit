@@ -1,0 +1,1631 @@
+{
+	"version": 1,
+	"recorded_by": "ee34764b2a55fd7f46ecbcc3a45d645b6444db2f (unoptimized S06 scan)",
+	"scenarios": [
+		{
+			"seed": 1,
+			"sha256": "118f816bc99ff131b656c71930d781cbad925c40cb36505338c05231a9890187",
+			"counts": {
+				"boundary": 3,
+				"lifetime": 9,
+				"range": 7
+			}
+		},
+		{
+			"seed": 2,
+			"sha256": "ffca5dd702569ffe223ed8d45f930aa50b77faf1958a139dceb8d1938b26a7a3",
+			"counts": {
+				"boundary": 1,
+				"lifetime": 3,
+				"range": 1
+			}
+		},
+		{
+			"seed": 3,
+			"sha256": "ce31c8b1e78789539b9d73b5c8387acca449a7f08aea037996b0ba7777a3d092",
+			"counts": {
+				"target": 4,
+				"range": 8,
+				"lifetime": 2,
+				"obstacle": 1,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 4,
+			"sha256": "6347977660b1c146a22b05b777e1d50c4044c70ced4be4ae840c93af2e51452d",
+			"counts": {
+				"lifetime": 9,
+				"range": 9,
+				"target": 2,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 5,
+			"sha256": "4449e39aedf5ec6e6a1bd70f3b0cc9e4bd4f50862aa3f6dfbb9970a1725ed8c5",
+			"counts": {
+				"lifetime": 5,
+				"boundary": 4,
+				"target": 5,
+				"range": 5
+			}
+		},
+		{
+			"seed": 6,
+			"sha256": "735818846953ae2f227f9eac0616a094e1c07298d636463a98d88c5cb336d36d",
+			"counts": {
+				"target": 3,
+				"range": 4,
+				"lifetime": 5,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 7,
+			"sha256": "342685798cd64c20b2cdbc4f9e109e131c7cb6fa369936ce525ff5c6e74bbf9a",
+			"counts": {
+				"obstacle": 2,
+				"range": 3,
+				"lifetime": 2,
+				"boundary": 1,
+				"target": 1
+			}
+		},
+		{
+			"seed": 8,
+			"sha256": "6e8cde1bdcc0b4dffff38fe3c8ec2341e4dbb9c1192b05af12e04c608c893d46",
+			"counts": {
+				"range": 4,
+				"lifetime": 4,
+				"target": 4,
+				"obstacle": 3
+			}
+		},
+		{
+			"seed": 9,
+			"sha256": "99a4b4f956ff3f6535cafc4f37d37be4ecb618d43a02067fc848a3bd99909537",
+			"counts": {
+				"obstacle": 4,
+				"target": 1,
+				"lifetime": 6,
+				"range": 6,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 10,
+			"sha256": "6f85d6f1f0bd193243bc81cb49ac731d2c9a00d0319b51430c57dfb2eb1a80f8",
+			"counts": {
+				"boundary": 3,
+				"target": 1,
+				"obstacle": 1,
+				"range": 6,
+				"lifetime": 4
+			}
+		},
+		{
+			"seed": 11,
+			"sha256": "03a2e635d21ee8e1aa01a0f347103e199518e9fc75890b6332959fda65aaf611",
+			"counts": {
+				"obstacle": 1,
+				"lifetime": 5,
+				"target": 2,
+				"range": 4
+			}
+		},
+		{
+			"seed": 12,
+			"sha256": "c347134679ddf78b7cc2928c9ad6116de71372b6857582e15352cf3e81a87ef0",
+			"counts": {
+				"target": 2,
+				"range": 2,
+				"lifetime": 8,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 13,
+			"sha256": "7ceb597bcf62272f2e9419d99130a23f238fa93fbe17ef192717679e2b7ae4a5",
+			"counts": {
+				"target": 4,
+				"range": 4,
+				"lifetime": 3,
+				"boundary": 4
+			}
+		},
+		{
+			"seed": 14,
+			"sha256": "f16bf496fa80c8ce667a91cc17d0b348cbee77baaf000074c05f44e45f840d2e",
+			"counts": {
+				"lifetime": 2,
+				"range": 7,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 15,
+			"sha256": "6c6838d620b6ddc1b370c28aec8acda9cfdb9b60e102b43e853b6adce6aacc13",
+			"counts": {
+				"target": 7,
+				"lifetime": 4,
+				"range": 3,
+				"boundary": 4,
+				"obstacle": 2
+			}
+		},
+		{
+			"seed": 16,
+			"sha256": "a468fac8e6eb24c7bcb663a810fcef80d667ccfde82e2fbfac2a4d3e3fce034f",
+			"counts": {
+				"target": 3,
+				"range": 4,
+				"lifetime": 4,
+				"boundary": 2,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 17,
+			"sha256": "5d34707dbd4b867aa19e45a6e2dd8d6fe7aae092aaa2cc95a7594b06da3299bb",
+			"counts": {
+				"range": 2,
+				"boundary": 2,
+				"lifetime": 2
+			}
+		},
+		{
+			"seed": 18,
+			"sha256": "3b9153a57f836c5b3f192b5d894e858db580734e42c3b00b5e918819c1de8b69",
+			"counts": {
+				"target": 2,
+				"range": 8,
+				"lifetime": 3,
+				"obstacle": 1,
+				"boundary": 4
+			}
+		},
+		{
+			"seed": 19,
+			"sha256": "1120dfa93d04bafb7350c58b564896a11638989a3e4c91505a636dc480980878",
+			"counts": {
+				"obstacle": 1,
+				"range": 7,
+				"lifetime": 9,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 20,
+			"sha256": "59cd76e49edfca59aefca8417c50090848dc6aec2e8d5996ec39e34ab0754511",
+			"counts": {
+				"lifetime": 5,
+				"range": 4,
+				"obstacle": 2,
+				"target": 1
+			}
+		},
+		{
+			"seed": 21,
+			"sha256": "1455c2cb8927dcfd30c4b4d49fd6da3fc1a1ebdaa112519267444046297ed52b",
+			"counts": {
+				"boundary": 1,
+				"lifetime": 3,
+				"range": 7,
+				"obstacle": 2,
+				"target": 1
+			}
+		},
+		{
+			"seed": 22,
+			"sha256": "cefdcd754ee265084e50230b8c1418196fd89b37a918fa314d3a4a635280e796",
+			"counts": {
+				"obstacle": 1,
+				"lifetime": 3,
+				"range": 5,
+				"target": 2,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 23,
+			"sha256": "977ba1baca989137a86e040d5b9034ff391ffc9f8765cf1684df974de0ad1808",
+			"counts": {
+				"target": 5,
+				"lifetime": 2,
+				"boundary": 1,
+				"range": 2
+			}
+		},
+		{
+			"seed": 24,
+			"sha256": "f0fbde7140956e9cbb40a16b9ed7a318b9655ecd9ad59c86aa95ff856f129d54",
+			"counts": {
+				"range": 2,
+				"lifetime": 2
+			}
+		},
+		{
+			"seed": 25,
+			"sha256": "66e126256feb8a6111bd179e1e0f758ef9c07be890166f151a4e8b5fe5704e18",
+			"counts": {
+				"lifetime": 6,
+				"boundary": 2,
+				"range": 2
+			}
+		},
+		{
+			"seed": 26,
+			"sha256": "62ee97993908266c24dea381cf65327100ed86ccef06df12935dc2f8d2ef401f",
+			"counts": {
+				"obstacle": 2,
+				"boundary": 2,
+				"lifetime": 6,
+				"range": 2,
+				"target": 1
+			}
+		},
+		{
+			"seed": 27,
+			"sha256": "aad31466e02d9906ea9b5ddabfcc3ee1f68c929db2ef9346e3a680f9fb5639db",
+			"counts": {
+				"target": 3,
+				"boundary": 3,
+				"lifetime": 5,
+				"range": 8
+			}
+		},
+		{
+			"seed": 28,
+			"sha256": "5bd656fe872275d75acbe29a08621a0011de7d7097bb5352fb41e715daf2fbd9",
+			"counts": {
+				"boundary": 3,
+				"range": 7,
+				"lifetime": 1
+			}
+		},
+		{
+			"seed": 29,
+			"sha256": "8ba3b33f534785cd702225c7d796f4fc83860c971681845990e5eef3f223240a",
+			"counts": {
+				"lifetime": 7,
+				"boundary": 1,
+				"target": 3,
+				"range": 4,
+				"obstacle": 5
+			}
+		},
+		{
+			"seed": 30,
+			"sha256": "a100a968c02e2e27ac88d6f24d0db4e3945c0259f0f098de2c59246a77e623d5",
+			"counts": {
+				"range": 6,
+				"lifetime": 6,
+				"boundary": 1,
+				"target": 1
+			}
+		},
+		{
+			"seed": 31,
+			"sha256": "85a3542a52c1d0e21dc369a323073f6efbe6abf369b05297afe21ac6282eece0",
+			"counts": {
+				"obstacle": 4,
+				"lifetime": 4,
+				"range": 7,
+				"target": 2,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 32,
+			"sha256": "adab28fde7009156ab7bdae499e3b5311b7de325ce8c693b573233bcc8d0be25",
+			"counts": {
+				"lifetime": 6,
+				"range": 4,
+				"boundary": 1,
+				"target": 2
+			}
+		},
+		{
+			"seed": 33,
+			"sha256": "d7a27b2c2639102f8b638813937e67c99f9c0f312d1426b37cc8f1fa84086943",
+			"counts": {
+				"range": 3,
+				"obstacle": 5,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 34,
+			"sha256": "8c483ae07b80f2b20d9b0813264cf06bae3dd90745b899f3fae5990e35cd585b",
+			"counts": {
+				"lifetime": 4,
+				"obstacle": 1,
+				"boundary": 1,
+				"target": 3,
+				"range": 4
+			}
+		},
+		{
+			"seed": 35,
+			"sha256": "e342457f518197102bd0952676685e83400a3652aa2ff18e279244cb728f1e03",
+			"counts": {
+				"boundary": 2,
+				"obstacle": 4,
+				"lifetime": 3,
+				"range": 5
+			}
+		},
+		{
+			"seed": 36,
+			"sha256": "42a7e69610164f0c9fc4335f29f8b3e599ea467ee2304ce3012b6ca1778ca96f",
+			"counts": {
+				"obstacle": 4,
+				"range": 5,
+				"lifetime": 5,
+				"target": 2,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 37,
+			"sha256": "30b6a730283b36fe804184223950dce83420fa263c9b0f63807dcca4868fc6f7",
+			"counts": {
+				"lifetime": 4,
+				"obstacle": 2,
+				"boundary": 1,
+				"target": 4,
+				"range": 1
+			}
+		},
+		{
+			"seed": 38,
+			"sha256": "9baf38ecbe0aa86abb8b10747f4606772e45b07d0e3db213b1a34ea2419e9bdb",
+			"counts": {
+				"obstacle": 2,
+				"range": 5,
+				"boundary": 3,
+				"lifetime": 4,
+				"target": 3
+			}
+		},
+		{
+			"seed": 39,
+			"sha256": "0a1ae4b38ad13613bfa06091eb0ef2fee6ae51e3e07144c0d2b7c230a016bd0a",
+			"counts": {
+				"lifetime": 3,
+				"boundary": 1,
+				"obstacle": 2,
+				"range": 1
+			}
+		},
+		{
+			"seed": 40,
+			"sha256": "5c15883350655ab9577f40a2d38dd5b81d3fcd7c0d20638d2d397397894e2d51",
+			"counts": {
+				"range": 7,
+				"lifetime": 4,
+				"obstacle": 1,
+				"boundary": 1,
+				"target": 1
+			}
+		},
+		{
+			"seed": 41,
+			"sha256": "c7af9a18f84b2e0478bb319de7a1a80b7deaed433cc0da245f161a3978aad197",
+			"counts": {
+				"lifetime": 4,
+				"obstacle": 2,
+				"range": 4,
+				"target": 2
+			}
+		},
+		{
+			"seed": 42,
+			"sha256": "b34af468995bfed7a177c040f7049cea0764317194becae004a741b6dc280b2a",
+			"counts": {
+				"target": 1,
+				"range": 10,
+				"lifetime": 1,
+				"boundary": 3,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 43,
+			"sha256": "325930ae8f1efd6f116514efca07f2acfbffb11f013f6d3c37893fa79296304e",
+			"counts": {
+				"target": 3,
+				"lifetime": 3,
+				"range": 4,
+				"boundary": 3
+			}
+		},
+		{
+			"seed": 44,
+			"sha256": "36514c7dc6f654a865d02d66c90e4eaf7e676291795917a95144ed1a49cafba4",
+			"counts": {
+				"target": 2,
+				"lifetime": 5,
+				"range": 5,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 45,
+			"sha256": "4bdaab99a877d8112ac36585e5a4c43ea083cb96b5f9bd778594391086acf5bd",
+			"counts": {
+				"boundary": 4,
+				"target": 2,
+				"range": 5,
+				"lifetime": 3
+			}
+		},
+		{
+			"seed": 46,
+			"sha256": "389872b3ce3d1f3fcdf1c5b274a26674cd63b9055c2cce3ee56548082e3274fa",
+			"counts": {
+				"range": 7,
+				"target": 3,
+				"lifetime": 6,
+				"obstacle": 2
+			}
+		},
+		{
+			"seed": 47,
+			"sha256": "fb544acfacd0f901392af9e91ebb03452ca1ac837c7c3a4ff597c7b0c6a5414c",
+			"counts": {
+				"lifetime": 2,
+				"range": 5,
+				"obstacle": 4,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 48,
+			"sha256": "f4e2effb8f7531011d5fed0a20afefa8935c90ddf1398498f7581def02bc15fd",
+			"counts": {
+				"lifetime": 4,
+				"range": 5,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 49,
+			"sha256": "7b267a1c563c187a5866e0be45e12b91212ffdfadc762d4c9b8c9448220ea85d",
+			"counts": {
+				"target": 3,
+				"lifetime": 7,
+				"range": 6,
+				"obstacle": 3
+			}
+		},
+		{
+			"seed": 50,
+			"sha256": "48a4d4cf498169497f2744fe85565c710bc0c9262323323324de997bb956444c",
+			"counts": {
+				"obstacle": 3,
+				"range": 6,
+				"lifetime": 4,
+				"boundary": 3,
+				"target": 1
+			}
+		},
+		{
+			"seed": 51,
+			"sha256": "2e03fb016723df70cd312bf2dcf4f0b671ebb9f765031c82e8ba5dd76ac0d147",
+			"counts": {
+				"range": 3,
+				"lifetime": 3,
+				"obstacle": 1,
+				"target": 2
+			}
+		},
+		{
+			"seed": 52,
+			"sha256": "6bccfe5e011247fc25d4d9d8b4086a7097f01a9ad0509fad68c2a62f63c00372",
+			"counts": {
+				"lifetime": 5,
+				"target": 1,
+				"range": 6,
+				"obstacle": 4,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 53,
+			"sha256": "a6432f3791fee86316cee1b365bf9fe36fd686b0a85ed9c4a38cb12573ff7394",
+			"counts": {
+				"lifetime": 3,
+				"range": 5,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 54,
+			"sha256": "267c0e8b48b5510c9236a6b4fcb23c9ff563465ae85c37c348d0145ba2ab2bfc",
+			"counts": {
+				"boundary": 4,
+				"lifetime": 2,
+				"range": 5,
+				"obstacle": 3,
+				"target": 2
+			}
+		},
+		{
+			"seed": 55,
+			"sha256": "3a165fca2f375f4df5d3592b7a57c9c9c26add40757c1d90c8ca84f26cbb6eb3",
+			"counts": {
+				"range": 4,
+				"boundary": 1,
+				"lifetime": 3
+			}
+		},
+		{
+			"seed": 56,
+			"sha256": "654c8888e3b63e3dc198a110e58cee9900268f19689bd1bc52f2ad0c0c74f9be",
+			"counts": {
+				"lifetime": 3,
+				"target": 3,
+				"range": 8,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 57,
+			"sha256": "6982f785cb46e656cb027149c25009e7247996f25297efe871ccb3051cb435d3",
+			"counts": {
+				"range": 4,
+				"lifetime": 1
+			}
+		},
+		{
+			"seed": 58,
+			"sha256": "97a2965626ecd43e53e4da326c0016af922b8b3d3c3c24f8cfcf9e0959601118",
+			"counts": {
+				"obstacle": 2,
+				"range": 5,
+				"boundary": 2,
+				"lifetime": 4,
+				"target": 2
+			}
+		},
+		{
+			"seed": 59,
+			"sha256": "e68ed23aa0a63eda1dfb8953bfc197fbb15d4760eb8c4b0b6b9cb1571f902020",
+			"counts": {
+				"target": 5,
+				"obstacle": 2,
+				"lifetime": 5,
+				"range": 1,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 60,
+			"sha256": "152a96c90070282851b547d6c2984082afb3ef2c27b2e03a742d7375c9b6be54",
+			"counts": {
+				"range": 7,
+				"lifetime": 4,
+				"obstacle": 1,
+				"target": 3
+			}
+		},
+		{
+			"seed": 61,
+			"sha256": "c21aa9845541e666012cff2339896b2c1f208e8e67f0624ba7de5a6e3e6b73ba",
+			"counts": {
+				"boundary": 1,
+				"obstacle": 3,
+				"target": 1,
+				"lifetime": 5,
+				"range": 2
+			}
+		},
+		{
+			"seed": 62,
+			"sha256": "279903ff5895766496d7f1a0c02ea874c33dae81bbcfcb795ddca6ce86902d3c",
+			"counts": {
+				"target": 6,
+				"lifetime": 4,
+				"range": 3,
+				"boundary": 2,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 63,
+			"sha256": "f184d5388f6103a7b7064f256eb15c6bff89a87da57348972fc41cd820ba2acc",
+			"counts": {
+				"target": 7,
+				"obstacle": 2,
+				"range": 5,
+				"boundary": 2,
+				"lifetime": 1
+			}
+		},
+		{
+			"seed": 64,
+			"sha256": "644577d2382fab2d523748039f539869da506db07b92d901fcfd0bf26c0144d9",
+			"counts": {
+				"range": 8,
+				"target": 2,
+				"boundary": 2,
+				"lifetime": 3
+			}
+		},
+		{
+			"seed": 65,
+			"sha256": "afa6bf99f3b2a26f2b5157ecfdd407504786a4f04c4c2ec72380b61a29352f45",
+			"counts": {
+				"lifetime": 4,
+				"range": 5,
+				"obstacle": 4,
+				"boundary": 1,
+				"target": 1
+			}
+		},
+		{
+			"seed": 66,
+			"sha256": "05abb0504ca3c71fa7841e06d6b8bc7c4a2e7ee42b22f84ceeec94f6d073db74",
+			"counts": {
+				"obstacle": 4,
+				"target": 2,
+				"lifetime": 5,
+				"boundary": 1,
+				"range": 3
+			}
+		},
+		{
+			"seed": 67,
+			"sha256": "f14122cd7bba3e6dd105254fb0d09195c3dac9e2ddc35a8abacfce6f86346a60",
+			"counts": {
+				"lifetime": 3,
+				"range": 3,
+				"obstacle": 2,
+				"boundary": 1,
+				"target": 1
+			}
+		},
+		{
+			"seed": 68,
+			"sha256": "fffc3d56fd773fd05f3f0954da9ed8d89a282c4782224331232c270daec41471",
+			"counts": {
+				"lifetime": 2,
+				"boundary": 4,
+				"range": 9
+			}
+		},
+		{
+			"seed": 69,
+			"sha256": "a4ca18237c2dbf1c6a05a741311edac6f1ceb6463398fd0b2ac6ec66db4db7d8",
+			"counts": {
+				"boundary": 3,
+				"obstacle": 3,
+				"range": 5,
+				"target": 1
+			}
+		},
+		{
+			"seed": 70,
+			"sha256": "f64ca0479241f4403a236ebc2aa6a8ddaececcad4c5be4c8399bdc2389ab1e07",
+			"counts": {
+				"range": 3,
+				"boundary": 3,
+				"lifetime": 3,
+				"target": 2
+			}
+		},
+		{
+			"seed": 71,
+			"sha256": "5d4e898f6112d87598fe127049df2b0682a9b74aa15a3b4d0fc36c4d7c9b0cc5",
+			"counts": {
+				"target": 3,
+				"lifetime": 5,
+				"boundary": 3,
+				"range": 1
+			}
+		},
+		{
+			"seed": 72,
+			"sha256": "a4050b38899571679d1643440c934edcd1b511a7127f8d3de1dfcc80945f87fb",
+			"counts": {
+				"lifetime": 6,
+				"range": 1,
+				"target": 1,
+				"boundary": 3
+			}
+		},
+		{
+			"seed": 73,
+			"sha256": "55f241909329e88bb487fbd370df6c397b25792a1428eb49fc258f2954c667cf",
+			"counts": {
+				"target": 2,
+				"obstacle": 4,
+				"range": 5,
+				"lifetime": 3,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 74,
+			"sha256": "493636266b7abf366cd6adb8444d1815fdb98736e10a8a3cb17c6ebb78142c2a",
+			"counts": {
+				"range": 6,
+				"lifetime": 3,
+				"target": 5,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 75,
+			"sha256": "21fd84ae753e698053807be2039aa9436f3ba7c6a8bcca4822c2d9df27bbbdcd",
+			"counts": {
+				"obstacle": 5,
+				"target": 2,
+				"lifetime": 4,
+				"boundary": 3,
+				"range": 5
+			}
+		},
+		{
+			"seed": 76,
+			"sha256": "4ec73d3d7d268f9f1bffb7900d82d12ce1447199b4434c051bfabc79486dc27d",
+			"counts": {
+				"target": 6,
+				"boundary": 1,
+				"range": 2,
+				"lifetime": 3
+			}
+		},
+		{
+			"seed": 77,
+			"sha256": "f71d5c962e5fd57d4347d97f752117f8ca894e6c1c4b2ac35a4c368416973645",
+			"counts": {
+				"boundary": 5,
+				"target": 4,
+				"obstacle": 1,
+				"range": 3,
+				"lifetime": 4
+			}
+		},
+		{
+			"seed": 78,
+			"sha256": "d9df7ee5883bb27a0a926a7e5319dc819f7d8a000e1d98a909b3ab83ddf1b4ff",
+			"counts": {
+				"target": 2,
+				"lifetime": 6,
+				"range": 8,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 79,
+			"sha256": "883c0fb5b3f700a4608daa2bc882659420213f485b4a06e282d8019fa813614f",
+			"counts": {
+				"range": 6,
+				"obstacle": 4,
+				"lifetime": 6,
+				"target": 2,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 80,
+			"sha256": "231f6ee7c8b6da76f08479b0595871365e22d05431bb965c608f1596187d2a07",
+			"counts": {
+				"obstacle": 2,
+				"boundary": 3,
+				"lifetime": 2,
+				"range": 1
+			}
+		},
+		{
+			"seed": 81,
+			"sha256": "cfcc88a00cc5e82b49254db002785bdd0a8e2954831379c16002db7c5f3fc005",
+			"counts": {
+				"range": 4,
+				"lifetime": 5,
+				"boundary": 4,
+				"target": 2,
+				"obstacle": 3
+			}
+		},
+		{
+			"seed": 82,
+			"sha256": "81e517e82318b8cc203e810132067ad2fc9bf2f312c25af542e2613bf4854d72",
+			"counts": {
+				"obstacle": 5,
+				"boundary": 4,
+				"lifetime": 6,
+				"range": 2
+			}
+		},
+		{
+			"seed": 83,
+			"sha256": "739e221d894512a6b8ae34ff6062b6d0bd63342112f0f4c3d59093b665bff3ae",
+			"counts": {
+				"lifetime": 6,
+				"range": 9,
+				"target": 1
+			}
+		},
+		{
+			"seed": 84,
+			"sha256": "3a9abb42123eb26385014a3bb6edce9a764df6f56d67eb1aed95f16b11519256",
+			"counts": {
+				"obstacle": 3,
+				"target": 2,
+				"boundary": 3,
+				"range": 6,
+				"lifetime": 4
+			}
+		},
+		{
+			"seed": 85,
+			"sha256": "ba87a3618a8c42b8996683580f1f41b96bd8806efb8ed9cde87fc5e439ac7f28",
+			"counts": {
+				"obstacle": 2,
+				"range": 5,
+				"boundary": 2,
+				"lifetime": 1
+			}
+		},
+		{
+			"seed": 86,
+			"sha256": "0ffd9c45932b15aa27d4b5eaf94b2b92d16afc3572dd682ad9ed4c6d412f6bc9",
+			"counts": {
+				"obstacle": 1,
+				"lifetime": 3,
+				"range": 3
+			}
+		},
+		{
+			"seed": 87,
+			"sha256": "10ff8b3591e38dc96853e7e359497b0b8ad10d218592d379ba8dd0af23500d01",
+			"counts": {
+				"lifetime": 12,
+				"range": 1,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 88,
+			"sha256": "06c7e8175897d5dac3034db874c78172dd8298d31d45fb017f140ab75c690057",
+			"counts": {
+				"boundary": 2,
+				"lifetime": 4,
+				"obstacle": 1,
+				"range": 3
+			}
+		},
+		{
+			"seed": 89,
+			"sha256": "7c26b4021cbaf4b62406ebb3f796cec3ec12190e470d14b7813bafa554cb2abc",
+			"counts": {
+				"lifetime": 6,
+				"boundary": 1,
+				"range": 1
+			}
+		},
+		{
+			"seed": 90,
+			"sha256": "9fc7e69c77f15af1307f893a0a46b587b5e1d6790a3ac86c3509f81cdadcb860",
+			"counts": {
+				"range": 2,
+				"lifetime": 3,
+				"obstacle": 3
+			}
+		},
+		{
+			"seed": 91,
+			"sha256": "d17ea6455ff13c719eaa5c2d6cca28cde1c93367e6d3aaefd8a1509a66239028",
+			"counts": {
+				"boundary": 2,
+				"lifetime": 6,
+				"range": 7,
+				"target": 3
+			}
+		},
+		{
+			"seed": 92,
+			"sha256": "5a7e310ca33317d7a076d845cf016d74f72597b3912aa40f9d64f904e0e2612f",
+			"counts": {
+				"lifetime": 4,
+				"range": 2,
+				"target": 3,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 93,
+			"sha256": "c3a69e463cfcc67fd580b5b44db0b62cb1f5287cb3ff69ecf24f133154861784",
+			"counts": {
+				"range": 9,
+				"boundary": 2,
+				"obstacle": 2,
+				"target": 3,
+				"lifetime": 3
+			}
+		},
+		{
+			"seed": 94,
+			"sha256": "d5ac54cc67525e26f36db12380f4670e21869ed7e3a5f0de27130f0e254edc67",
+			"counts": {
+				"obstacle": 4,
+				"target": 3,
+				"lifetime": 6,
+				"range": 4,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 95,
+			"sha256": "4ffecde15a6eda37f28b19a486a65f2e4d8fb4a8a2705aeb4cd4a4149e75dbb3",
+			"counts": {
+				"boundary": 2,
+				"range": 5,
+				"target": 3,
+				"obstacle": 1,
+				"lifetime": 1
+			}
+		},
+		{
+			"seed": 96,
+			"sha256": "eb5086d843ebe5655ec830e63d702d9a6904c1c165b3f7d93d8313ed820bd014",
+			"counts": {
+				"range": 2,
+				"boundary": 1,
+				"lifetime": 2
+			}
+		},
+		{
+			"seed": 97,
+			"sha256": "bbc81b1fa1b7143ba033a6358d170fc5cf40999c8d45e9fa1316c19d9f2a88ee",
+			"counts": {
+				"range": 5,
+				"lifetime": 5,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 98,
+			"sha256": "25c780cba3404995460fd21649018adfd8f5621c95b204d31b9f7f9033b6088d",
+			"counts": {
+				"boundary": 6,
+				"lifetime": 3,
+				"range": 6
+			}
+		},
+		{
+			"seed": 99,
+			"sha256": "c37676e0fc41223d4e1e12566e01cf122478f1b5971f893e7e3d69d55d0a53d7",
+			"counts": {
+				"lifetime": 3,
+				"boundary": 2,
+				"target": 1,
+				"range": 2
+			}
+		},
+		{
+			"seed": 100,
+			"sha256": "f4c8b5c2fc1783acb6064a5a0e9c9edda1513457190bdc8fb22a04a7e40709a8",
+			"counts": {
+				"target": 3,
+				"lifetime": 7,
+				"range": 5,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 101,
+			"sha256": "5024f3e6e58087ae9da342f3c83f1870212653bad04c6c44bef0ebb28e722d0f",
+			"counts": {
+				"obstacle": 1,
+				"boundary": 2,
+				"range": 3,
+				"lifetime": 3,
+				"target": 4
+			}
+		},
+		{
+			"seed": 102,
+			"sha256": "d5cbad9fedce6501189586dce1d358a63d5d2520cf5576152571c274c547781f",
+			"counts": {
+				"range": 6,
+				"lifetime": 4,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 103,
+			"sha256": "655c92aaff9c66dbe2d4c0fcf005b76999f503c3af146d216a86b0c4126983d9",
+			"counts": {
+				"target": 5,
+				"range": 5,
+				"lifetime": 2,
+				"obstacle": 1,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 104,
+			"sha256": "aa2f94d703ec771eef5e1d3d6afac9e24250444c5cc9711b6b73cf2f6e572fdf",
+			"counts": {
+				"obstacle": 3,
+				"target": 3,
+				"lifetime": 6,
+				"boundary": 3,
+				"range": 2
+			}
+		},
+		{
+			"seed": 105,
+			"sha256": "f35e895ef8731aa35dda76d27998d020b5b3248fb19f0bfaf3480ad8d6d93f53",
+			"counts": {
+				"lifetime": 5,
+				"boundary": 4
+			}
+		},
+		{
+			"seed": 106,
+			"sha256": "205c4b0e875f914fadb0ea6791e60434a60a7524fc1d6dde7cc155e9ee04a1b3",
+			"counts": {
+				"obstacle": 2,
+				"target": 2,
+				"range": 9,
+				"lifetime": 2,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 107,
+			"sha256": "f7a622423a00177d60f1c8239d863100a80fae95e97cd46ad337fa83c693c4d2",
+			"counts": {
+				"obstacle": 3,
+				"range": 6,
+				"lifetime": 4,
+				"boundary": 2,
+				"target": 2
+			}
+		},
+		{
+			"seed": 108,
+			"sha256": "657538831532b432768f10359f3a9cc0f1de19d3b593bc9bc3928b92385d75d8",
+			"counts": {
+				"obstacle": 2,
+				"range": 5,
+				"lifetime": 3,
+				"target": 2,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 109,
+			"sha256": "00994a90552ffa35f67a9ff168529c61b51de7bc2d4d07a716422a1eb3f5c13d",
+			"counts": {
+				"lifetime": 5,
+				"range": 10,
+				"boundary": 4,
+				"target": 2
+			}
+		},
+		{
+			"seed": 110,
+			"sha256": "57e766f5e7432383d3a6c0ae03f1942624396eb409cf51879130873ddc17de18",
+			"counts": {
+				"range": 8,
+				"lifetime": 7,
+				"target": 1,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 111,
+			"sha256": "7f1533c0c46fce51a00dcc64960c56d4b64d3d2b5d5bc00c5d587e0f59e62d58",
+			"counts": {
+				"target": 4,
+				"boundary": 4,
+				"range": 1,
+				"lifetime": 1
+			}
+		},
+		{
+			"seed": 112,
+			"sha256": "3cd7710e12c2e3ccc9952f50c37e3e2ee7109e7d4956e1fdc993c5124ae6da66",
+			"counts": {
+				"boundary": 1,
+				"lifetime": 5,
+				"range": 6,
+				"obstacle": 2,
+				"target": 2
+			}
+		},
+		{
+			"seed": 113,
+			"sha256": "19ab79cc3db49f5a92aa4decb79192d7f93518ba1089191dbe4285831d071a7e",
+			"counts": {
+				"range": 8,
+				"lifetime": 7,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 114,
+			"sha256": "6484590d577265c9d4ab0417df0fd3f91e2992bd19a3f92102487ad4ec61d48b",
+			"counts": {
+				"range": 7,
+				"lifetime": 3,
+				"boundary": 2,
+				"obstacle": 1,
+				"target": 1
+			}
+		},
+		{
+			"seed": 115,
+			"sha256": "a44ecf4f104e5c313b947a885f989b65c68923a409ce2904998b31da93dbe76f",
+			"counts": {
+				"boundary": 7,
+				"range": 7,
+				"target": 4,
+				"lifetime": 4,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 116,
+			"sha256": "403295762d121d42222f1f95b1af8dcbff00fb40655374a9835642acd53834b0",
+			"counts": {
+				"target": 2,
+				"lifetime": 2,
+				"range": 3,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 117,
+			"sha256": "ae4391eee95373b906bbe8e508100fdb51a8fd16c4d6c54bfebd6ba65d9a814e",
+			"counts": {
+				"lifetime": 6,
+				"obstacle": 1,
+				"target": 2,
+				"range": 4
+			}
+		},
+		{
+			"seed": 118,
+			"sha256": "a7ec4ee9c5ff87e13d5683201362dd17fa0606278a7cf831efc22cf1f8448ca7",
+			"counts": {
+				"lifetime": 6,
+				"range": 5,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 119,
+			"sha256": "54bad26ca76704ecb1b4fa9d4a9dce98a3fc98ed2346b943281d93293b306de9",
+			"counts": {
+				"boundary": 2,
+				"lifetime": 7,
+				"target": 2,
+				"range": 3
+			}
+		},
+		{
+			"seed": 120,
+			"sha256": "3f58b2d6d773f86f70f8d427d07ec16a8be7bba2cb35c12f3b0cd9c01932f9ca",
+			"counts": {
+				"boundary": 2,
+				"range": 3,
+				"lifetime": 2
+			}
+		},
+		{
+			"seed": 121,
+			"sha256": "4bdf0a2a11efed904fdf0465479a36e76a848f894d48fd2cb2e9df111bceda03",
+			"counts": {
+				"range": 6,
+				"obstacle": 1,
+				"boundary": 4,
+				"lifetime": 2
+			}
+		},
+		{
+			"seed": 122,
+			"sha256": "bee170cbe10cd5ff706e95a7bc781e199cb9691fdc2546cfc5720bd5f94799c4",
+			"counts": {
+				"target": 7,
+				"range": 4,
+				"boundary": 1,
+				"lifetime": 4
+			}
+		},
+		{
+			"seed": 123,
+			"sha256": "ae5e8d246ce8152a70011981fe06ff1a06405915436cd5f08a7c958eb1dc651e",
+			"counts": {
+				"lifetime": 7,
+				"range": 5,
+				"target": 3,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 124,
+			"sha256": "1ab99c78e38fb3db02bf41e8590c24ea9abdf674ec06d072be1b1f2f17eb8c26",
+			"counts": {
+				"range": 6,
+				"obstacle": 2,
+				"lifetime": 1,
+				"boundary": 2,
+				"target": 1
+			}
+		},
+		{
+			"seed": 125,
+			"sha256": "f81cdbbdbd16d23dcf26b702ee6be1ba234ac9cda65ab1985b80bcc3da4f9c14",
+			"counts": {
+				"target": 3,
+				"lifetime": 2,
+				"range": 5,
+				"obstacle": 2
+			}
+		},
+		{
+			"seed": 126,
+			"sha256": "1bb2a9692ec34fe35c2e578e0399633bfd7d64cbd2fa7390ded9636133949ca9",
+			"counts": {
+				"target": 1,
+				"lifetime": 6,
+				"range": 3,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 127,
+			"sha256": "61180daf1907b7f0e406cf00d9b6e28319f70ad9cf8da617f5ef86cb9e70f6d7",
+			"counts": {
+				"boundary": 3,
+				"range": 10,
+				"lifetime": 3,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 128,
+			"sha256": "7b84e43ec392c53fb599c3dc3c869f1991ee5c91d0433292d87194cf1e684143",
+			"counts": {
+				"target": 1,
+				"range": 6,
+				"lifetime": 3,
+				"boundary": 2,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 129,
+			"sha256": "7e102617c31b50d8451af71c459ac457185e967490c1670afd806f85c8345101",
+			"counts": {
+				"target": 2,
+				"range": 9,
+				"lifetime": 7,
+				"obstacle": 2,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 130,
+			"sha256": "e30a1f3c275c266bb7824c050449baee4abda4e5e933cca765e78ea97701dd81",
+			"counts": {
+				"lifetime": 7,
+				"range": 5,
+				"boundary": 2,
+				"target": 1
+			}
+		},
+		{
+			"seed": 131,
+			"sha256": "bf8b7cbd02d5d57f0b9c6e6d2944c238baf55a72b9f25b3cc8b1bf27270c2126",
+			"counts": {
+				"range": 4,
+				"target": 1,
+				"lifetime": 6
+			}
+		},
+		{
+			"seed": 132,
+			"sha256": "6e59b6530a6757ec58df82267635805d571764a73d347f6dfd6fc8381676037b",
+			"counts": {
+				"lifetime": 2,
+				"obstacle": 4,
+				"range": 5,
+				"target": 3,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 133,
+			"sha256": "d1b5aa0e4b80b37da377933ad0a2527a2812cd6e11fcb1758edfa7927f001372",
+			"counts": {
+				"lifetime": 2,
+				"range": 2,
+				"boundary": 1,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 134,
+			"sha256": "ff90c70375bc4fb1fa608cadd46f2be6a36101ee895457eea0eef0a977d06187",
+			"counts": {
+				"target": 2,
+				"range": 6,
+				"boundary": 2,
+				"obstacle": 2,
+				"lifetime": 1
+			}
+		},
+		{
+			"seed": 135,
+			"sha256": "74c77eaea9819126b226611c9fcd30619dfae061a19ea98bff0dfad85ee884aa",
+			"counts": {
+				"boundary": 5,
+				"range": 3,
+				"obstacle": 1,
+				"lifetime": 1
+			}
+		},
+		{
+			"seed": 136,
+			"sha256": "87db4ae16f0a03700ca77c52aaa2d9bfb13a7e1b54901f035d49c274b37df251",
+			"counts": {
+				"range": 6,
+				"lifetime": 5,
+				"obstacle": 3,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 137,
+			"sha256": "812cd80ac4d5c8a8c1a60a34e72a2cf60f3a80ddd962ad67aa80a6ef4d9e2e6f",
+			"counts": {
+				"boundary": 3,
+				"range": 7,
+				"lifetime": 4
+			}
+		},
+		{
+			"seed": 138,
+			"sha256": "4d5cf6c52df107a20c3cc2df4fdfad394ebd97b492923b073e28b5b7bb5f038d",
+			"counts": {
+				"range": 8,
+				"lifetime": 4,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 139,
+			"sha256": "86305337df30a1f648de7b63120459cba498d05a402fa33e7cbdc8379bb81318",
+			"counts": {
+				"target": 5,
+				"lifetime": 2,
+				"range": 7,
+				"obstacle": 1,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 140,
+			"sha256": "ab4b90b606d164016dcf96f450c5bb18bd6a5bf43d601b9708254683f92911c8",
+			"counts": {
+				"boundary": 4,
+				"target": 2,
+				"lifetime": 4,
+				"range": 1
+			}
+		},
+		{
+			"seed": 141,
+			"sha256": "8fd0ead6385e7f5cc93df03335bfbb31fb4d11854cfbdf87e8d452795f42645e",
+			"counts": {
+				"lifetime": 5,
+				"range": 5,
+				"target": 1,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 142,
+			"sha256": "ed61de553419f3ef0e9d8d80ecbe808e925a05bd29162071bcb4b3214ddd30e6",
+			"counts": {
+				"range": 5,
+				"lifetime": 7,
+				"obstacle": 2,
+				"target": 1,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 143,
+			"sha256": "afecf8c5dca2248081da1bad69b755c14e960fa7233a9c61ab5ba8ed65a52c92",
+			"counts": {
+				"obstacle": 1,
+				"target": 2,
+				"lifetime": 4,
+				"range": 4
+			}
+		},
+		{
+			"seed": 144,
+			"sha256": "afa4280d01dbfcceb5a463cced4b88c0b57e2e1c4a5112e12484a0a7c4f943b0",
+			"counts": {
+				"range": 4,
+				"lifetime": 3,
+				"boundary": 1,
+				"target": 2
+			}
+		},
+		{
+			"seed": 145,
+			"sha256": "602eaeaa6e9142296cbfee16562d85d0d4736cbfb16710cdec67cbd950482022",
+			"counts": {
+				"range": 6,
+				"lifetime": 4,
+				"boundary": 2
+			}
+		},
+		{
+			"seed": 146,
+			"sha256": "b64e9160e4398d8c5fca8efee0cf668bef2ca3f6b7dd9a50545dc221dd6e543c",
+			"counts": {
+				"obstacle": 2,
+				"range": 2,
+				"boundary": 1,
+				"lifetime": 4
+			}
+		},
+		{
+			"seed": 147,
+			"sha256": "f1a0b6d1be77f10da7388fc120774010e1bf7152c0dc8df350d0782a85a5c503",
+			"counts": {
+				"lifetime": 9,
+				"boundary": 3,
+				"range": 5,
+				"obstacle": 1,
+				"target": 1
+			}
+		},
+		{
+			"seed": 148,
+			"sha256": "c92fd551b2997a0c84198a2b2bf2f209fcc2c265a348f7dcfe8fe44527fa603e",
+			"counts": {
+				"lifetime": 3,
+				"range": 7,
+				"boundary": 3,
+				"target": 2
+			}
+		},
+		{
+			"seed": 149,
+			"sha256": "e505430d11f60fb6e1527a4b924bf720cfb200efc187ab4bf5ac3ddb6cf1b0f6",
+			"counts": {
+				"boundary": 3,
+				"obstacle": 2,
+				"range": 1,
+				"lifetime": 2,
+				"target": 1
+			}
+		},
+		{
+			"seed": 150,
+			"sha256": "1c20948a9f826331629ebd341f0d0b7204075ffea1dfcfa205952e4f136e9bf8",
+			"counts": {
+				"obstacle": 3,
+				"boundary": 3,
+				"range": 5,
+				"lifetime": 4,
+				"target": 1
+			}
+		},
+		{
+			"seed": 151,
+			"sha256": "d6358683d8a5f927a73d6b4b0b71379e6291eab75f3cf72cfe6ade1847091cf0",
+			"counts": {
+				"target": 3,
+				"range": 3,
+				"lifetime": 5,
+				"obstacle": 2
+			}
+		},
+		{
+			"seed": 152,
+			"sha256": "bc9ca084933bca3031abd65e7049756d17cc71057e91f4e87048ad6fca85e9ba",
+			"counts": {
+				"lifetime": 4,
+				"target": 2,
+				"range": 1,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 153,
+			"sha256": "38e2b2e6beeab6bab94c16a7735959f98b27ccbe4bb3e917ea793366ff4083ce",
+			"counts": {
+				"range": 4,
+				"obstacle": 1,
+				"lifetime": 8
+			}
+		},
+		{
+			"seed": 154,
+			"sha256": "2e45a2cad3b943e97baaba1d2ea455747106084c4d344ac0a973e1d6dd202215",
+			"counts": {
+				"obstacle": 4,
+				"boundary": 2,
+				"lifetime": 4,
+				"range": 6,
+				"target": 2
+			}
+		},
+		{
+			"seed": 155,
+			"sha256": "668a54c280e753ffcb7e8a0d89cd80a080da3a4ef384f5dd9cfe606f3bfd4b4c",
+			"counts": {
+				"boundary": 6,
+				"target": 1,
+				"lifetime": 3,
+				"range": 4,
+				"obstacle": 1
+			}
+		},
+		{
+			"seed": 156,
+			"sha256": "2ecbd71599edb7c26664c344d40d60ec2ec5d4ed22134b2360a0acf7d1c9782f",
+			"counts": {
+				"boundary": 3,
+				"target": 2,
+				"lifetime": 4,
+				"range": 7,
+				"obstacle": 4
+			}
+		},
+		{
+			"seed": 157,
+			"sha256": "17badaa86dc0230f81719502f1de75034861b0edc5605a00c7eb6c8f0a7562d1",
+			"counts": {
+				"target": 3,
+				"range": 4,
+				"lifetime": 6,
+				"obstacle": 2
+			}
+		},
+		{
+			"seed": 158,
+			"sha256": "4e891cfadbde9913ccf3a4cfbd85552ab5ef94b0bc565e686876d1ba0d50f779",
+			"counts": {
+				"lifetime": 3,
+				"range": 8,
+				"obstacle": 2,
+				"boundary": 1
+			}
+		},
+		{
+			"seed": 159,
+			"sha256": "20a6d023d630d8a02a1c851019dee9d942ae9a7a6442cdb417f18765e71923d6",
+			"counts": {
+				"obstacle": 2,
+				"lifetime": 5,
+				"range": 6,
+				"target": 3
+			}
+		},
+		{
+			"seed": 160,
+			"sha256": "f698e1fd69d506e0ea38f525a89138b707e131ea352b15871817562ad14ec6c9",
+			"counts": {
+				"range": 3,
+				"lifetime": 4,
+				"obstacle": 1
+			}
+		}
+	]
+}

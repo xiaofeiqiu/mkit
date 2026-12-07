@@ -3,6 +3,34 @@ extends RefCounted
 const Integer = preload("motion_integer.gd").Integer
 const Radius = preload("target_geometry.gd").Radius
 
+# Binary32 normal range limits, 2^-126 and 2^127, plus the absolute rounding
+# slack 2^-50 used by [method certified_single].
+const _MIN_NORMAL_SINGLE := 1.1754943508222875e-38
+const _MAX_BINADE_SINGLE := 1.7014118346046923e+38
+const _ROUNDING_SLACK := 8.881784197001252e-16
+
+
+## Return the binary32 nearest-even rounding of a real known only to lie within
+## [estimate - error, estimate + error], or NAN when that interval is not strictly
+## inside one rounding cell of a normal binary32. A finite result is exact.
+static func certified_single(estimate: float, error: float) -> float:
+	var magnitude := absf(estimate)
+	if not is_finite(magnitude) or not is_finite(error) or error < 0.0:
+		return NAN
+	# Absorb the rounding of the two subtractions below.
+	var slack := error + magnitude * _ROUNDING_SLACK
+	if magnitude - slack <= _MIN_NORMAL_SINGLE or magnitude + slack >= _MAX_BINADE_SINGLE:
+		return NAN
+	var bits := PackedFloat32Array([magnitude]).to_byte_array().decode_u32(0)
+	var cells := PackedInt32Array([bits - 1, bits, bits + 1]).to_byte_array()
+	var below := cells.decode_float(0)
+	var nearest := cells.decode_float(4)
+	var above := cells.decode_float(8)
+	# Sums of adjacent binary32 values are exact in binary64.
+	if magnitude - slack <= (below + nearest) * 0.5 or magnitude + slack >= (nearest + above) * 0.5:
+		return NAN
+	return nearest if estimate > 0.0 else -nearest
+
 # Signed rational coefficients. Strip shared binary factors after each operation.
 class Q:
 	var n: Integer
@@ -117,8 +145,10 @@ class Root:
 			return -1
 		return -_compare_rational(gap.mul(gap))
 
-	func remaining(limit: Q) -> float:
-		return _rounded_positive(_compare_remaining.bind(limit))
+	func remaining(limit: Q, guess := NAN) -> float:
+		if not is_finite(guess):
+			guess = _ratio(limit.n, limit.d) - sqrt(maxf(estimate(), 0.0))
+		return _rounded_positive(_compare_remaining.bind(limit), false, guess)
 
 	func project(single_precision := false) -> float:
 		var sign_value := _radical_sign(p, k, rad)
@@ -126,15 +156,83 @@ class Root:
 			return 0.0
 		if sign_value < 0:
 			return -affine(Q.whole(0), Q.whole(-1)).project(single_precision)
-		return _rounded_positive(_compare_rational, single_precision)
+		return _rounded_positive(_compare_rational, single_precision, estimate())
+
+	# Binary64 estimate. It only seeds the exact rounding and need not be accurate.
+	func estimate() -> float:
+		var value := _ratio(p, q)
+		if k.signum != 0 and rad.signum > 0:
+			var root := _parts(rad)
+			var half: int = root[1] >> 1
+			value += _ratio(k, q) * sqrt(root[0]) * pow(2.0, half)
+		return value
+
+	# Up to the four leading base-2^24 limbs as significand * 2^exponent.
+	static func _parts(value: Integer) -> Array:
+		var digits := value.digits
+		var first := maxi(digits.size() - 4, 0)
+		var significand := 0.0
+		for i in range(digits.size() - 1, first - 1, -1):
+			significand = significand * 16777216.0 + digits[i]
+		return [significand * value.signum, 24 * first]
+
+	static func _ratio(num: Integer, den: Integer) -> float:
+		if num.signum == 0:
+			return 0.0
+		var top := _parts(num)
+		var bottom := _parts(den)
+		return top[0] / bottom[0] * pow(2.0, top[1] - bottom[1])
+
+	# Exact midpoint between the positive encodings bits and bits + 1. The next
+	# encoding always adds one unit of the lower one, across binades and from
+	# subnormal to normal values.
+	static func _midpoint(bits: int, single_precision: bool) -> Q:
+		var width := 23 if single_precision else 52
+		var biased := bits >> width
+		var significand := bits & ((1 << width) - 1)
+		if biased != 0:
+			significand |= 1 << width
+		var exponent := maxi(biased, 1) - (151 if single_precision else 1076)
+		var odd := Integer.from_unsigned(2 * significand + 1)
+		return Q.new(odd.shifted_left(maxi(exponent, 0)), Integer.unit().shifted_left(maxi(-exponent, 0)))
 
 	# Adjacent ordered IEEE encodings enclose the result. Compare their exact
 	# midpoint for the final ties-to-even decision, including underflow to zero.
-	static func _rounded_positive(compare_sample: Callable, single_precision := false) -> float:
+	# A positive guess is accepted only when the result lies strictly between the
+	# exact midpoints around its rounding, where nearest-even has a single answer.
+	static func _rounded_positive(compare_sample: Callable, single_precision := false, guess := NAN) -> float:
 		var lo := 0
 		var hi := 0x7f7fffff if single_precision else 0x7fefffffffffffff
 		var bits := PackedByteArray()
 		bits.resize(8)
+		if is_finite(guess) and guess > 0.0:
+			var nearest := 0
+			if single_precision:
+				bits.encode_float(0, guess)
+				nearest = bits.decode_u32(0)
+			else:
+				bits.encode_double(0, guess)
+				nearest = bits.decode_s64(0)
+			# Cancellation can move a usable estimate a few ULPs away from the
+			# answer. Certify neighbouring cells before searching the entire range.
+			for attempt in 4:
+				if nearest <= 0 or nearest >= hi:
+					break
+				var lower: int = compare_sample.call(_midpoint(nearest - 1, single_precision))
+				if lower < 0:
+					nearest -= 1
+					continue
+				if lower == 0:
+					nearest -= nearest & 1
+				else:
+					var upper: int = compare_sample.call(_midpoint(nearest, single_precision))
+					if upper > 0:
+						nearest += 1
+						continue
+					if upper == 0:
+						nearest += nearest & 1
+				bits.encode_s64(0, nearest)
+				return bits.decode_float(0) if single_precision else bits.decode_double(0)
 		while hi - lo > 1:
 			var mid := lo + ((hi - lo) >> 1)
 			bits.encode_s64(0, mid)

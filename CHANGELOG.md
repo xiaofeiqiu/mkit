@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M03-S02 adds `StatusLedger`, a Node-free status ledger for simulation time. Callers pass integer logical milliseconds to `apply` and pop periodic ticks and expirations one at a time with `next_due`, ordered by due time, ticks before expirations, then instance ordinal. Instances merge by target, status and source under REFRESH, ADD_STACK, REPLACE or INDEPENDENT stacking. Invalid calls are rejected without changing state, and validated `snapshot` / `restore` round-trips the whole ledger. The ledger executes no effects; scene status effects are unchanged. Non-breaking.
+
 - WS1-M02-S06 adds world-owned point projectiles. Use `launch`, `next_projectile_contact` and `cancel` for release, ordered continuous contact and termination. Launches open at the start of the first scheduled segment or at tick installation, whichever is later. Damage settlement remains explicit.
 
 - WS1-M02-S05 adds `CombatWorld.judge_attack`. Each successful world-local sequence returns ordered value facts for exact circle or oriented rectangle coverage at the current committed positions. Callers settle damage explicitly.

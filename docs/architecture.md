@@ -16,6 +16,8 @@ CombatContext 可在 idle 打开一个 CombatWorld。布局由边界和带唯一
 
 世界拥有每次 `launch` 签发的 Flight。组合层在同一格点的运动提交后循环调用 `next_projectile_contact`，每次取得一个结束事实；目标接触还返回几何命中及原成员，供调用者显式签发、提交 M01 Hit。返回 `done` 后才进入本格的普通攻击和发射。弹道按完整运动段推进，等待期间寿命照计。世界关闭时已有句柄保留终态。几何与格点规则见[投射物契约](technical/spatial-projectiles.md)。
 
+`StatusLedger` 是战斗模拟中无 Node 的纯值状态台账，不依赖 Simulation、CombatRuntime 或 CombatWorld。owner 以整数逻辑毫秒调用 `apply` 与 `next_due`；台账不持有时钟、不读帧 delta、不注册服务、不发事件，也没有回调。它按 `(target_key, status_id, source_key)` 归并实例，执行 REFRESH、ADD_STACK、REPLACE、INDEPENDENT 四种叠层规则，并按到期时刻、同刻触发先于到期、实例序号的顺序逐个交出周期触发和到期。何时推进、事件在哪一阶段出队都由 owner 决定。非法调用整体拒绝且不改变状态；`snapshot` 与 `restore` 以校验过的值快照往返。效果执行、结束原因映射、作用域清理与持久化编码归组合层。场景域 `StatusEffectController` 保持帧时间语义，与台账互不依赖。契约见 API reference 中的 StatusLedger。
+
 ## 当前层模型
 
 ```mermaid

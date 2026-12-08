@@ -9,7 +9,7 @@
 | Recommended Model / Recommended Reasoning Effort | 实现沿用 M03 Milestone S02 行：Codex GPT-6.2 Astra / High（不低于 Sol High）。独立 Code Review 使用不同于实现方的会话，推荐另一组模型、High。 |
 | Technical Design Required / Design Requirement Rationale | Yes。新增公共 API，并确定时间、确定性、失败与持久化（快照）语义，按 [AGENTS.md](https://github.com/xiaofeiqiu/mkit/blob/421ca1ee87e1c3214507cc976f54cc2b93942962/AGENTS.md) 与本目录工作流须先独立设计。 |
 | Dependencies | Petbound WS1-M03-S01 已交付设计（`0e94a4c7c218a26c4b9e1935faa8451860b17ae7`）。MKit 基线 `421ca1ee87e1c3214507cc976f54cc2b93942962`。不依赖其他未交付能力。 |
-| Acceptance Criteria / Validation Plan | 下文 SL-AC01–SL-AC08 与 L01–L14 向量，关联 Petbound M03-AC04、M03-AC05（机制前置）。Manual Acceptance Required: No；按 Review + Verification 验收。 |
+| Acceptance Criteria / Validation Plan | 下文 SL-AC01–SL-AC08 与 L01–L15 向量，关联 Petbound M03-AC04、M03-AC05（机制前置）。Manual Acceptance Required: No；按 Review + Verification 验收。 |
 
 ## 1. 依据与现状
 
@@ -112,7 +112,7 @@ func snapshot() -> Dictionary
 **前置条件**（任一不满足即整体拒绝，见 §3.6）：
 
 1. `0 ≤ now_ms`、`now_ms + duration_ms ≤ MAX_MS`，且 `now_ms ≥` 时间游标。
-2. 不存在 `due_ms ≤ now_ms` 的未出队事件。调用方须先用 `next_due(now_ms)` 排空本刻及之前的事件。这样 "同刻先结算已到期，再施加" 的顺序（S01 §3.2）由契约保证，而不是依赖调用方自觉；否则对一个本应在同刻到期的实例施加 REFRESH，会错误地延长它。
+2. 不存在 `due_ms < now_ms`（严格早于本刻）的未出队事件。早于本刻的触发与到期在逻辑上已经发生，必须先由 `next_due` 交出，才能在本刻改变台账；否则对一个早已到期的实例施加 REFRESH 会错误地复活它。`due_ms = now_ms` 的同刻事件**不**阻止施加：S01 §3.2 在同一格点先排空投射物（第 2 步，命中即按 `on_hit_status` 施加，S01 §4.4），后出队台账事件（第 3.2 步），所以同刻施加先于同刻出队是下游已批准的合法顺序。同刻的语义见下文"未出队同刻事件"。
 3. `stacks` 为 int，`1 ≤ stacks ≤ max_stacks`；规则为 `INDEPENDENT` 时必须为 1。
 4. 键冲突检查见下文 `spec_conflict`。
 5. 施加后的存活实例数不超过容量。
@@ -130,6 +130,12 @@ func snapshot() -> Dictionary
 **规格冲突（`spec_conflict`）。** 键下已有实例时：`stack_rule` 或 `max_stacks` 与已有实例不同即拒绝。REFRESH 与 ADD_STACK 会原地修改已有实例，所以还要求 `duration_ms`、`period_ms` 与 `payload` 都和已有实例相同。REPLACE 与 INDEPENDENT 的新实例采用本次规格。拒绝而不是静默选用某一份规格，是为了避免同一实例在两份定义之间漂移。
 
 REFRESH 与 ADD_STACK 在时长相同、`T ≥` 上次施加时刻的前提下，`T + D` 不会早于原到期时刻，所以刷新从不缩短剩余时长。
+
+**未出队同刻事件。** 台账按调用顺序生效：`due_ms = T` 但尚未出队的事件只是实例当前状态的一部分，`apply(T)` 直接作用于该状态，事件按施加后的状态决定是否仍存在（L15）。
+
+- REFRESH / ADD_STACK：实例仍存活。待触发的 T 相位点保留，稍后出队时携带施加后的层数；`expires_ms = T` 的到期被新的 `T + D` 取代，不再出队。
+- REPLACE / INDEPENDENT 满额替换：被结束的实例连同其 T 时刻尚未出队的触发与到期一起消失，与 `remove_*` 相同。`ended` 行保留 `next_tick_ms`、`expires_ms` 与 `tick_count`，调用方可据此看到被取代的待处理事件。新实例的首个事件不早于 `T + P`（无周期时为 `T + D`），不会在本刻出队。
+- 其他键在 T 的未出队事件不受影响，之后照常按 §3.4 的顺序出队。
 
 **返回**（接受时）：
 
@@ -153,7 +159,7 @@ REFRESH 与 ADD_STACK 在时长相同、`T ≥` 上次施加时刻的前提下�
 - 周期触发：`{"result": "tick", "due_ms": d, "tick_index": k, "instance": <触发后的行>}`。`tick_index` 从 1 开始，等于触发后的 `tick_count`；行里的 `stacks` 是触发时的层数，`next_tick_ms` 已前进一个周期。
 - 到期：`{"result": "expired", "due_ms": d, "instance": <结束时的行>}`。实例随之移除。
 
-同一毫秒重复调用 `next_due` 不会重复交出已出队的事件。由于台账不回调，调用方在两次 `next_due` 之间可以调用 `remove_*`；被移除实例尚未出队的事件随之消失。
+同一毫秒重复调用 `next_due` 不会重复交出已出队的事件。由于台账不回调，调用方可以在本刻出队之前或两次 `next_due` 之间调用 `apply(T)` 与 `remove_*`，结果只取决于调用顺序；被结束实例尚未出队的事件随之消失（§3.3"未出队同刻事件"）。
 
 ### 3.5 移除、清空与读取
 
@@ -178,7 +184,7 @@ REFRESH 与 ADD_STACK 在时长相同、`T ≥` 上次施加时刻的前提下�
 | 5 | `unsupported_stack_rule` | `stack_rule` 不是 int 或不在四个值内 |
 | 6 | `invalid_payload` | payload 超出合法域 |
 | 7 | `invalid_stacks` | `stacks` 不是 int，越界，或 INDEPENDENT 时不为 1 |
-| 8 | `due_pending` | 存在 `due_ms ≤ now_ms` 的未出队事件 |
+| 8 | `due_pending` | 存在 `due_ms < now_ms` 的未出队事件 |
 | 9 | `spec_conflict` | 见 §3.3 |
 | 10 | `capacity_exceeded` | 施加后存活实例数超过容量 |
 | 11 | `ordinal_exhausted` | 需要新序号但 `next_ordinal` 已等于 `MAX_MS` |
@@ -217,6 +223,7 @@ REFRESH 与 ADD_STACK 在时长相同、`T ≥` 上次施加时刻的前提下�
 
 - `target_key`、`source_key` 传 M01 Actor ID；`instance_id` 直接作为状态事实与 `status:<instance_id>` 修饰来源的身份。
 - S01 §3.2 第 3.2 步为循环 `next_due(now)` 直到返回 `{}`；`tick` 事件携带结算所需的 `stacks` 与 `tick_index`；`expired` 对应 `status_ended` 的 `expired`。
+- 第 2 步投射物命中附加的状态在第 3.2 步之前施加，适用 §3.3"未出队同刻事件"：同键 REFRESH / ADD_STACK 使本刻到期的实例延续，本刻触发按新层数结算；REPLACE 或 INDEPENDENT 满额替换会取消被替换实例在本刻尚未出队的触发与到期。这是按 S01 调用顺序得到的机制结果；若 Petbound 认为与 D-M03-07 的产品意图不符，由下游调整调用阶段，不需要改变台账契约。
 - `apply` 的 `ended` 对应 `replaced` / `capacity_replaced`；`remove_target`、`remove_instance`、`clear` 的结果由下游映射为 `target_dead`、`source_dead`、`world_closed` 等原因。
 - 格点倍数校验、来源与目标存活、效果执行、修饰提交与预算都在 Petbound。台账只要求非负整数毫秒。
 - `read_state().world.statuses` 可直接由 `snapshot().instances` 投影得到。
@@ -227,7 +234,7 @@ REFRESH 与 ADD_STACK 在时长相同、`T ≥` 上次施加时刻的前提下�
 | --- | --- | --- | --- |
 | SL-AC01 契约与边界 | 实现候选 | 唯一新增生产脚本为 `status_ledger.gd`（及 `.uid`）；签名、枚举数值、常量、返回结构与本文一致；不引用 §2 列出的禁用依赖；`status_effects/`、`abilities/`、`actions/` 无差异 | 静态 diff 审查；`make layering`、`make modules-check` |
 | SL-AC02 叠层与相位 | L01–L04、L12 | 每个返回值与表中独立期望逐项相等 | GUT 断言 |
-| SL-AC03 同刻排序与出队 | L05、L11 | 事件序列与期望完全相同；重复出队无新事件 | GUT 断言 |
+| SL-AC03 同刻排序与出队 | L05、L11、L15 | 事件序列与期望完全相同；重复出队无新事件 | GUT 断言 |
 | SL-AC04 归并、移除与清空 | L06、L07 | 结果与顺序同期望；序号不复用 | GUT 断言 |
 | SL-AC05 整体拒绝 | L08、L09 | 每种非法输入返回期望 reason；拒绝前后 `snapshot()` 相等，且之后首个成功创建的 ID 等于期望；外部修改不影响台账 | GUT 断言 |
 | SL-AC06 快照、恢复与确定性 | L10、L13 | 往返相等；恢复后续跑与原台账逐项相等；每种篡改都返回 `null` | GUT 断言 |
@@ -298,7 +305,7 @@ REFRESH 与 ADD_STACK 在时长相同、`T ≥` 上次施加时刻的前提下�
 | `stack_rule` 为 4、−1、`"REFRESH"` | `unsupported_stack_rule` |
 | payload 含 Node、RefCounted、Callable、`NAN`、`INF`、`&"s"`、`Vector2.ZERO`、`{1: 2}`、类型化 `Array[int]`、自引用 Array、17 层嵌套 | `invalid_payload` |
 | `stacks` 为 0、2（max 1）、`1.0` | `invalid_stacks` |
-| 新台账在 100 施加 R 后不排空，`apply(300, 其他键)`（300 处有未出队触发） | `due_pending` |
+| 新台账在 100 施加 R 后不排空，`apply(500, 其他键)`（300 处触发严格早于 500 且未出队） | `due_pending` |
 | `apply(100,"E","x","P", R 但 duration 700)`；R 但 payload `{"heal": 3.0}`；R 但 `stack_rule = ADD_STACK` | `spec_conflict` |
 | 先加 s2（合法）使容量满，再 `apply(100,"G","z","P",R)`；本条的后续检查改为 `remove_instance("status_2")` 后合法创建得到 **s3** | `capacity_exceeded` |
 
@@ -321,13 +328,21 @@ REFRESH 与 ADD_STACK 在时长相同、`T ≥` 上次施加时刻的前提下�
 
 **L14 参考性能。** 按 §3.8 的负载执行。断言最终存活实例数与 `next_ordinal` 等于脚本独立推算的值，记录总耗时与 snapshot/restore 耗时；不以耗时失败。
 
+**L15 未出队同刻事件上的施加。** 每条在 T = 200 处施加之前都**不**调用 `next_due(200)`，模拟 S01 第 2 步先于第 3.2 步。
+
+- **a REFRESH。** 规格 D 200、P 100。`apply(0)` → s1（expires 200）。排空至 100 → `100:tick s1#1`。`apply(200, 同键)` → `refreshed`，expires 400，next_tick 200，tick_count 1。排空至 400 → `200:tick s1#2`、`300:tick #3`、`400:tick #4`、`400:expired s1`；原定 200 的到期不出现。
+- **b ADD_STACK。** 规格 max 3、D 300、P 100。`apply(0,1)` → s1。排空至 100 → `100:tick s1#1(1)`。`apply(200,1)` → `stacked`，stacks 2，expires 500。排空至 500 → `200:tick s1#2(2)`、`300:tick #3(2)`、`400:tick #4(2)`、`500:tick #5(2)`、`500:expired s1`。本刻触发携带施加后的层数。
+- **c REPLACE。** 规格 D 300、P 100。`apply(0)` → s1。排空至 100 → `100:tick s1#1`。`apply(200)` → `replaced`，`ended = [s1 + "replaced"]`，其中 tick_count 1、next_tick_ms 200、expires_ms 300；instance s2：applied 200，expires 500，next_tick 300。`next_due(200)` → `{}`（s1 在 200 的触发已随替换消失）。排空至 500 → `300/400/500:tick s2#1–#3`、`500:expired s2`。
+- **d INDEPENDENT 满额。** 规格 max 1、D 200、P 0。`apply(0)` → s1（expires 200）。`apply(200)` → `created` s2（expires 400），`ended = [s1 + "capacity_replaced"]`。`next_due(200)` → `{}`；排空至 400 → `400:expired s2`。
+- **e 其他键与严格早于。** 规格 REFRESH、D 200、P 100。`apply(0,"E","x","P")` → s1；排空至 100 → `100:tick s1#1`。`apply(200,"E","y","P")` → `created` s2（next_tick 300），s1 不受影响；排空至 200 → `200:tick s1#2`、`200:expired s1`。此时 s2 在 300 的触发未出队，`apply(400,"F","x","P")` → `due_pending`，前后快照相等；`apply(300,"F","x","P")` → `created` s3。
+
 ## 7. 实施拆分与交付顺序
 
 本设计的实现仍使用 Task ID **WS1-M03-S02**（Implementation，Manual Acceptance Required: No），单一候选交付：
 
 1. **设计门禁。** 本文作为普通技术设计经独立 Design Review PASS，并按 AGENTS.md 的本地交付流程进入 MKit main 后，才开始生产实现。新增公共入口若被 PM 判定需要负责人的公共契约决定，按正式规范另行取得，不以本候选代替。
 2. **MKit 实现**（一个候选，一次独立 Code Review）：
-   - 新增 `status_ledger.gd`（含 `##` 注释）与 `.uid`；新增 `test_status_ledger.gd` 与 `.uid`，覆盖 L01–L14。
+   - 新增 `status_ledger.gd`（含 `##` 注释）与 `.uid`；新增 `test_status_ledger.gd` 与 `.uid`，覆盖 L01–L15。
    - Architecture 的战斗模拟段落增加一段 StatusLedger 的边界说明；`CHANGELOG.md` 的 Unreleased 增加 WS1-M03-S02 条目（新增 API，非 breaking）；运行 `make docs-api` 提交生成的 reference。
    - 按[本目录生命周期](README.md#生命周期与批准证据)，正式契约归档后把本设计从活动索引和目录移除。
    - 在锁定 Godot 上运行 `make check` 与 `make forest-test`；独立 Code Review 依据本文 §5、§6 核对测试的实际断言与覆盖。
@@ -337,6 +352,6 @@ REFRESH 与 ADD_STACK 在时长相同、`T ≥` 上次施加时刻的前提下�
 
 ## 8. 验证与批准状态
 
-本候选只新增本文并修改索引一行，属于 docs-only 变更。验证方式：核对本地链接与锚点，`git diff --stat` 只含这两个文件，运行 `python3 tools/check_docs_sync.py`；不涉及生成 reference 与 GUT。L01–L14 的数值由设计方手算，Reviewer 须按 §3 独立复算。
+本候选只新增本文并修改索引一行，属于 docs-only 变更。验证方式：核对本地链接与锚点，`git diff --stat` 只含这两个文件，运行 `python3 tools/check_docs_sync.py`；不涉及生成 reference 与 GUT。L01–L15 的数值由设计方手算，Reviewer 须按 §3 独立复算。
 
 本文是候选设计，Reviewed SHA 与批准记录以独立 Design Review 和交付记录为准。批准前，`StatusLedger` 不是 MKit 当前能力；批准后、实现交付前也不是。

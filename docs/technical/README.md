@@ -46,3 +46,4 @@
 - [空间选敌查询](spatial-target-queries.md) — WS1-M02-S04 候选设计，定义同一世界内的只读最近、圆形及方向查询与验收向量。
 - [攻击形状与命中事实](spatial-attack-facts.md) — WS1-M02-S05 候选设计，定义圆形及定向矩形判定、有序事实、独立重查与显式 M01 结算。
 - [投射物运动、首接触与结束事实](spatial-projectiles.md) — WS1-M02-S06 上游候选设计及 AC03/05 验收向量。
+- [Durable Document Persistence](durable-document-persistence.md) — Petbound WS1-M04-S02 上游候选设计，定义无场景树 JSON 文档写入、三态提交、候选读取、故障接缝与 SaveService 共享文件协议。

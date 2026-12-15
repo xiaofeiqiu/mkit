@@ -47,6 +47,7 @@ class InFlight:
 	var speed2: _Rational
 	var range_value: _Rational
 	var approximate_speed: float
+	var certified_speed: _Number.CertifiedSpeed
 	var deadline: int
 	# Built on demand for the current segment only when exact work is needed.
 	var segment: _Segment
@@ -136,7 +137,8 @@ class Record:
 		return runtime != null and runtime.is_context_live(context) and not scope.is_closed
 
 	func _eligible(entry: Entry) -> bool:
-		return entry != null and not entry.scope.is_closed and not context.read_actor(entry.actor).get("dead", true)
+		# Only within a live world check, never across a callback or settlement.
+		return entry != null and not entry.scope.is_closed and context._runtime()._bound_and_alive(context, entry.actor)
 
 	func _writable() -> bool:
 		return _live() and context._runtime()._writable() and (
@@ -365,11 +367,8 @@ func _prepare_motion(record: Record, rows: Array) -> Dictionary:
 		if not row is Dictionary or row.size() != 3 or not row.get("member") is Member or not (
 				row.get("delta") is Vector2 and row.get("facing") is Vector2):
 			return {}
-		var member: Member = row.member
-		if not eligible(member):
-			return {}
-		var entry := record.entries[member]
-		if entry.scope.is_closed or requests.has(entry):
+		var entry: Entry = record.entries.get(row.member)
+		if not record._eligible(entry) or requests.has(entry):
 			return {}
 		requests[entry] = row
 	var entries := requests.keys()
@@ -830,7 +829,7 @@ static func _earlier_event(lhs: Dictionary, rhs: Dictionary) -> bool:
 
 # Without u, progress to the segment end. Remaining range is the rounded
 # distance - |v| * ms / 1000 at the exact elapsed millisecond ms of u.
-func _progress(record: Record, flight: Flight, u: _Root = null) -> void:
+func _progress(record: Record, flight: Flight, u: _Root = null, reason := "") -> void:
 	var state := flight._state
 	var data := record.flights[flight]
 	state.last_step_ms = record._now()
@@ -839,17 +838,55 @@ func _progress(record: Record, flight: Flight, u: _Root = null) -> void:
 		return
 	if u == null:
 		var finish := data.elapsed + record.period
-		var ms := _Rational.whole(finish)
-		var travel2 := _Root.rational(data.speed2.mul(ms.mul(ms)))
 		state.position = _end_position(record, flight, finish)
-		# The estimate only selects a rounding cell. Its midpoints are still
-		# checked with the exact squared distance before accepting the result.
-		state.remaining_range = travel2.remaining(data.range_value, data.distance - data.approximate_speed * finish)
+		state.remaining_range = _end_remaining(data, finish)
 	else:
-		var ms := u.affine(_Rational.whole(data.elapsed), _Rational.whole(record.period))
-		var travel2 := ms.squared().affine(_Rational.whole(0), data.speed2)
 		state.position = _segment(record, flight).path.position(u)
-		state.remaining_range = travel2.remaining(data.range_value)
+		# Only the winning range event sets an unconditional +0 in _finish.
+		if reason != "range":
+			var ms := u.affine(_Rational.whole(data.elapsed), _Rational.whole(record.period))
+			var travel2 := ms.squared().affine(_Rational.whole(0), data.speed2)
+			state.remaining_range = travel2.remaining(data.range_value)
+
+
+static func _end_remaining(data: InFlight, finish: int) -> float:
+	# The first complete moving segment starts at elapsed zero. A failed
+	# certification stays null, while a rounding ambiguity lasts just one tick.
+	if data.elapsed == 0:
+		data.certified_speed = _Number.CertifiedSpeed.try_create(data.speed2, data.approximate_speed, data.distance)
+	if data.certified_speed != null:
+		var remaining := _certified_remaining(data.certified_speed, data.distance, finish)
+		if not is_nan(remaining):
+			return remaining
+	var ms := _Rational.whole(finish)
+	var travel2 := _Root.rational(data.speed2.mul(ms.mul(ms)))
+	return travel2.remaining(data.range_value, data.distance - data.approximate_speed * finish)
+
+
+# For the original range and integral motion time only. Do not reassociate or
+# fuse these binary64 operations. NAN requests exact midpoint comparisons.
+static func _certified_remaining(speed: _Number.CertifiedSpeed, distance: float, finish: int) -> float:
+	if finish < 1 or finish >= (1 << 26):
+		return NAN
+	# Both products fit exactly in 53 bits. Recover the two rounding errors.
+	var a := speed.high * finish
+	var b := speed.low * finish
+	var product := a + b
+	var product_error := _sum_residual(a, b, product)
+	var difference := distance - product
+	var difference_error := _sum_residual(distance, -product, difference)
+	var residual := difference_error - product_error
+	var correction := speed.correction * finish
+	var tail := residual - correction
+	# In units of max(distance, product), speed error is below 2^-89
+	# and rounding of the low terms costs less than 4 * 2^-98.
+	const GUARD := 2.0 ** -80
+	var guard := maxf(distance, product) * GUARD
+	var lower := tail - guard
+	var upper := tail + guard
+	var lo := difference + lower
+	var hi := difference + upper
+	return lo if is_finite(lo) and lo > 0.0 and lo == hi else NAN
 
 
 # Each coordinate is origin + v * ms / 1000, evaluated in binary64 within
@@ -873,7 +910,7 @@ func _finish(record: Record, flight: Flight, reason: String, u: _Root = null, ex
 	var state := flight._state
 	var end := {"sequence": state.sequence, "source_id": state.source_id, "at_ms": record._now(), "reason": reason}
 	if u != null:
-		_progress(record, flight, u)
+		_progress(record, flight, u, reason)
 		end.a = record._now() - record.period
 		end.b = record._now()
 		end.u = u.project()

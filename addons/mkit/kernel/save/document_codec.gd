@@ -89,7 +89,12 @@ func decode(bytes: PackedByteArray) -> Variant:
 func _scan(text: String, exact: Dictionary) -> int:
 	# The engine already checked nesting and separators. Only scan tokens
 	# whose relaxed parsing or numeric conversion can hide invalid input.
-	var token := RegEx.create_from_string(r'"(?:[^"\\\x00-\x1f]++|\\.)*+"|"|:|,\s*[}\]]|[-+0-9.][-+0-9.eE]*')
+	# Godot's old save writer left U+0001–0007 and U+000E–001F raw
+	# inside strings. Accept only those literals, only for scene saves.
+	# Outside strings both formats allow just the JSON whitespace controls.
+	var forbidden := r'\x00\x08-\x0d' if _format == Format.SAVE_ENVELOPE else r'\x00-\x1f'
+	var quoted := r'"(?:[^"\\%s]++|\\[^\x00-\x1f])*+"' % forbidden
+	var token := RegEx.create_from_string(quoted + r'|["\x00-\x08\x0b\x0c\x0e-\x1f]|:|,\s*[}\]]|[-+0-9.][-+0-9.eE]*')
 	var number := RegEx.create_from_string(r'^(-?)(0|[1-9][0-9]*)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$')
 	var count := 0
 	var ordinal := 0
@@ -97,7 +102,7 @@ func _scan(text: String, exact: Dictionary) -> int:
 		var literal := match_token.get_string()
 		if literal == ":":
 			count += 1
-		elif literal == '"' or literal.begins_with(","):
+		elif literal == '"' or literal.begins_with(",") or literal.unicode_at(0) < 32:
 			return -1
 		elif literal.begins_with('"'):
 			# Godot replaces an escaped NUL with U+FFFD when parsing.
@@ -110,14 +115,15 @@ func _scan(text: String, exact: Dictionary) -> int:
 			# Short, non-exponent tokens already fit the parser's exact
 			# integer range. Include long decimals such as MAX_SAFE_INT.0
 			# whose fractional zero can still change Godot's rounding.
-			if _format == Format.SAVE_ENVELOPE and (literal.length() >= 16 or literal.containsn("e")):
+			if literal.length() >= 16 or literal.containsn("e"):
 				var integer: Variant = _exact_integer(parts)
-				if integer == null and literal.is_valid_int():
-					return -1 # Outside signed int64, never clamp a save token.
-				if integer != null:
-					exact[ordinal] = float(integer) if SaveData.read_int(integer) != null else integer
-			elif literal.is_valid_int() and (literal.length() > 17 or SaveData.read_int(literal.to_int()) == null):
-				return -1
+				if SaveData.read_int(integer) != null:
+					exact[ordinal] = float(integer)
+				elif _format == Format.SAVE_ENVELOPE and integer != null:
+					exact[ordinal] = integer
+				elif literal.is_valid_int():
+					return -1 # Integer token outside this format's range.
+				# Other decimal/exponent tokens retain the parsed finite float.
 			ordinal += 1
 	return count
 

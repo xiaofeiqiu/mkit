@@ -65,14 +65,15 @@ class HeadlessRun extends RunDirector:
 
 class AlteredStore extends ObservedStore:
 	var change_temp := false
+	var original_number: String
 	var number: String
 
 	func _on_checkpoint(point: String, index: int) -> void:
 		super(point, index)
 		if point == "K1":
-			# Change just the number, keeping the same live timestamp and envelope.
+			# Change only the number, keeping all other fields (including any timestamp).
 			var temp := _path + ".tmp"
-			var changed := FileAccess.get_file_as_string(temp).replace("9007199254740993", number)
+			var changed := FileAccess.get_file_as_string(temp).replace(original_number, number)
 			if change_temp:
 				files._put(temp, changed)
 			else:
@@ -298,6 +299,34 @@ func test_dd04_reconcile_uses_new_value_then_original_raw_bytes_or_proven_absenc
 			assert_eq(store.points, ["K1/0", "K2/0", "K4/0"])
 
 
+func test_dd03_dd04_safe_integer_decimal_cannot_confirm_a_neighboring_value() -> void:
+	var boundary := '{"revision":9007199254740991.0}'
+	var neighbor := {"revision": SaveData.MAX_SAFE_INT - 1}
+	_seed()
+	var temp := AlteredStore.new(_path, 2)
+	temp.original_number = str(neighbor.revision)
+	temp.number = "9007199254740991.0"
+	temp.change_temp = true
+	_assert_result(temp.write_document(neighbor, _validate), Status.NOT_COMMITTED, Code.TEMP_MISMATCH, Step.TEMP_VALIDATE)
+	assert_eq(temp.points, ["K1/0"])
+	assert_eq(temp.files.attempts, 0)
+	assert_eq(_formal(), [_raw(3), _raw(2), _raw(1)])
+
+	_seed()
+	var store := ObservedStore.new(_path, 0)
+	store.files.replacement_text = boundary
+	_assert_result(store.write_document(neighbor, _validate), Status.UNCERTAIN, Code.REPLACE_UNCERTAIN, Step.RECONCILE)
+	assert_eq(_text(), boundary)
+	store.files.replacement_text = ""
+	store.files.fault = "rename"
+	_assert_result(store.write_document(neighbor, _validate), Status.NOT_COMMITTED, Code.PRIMARY_REPLACE_FAILED, Step.PRIMARY_REPLACE)
+	assert_false(store.points.has("K5/0"))
+	var equivalent := store.write_document({"revision": SaveData.MAX_SAFE_INT}, _validate)
+	_assert_result(equivalent, Status.COMMITTED, Code.REPLACE_CONFIRMED, Step.RECONCILE)
+	assert_eq(store.points.count("K5/0"), 1)
+	assert_eq(_text(), boundary)
+
+
 func test_dd05_invalid_or_missing_sources_never_destroy_valid_backups() -> void:
 	for old in [null, "{", _raw(0)]:
 		_seed(0)
@@ -354,6 +383,21 @@ func test_dd06_read_all_slots_and_temporaries_without_adoption_or_repair() -> vo
 		assert_true(operation.begins_with("observe "))
 	var missing_parent := Store.new(_dir.path_join("absent/file"))
 	assert_eq(missing_parent.read_candidates(_validate).candidates[0].presence, Presence.UNKNOWN)
+
+
+func test_dd06_dd07_exact_safe_decimals_and_exponents_keep_float_semantics() -> void:
+	var store := Store.new(_path, 1)
+	_put("", '{"z":[0.25,{"n":-9007199254740991.0}],"revision":9007199254740991.0}')
+	_put(".bak1", '{"revision":90071992547409910e-1,"f":[1.5,1e16,1e20]}')
+	var read := store.read_candidates(_validate)
+	for candidate in read.candidates:
+		assert_true(candidate.valid)
+		assert_eq(SaveData.read_int(candidate.document.revision), SaveData.MAX_SAFE_INT)
+	assert_eq(SaveData.read_int(read.candidates[0].document.z[1].n), -SaveData.MAX_SAFE_INT)
+	assert_eq(read.candidates[1].document.f, [1.5, 1e16, 1e20])
+	var floats := {"values": [float(SaveData.MAX_SAFE_INT), 1.5, 1e16, 1e20]}
+	_assert_result(store.write_document(floats, _accept), Status.COMMITTED, Code.OK, Step.NONE)
+	assert_eq_deep(store.read_candidates(_accept).candidates[0].document, floats)
 
 
 func test_dd06_invalid_json_and_validator_rejections_never_expose_a_document() -> void:
@@ -487,6 +531,116 @@ func test_dd09_legacy_codec_clamp_scope_fallback_and_schema_migration() -> void:
 	assert_signal_emit_count(save, "load_completed", 2)
 
 
+func _legacy_save(payload: Dictionary) -> String:
+	# The schema 2 writer used Godot's indented JSON directly.
+	return JSON.stringify({
+		"schema_version": 2, "save_version": 1, "game_version": "0.1.0",
+		"timestamp": "2026-12-01T00:00:00", "profile_id": "profile_001",
+		"roots": {"owner": payload}, "entities": {}, "scopes": {"global": {"owner": payload}},
+	}, "  ")
+
+
+func test_dd09_legacy_raw_controls_restore_rotate_by_bytes_and_resave_as_standard_json() -> void:
+	var controls := ""
+	for code in range(1, 32):
+		if code < 8 or code > 13:
+			controls += String.chr(code)
+	var payload := {"origin": "primary", "fields": {controls: ['"\\' + controls, "\\u0000", "\\u0001", "\n\t"]}}
+	var older := {"origin": "backup", "value": controls}
+	var primary := _legacy_save(payload)
+	var backup := _legacy_save(older)
+	assert_true(primary.contains(controls))
+	assert_eq_deep(JSON.parse_string(primary).roots.owner, payload)
+	_put("", primary)
+	_put(".bak1", backup)
+	_put(".bak2", _legacy_save({"origin": "oldest"}))
+	var store := ObservedStore.new(_path, 2)
+	var read := store.read_candidates(_accept)
+	assert_eq(read.candidates[0].code, Code.INVALID_JSON)
+	assert_eq(read.candidates[1].code, Code.INVALID_JSON)
+	assert_true(read.candidates[2].valid)
+	var save := ObservedSave.new()
+	add_child_autofree(save)
+	save.store = store
+	save.save_path = _path
+	save.backup_count = 2
+	save.save_version = 2 # The attempted value must differ even if timestamps match.
+	var provider := PayloadProvider.new()
+	add_child_autofree(provider)
+	provider.save_id = "owner"
+	save.register_saveable_scope(provider)
+	assert_true(save.load_game(null))
+	assert_eq(save.last_load_status, "primary")
+	assert_true(save.load_errors.is_empty())
+	assert_eq_deep(provider.payload, payload)
+	store.files.fault = "rename"
+	assert_false(save.save_game(null))
+	assert_push_error("PRIMARY_REPLACE_FAILED")
+	for suffix in ["", ".bak1", ".bak2"]:
+		var expected := backup if suffix == ".bak2" else primary
+		assert_eq(FileAccess.get_file_as_bytes(_path + suffix), expected.to_utf8_buffer())
+	store.files.fault = ""
+	_put("", "{")
+	provider.payload.clear()
+	assert_true(save.load_game(null))
+	assert_eq(save.last_load_status, "backup_1")
+	assert_eq_deep(provider.payload, payload)
+	assert_true(save.save_game(null))
+	var rewritten := store.read_candidates(_accept).candidates[0]
+	assert_true(rewritten.valid)
+	assert_eq_deep(rewritten.document.scopes.global.owner, payload)
+	provider.payload.clear()
+	assert_true(save.load_game(null))
+	assert_eq(save.last_load_status, "primary")
+	assert_eq_deep(provider.payload, payload)
+	assert_eq(_text(".bak1"), primary)
+	assert_eq(_text(".bak2"), backup)
+	_put("", "{")
+	_put(".bak1", "{")
+	assert_true(save.load_game(null))
+	assert_eq(save.last_load_status, "backup_2")
+	assert_eq_deep(provider.payload, older)
+
+
+func test_dd09_equivalent_legacy_escapes_do_not_prove_old_bytes_are_unchanged() -> void:
+	var original := _legacy_save({"text": String.chr(1)})
+	var escaped := original.replace(String.chr(1), "\\u0001")
+	assert_ne(original, escaped)
+	assert_eq_deep(JSON.parse_string(original), JSON.parse_string(escaped))
+	_put("", original)
+	var save := ObservedSave.new()
+	add_child_autofree(save)
+	save.save_path = _path
+	save.store = ObservedStore.new(_path, 0)
+	save.store.files.replacement_text = escaped
+	assert_false(save.save_game(null))
+	assert_push_error("REPLACE_UNCERTAIN")
+	assert_eq(_text(), escaped)
+	assert_true(save.load_game(null))
+
+
+func test_dd09_legacy_control_exception_only_applies_inside_old_quoted_strings() -> void:
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = _path
+	var store := Store.new(_path)
+	var envelope := _legacy_save({"value": "marker"})
+	for code in range(1, 32):
+		var control := String.chr(code)
+		var quoted := envelope.replace("marker", control)
+		_put("", quoted)
+		assert_eq(store.read_candidates(_accept).candidates[0].code, Code.INVALID_JSON, str(code))
+		assert_eq(save.load_game(null), code < 8 or code > 13, str(code))
+		if code not in [9, 10, 13]:
+			_put("", envelope.replace('"marker"', control + '"marker"'))
+			assert_eq(store.read_candidates(_accept).candidates[0].code, Code.INVALID_JSON, str(code))
+			assert_false(save.load_game(null), str(code))
+	for invalid in ["\\u0000", "\\v", "\\" + String.chr(1)]:
+		_put("", envelope.replace("marker", invalid))
+		assert_eq(store.read_candidates(_accept).candidates[0].code, Code.INVALID_JSON)
+		assert_false(save.load_game(null))
+
+
 func test_dd09_legacy_integer_tokens_restore_resave_and_rotate_without_rounding() -> void:
 	var save := SaveService.new()
 	add_child_autofree(save)
@@ -594,6 +748,7 @@ func test_dd09_legacy_temp_and_reconcile_compare_exact_numbers() -> void:
 	]:
 		_clear_files()
 		var store := AlteredStore.new(_path, 0)
+		store.original_number = str(provider.revision)
 		store.change_temp = row[0]
 		store.number = row[1]
 		var save := ObservedSave.new()

@@ -242,6 +242,20 @@ Entity died: player_12345
 
 移除来源也要检查返回值。若剩余倍率会使乘积下溢，原来源保留，可在同一个 `apply_batch` 中联合替换或移除相关来源。拒绝时不改变基础值、来源、缓存与 HP，也不发出 `stat_changed`。升级前应检查旧内容和存档，重建这类倍率的实体属性组会拒绝恢复。确实需要零时，在定义域允许的前提下显式使用零倍率。
 
+### Simulation 属性批次的临时条件
+
+对已绑定的 Actor，如果本次批次要求某个属性的最终有效值落在指定范围内，用 `CombatContext.apply_stats_in_ranges`。例如，`x` 当前基础值为 1，来源 A 加 3，来源 B 乘 0.5。只允许零或闭区间 [1, 4] 时，单撤 A 会得到 0.5。下面第一次调用返回 `REJECTED` 和 `effective_value_outside_ranges`，A 仍在。第二次一起撤下 A、B，得到 1，返回 `COMMITTED`。
+
+```gdscript
+var allowed := [[0.0, 0.0], [1.0, 4.0]]
+var single := context.apply_stats_in_ranges(actor, {}, {"A": []}, "x", allowed)
+var both := context.apply_stats_in_ranges(actor, {}, {"A": [], "B": []}, "x", allowed)
+```
+
+属性名用已声明的 String。闭区间用非空 Array，每项是两个有限 float 组成的 Array，左端不得大于右端。允许单点、任意顺序和重叠，所有项都须合法。比较使用精确的 binary64，正负零相等。该入口只接受原版 `StatDefinition` 和 `StatModifier` 脚本，包括其他操作留下的定义和修饰。调用方串行执行，在发布前保持输入不变。条件仅用于本次调用，不影响普通 `apply_stats`。
+
+即使该属性没变或整个批次没有变化，也要满足条件。有效值已计入所有保留来源、覆盖、夹取与定义域策略。原批次错误优先，例如允许零仍不能通过 `multiply_underflow`。拒绝和 `NO_CHANGE` 均不分配操作 ID，也不发布事实。若生命上限变化，按顺序交付返回的 [health_changed 回执](../event_payloads.md#simulation-实例战斗事实)。`ACCEPTED_FAILED` 表示属性和 HP 已提交，交付已接受的回执后在安全边界关闭 Runtime，不要重试。
+
 ### ResourcePoolComponent
 
 | 字段 | 类型/默认 | 含义 | 什么时候改 |

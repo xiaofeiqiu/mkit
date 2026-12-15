@@ -45,4 +45,3 @@
 - [空间选敌查询](spatial-target-queries.md) — WS1-M02-S04 候选设计，定义同一世界内的只读最近、圆形及方向查询与验收向量。
 - [攻击形状与命中事实](spatial-attack-facts.md) — WS1-M02-S05 候选设计，定义圆形及定向矩形判定、有序事实、独立重查与显式 M01 结算。
 - [投射物运动、首接触与结束事实](spatial-projectiles.md) — WS1-M02-S06 上游候选设计及 AC03/05 验收向量。
-- [CombatContext 属性批次提交前的有效值校验](stat-candidate-check.md) — WS1-M03-S05 上游候选设计，按调用方声明的区间原子校验已绑定 Actor 的候选有效值。

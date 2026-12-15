@@ -59,6 +59,8 @@ func heal(source: CombatRuntime.Actor, target: CombatRuntime.Actor, amount: floa
 
 ## Atomically change bases and replace complete modifier sources on a bound actor.
 ## A maximum change publishes health_changed after the attributes and HP commit.
+## StatBlock rejection (including multiply_underflow) returns REJECTED with the
+## original reason and empty receipts before allocating an operation ID or publishing.
 func apply_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary) -> Dictionary:
 	var runtime := _runtime()
 	return runtime._apply_stats(self, actor, bases, sources) if runtime != null else CombatRuntime._reject("inactive_context")

@@ -1,5 +1,7 @@
 extends GutTest
 
+const UNDERFLOW := {"status": StatBlock.Status.REJECTED, "reason": "multiply_underflow", "changes": {}}
+
 
 func _definition(id: String) -> StatDefinition:
 	var definition := StatDefinition.new()
@@ -218,3 +220,145 @@ func test_removal_is_validated_and_atomic() -> void:
 	assert_eq(block.apply_batch({}, {"positive": [], "negative": []}).status, StatBlock.Status.SUCCESS)
 	assert_true(block.modifiers_snapshot().is_empty())
 	assert_eq(_value(block, "bounded"), 5.0)
+
+
+# The least positive binary64 is one unit in the last place at zero.
+func _least_positive() -> float:
+	var u := PackedByteArray([1, 0, 0, 0, 0, 0, 0, 0]).decode_double(0)
+	assert_true(u > 0.0)
+	assert_eq(u * 0.5, 0.0)
+	return u
+
+
+func _factor(source: String, value: float, index := 0) -> StatModifier:
+	return _modifier(source, str(index), "x", StatModifierDefinition.Operation.PERCENT_MULTIPLY, value, index)
+
+
+func _halves(source: String, count: int) -> Array[StatModifier]:
+	var modifiers: Array[StatModifier] = []
+	for index in count:
+		modifiers.append(_modifier(source, str(index), "x", StatModifierDefinition.Operation.PERCENT_MULTIPLY, 0.5))
+	return modifiers
+
+
+func _snapshot(block: StatBlock, life: ActorLife = null) -> Dictionary:
+	var records: Array[Dictionary] = []
+	for modifier in block.modifiers_snapshot():
+		records.append(modifier.to_save_data())
+	var values := block.effective_snapshot()
+	var queries := {}
+	for id in values:
+		queries[id] = block.query(id)
+	var state := {"base": block.base_snapshot(), "records": records, "values": values, "queries": queries}
+	if life != null:
+		state.life = [life.max_hp(), life.current_hp(), life.is_dead()]
+	return state
+
+
+func _assert_underflow(block: StatBlock, bases: Dictionary, sources: Dictionary, life: ActorLife = null) -> void:
+	var before := _snapshot(block, life)
+	assert_eq(block.validate_batch(bases, sources), UNDERFLOW)
+	assert_eq(_snapshot(block, life), before)
+	assert_eq(block.apply_batch(bases, sources), UNDERFLOW)
+	assert_eq(_snapshot(block, life), before)
+
+
+func test_mul_01_cumulative_factor_binary64_boundary_across_sources() -> void:
+	var u := _least_positive()
+	var block := _block([_definition("x")], {"x": 10.0})
+	var a := _halves("A", 600)
+	var b := _halves("B", 474)
+	assert_eq(block.replace_source("A", a).status, StatBlock.Status.SUCCESS)
+	assert_eq(_value(block, "x"), 10.0 * pow(2.0, -600))
+	assert_eq(block.replace_source("B", b).status, StatBlock.Status.SUCCESS)
+	assert_eq(_value(block, "x"), 10.0 * u)
+	b.append(_factor("B", 0.5, 474))
+	var before := _snapshot(block)
+	assert_eq(block.replace_source("B", b), UNDERFLOW)
+	assert_eq(_snapshot(block), before)
+	assert_eq(block.source_snapshot("B").size(), 474)
+	var empty := _block([_definition("x")], {"x": 10.0})
+	_assert_underflow(empty, {}, {"A": a, "B": b})
+	a.reverse()
+	b.reverse()
+	_assert_underflow(empty, {}, {"B": b, "A": a})
+
+
+func test_mul_02_final_product_signed_zero_and_base_change() -> void:
+	var u := _least_positive()
+	var half := {"A": [_factor("A", 0.5)]}
+	for base in [u, -u]:
+		_assert_underflow(_block([_definition("x")], {"x": base}), {}, half)
+	var block := _block([_definition("x")], {"x": 2.0 * u})
+	assert_eq(block.apply_batch({}, half).status, StatBlock.Status.SUCCESS)
+	assert_eq(_value(block, "x"), u)
+	var before := _snapshot(block)
+	assert_eq(block.set_base_batch({"x": u}), UNDERFLOW)
+	assert_eq(_snapshot(block), before)
+
+
+func test_mul_03_legitimate_zeroes() -> void:
+	var u := _least_positive()
+	var half := _factor("A", 0.5, 1)
+	for modifiers in [
+		[_factor("A", 0.0), half],
+		[_factor("A", -0.0), half],
+		[_modifier("A", "flat", "x", StatModifierDefinition.Operation.FLAT_ADD, -10.0), half],
+		[_modifier("A", "percent", "x", StatModifierDefinition.Operation.PERCENT_ADD, -1.0), half],
+		[_modifier("A", "override", "x", StatModifierDefinition.Operation.OVERRIDE, 0.0)],
+		[_modifier("A", "cap", "x", StatModifierDefinition.Operation.CLAMP_MAX, 0.0)],
+		[_factor("A", 0.0), _factor("A", u, 1), _factor("A", 0.5, 2)]
+	]:
+		var block := _block([_definition("x")], {"x": 10.0})
+		assert_eq(block.replace_source("A", modifiers).status, StatBlock.Status.SUCCESS)
+		assert_eq(_value(block, "x"), 0.0)
+	var additive := _block([_definition("x")], {"x": u})
+	var percent := _modifier("A", "percent", "x", StatModifierDefinition.Operation.PERCENT_ADD, -0.5)
+	assert_eq(additive.replace_source("A", [percent]).status, StatBlock.Status.SUCCESS)
+	assert_eq(_value(additive, "x"), 0.0)
+
+
+func test_mul_03_later_modifiers_and_domain_cannot_mask_underflow() -> void:
+	var u := _least_positive()
+	var tiny := _factor("A", u)
+	var half := _factor("A", 0.5, 1)
+	var ordinary := _block([_definition("x")], {"x": 10.0})
+	_assert_underflow(ordinary, {}, {"A": [_factor("A", 0.0, 2), half, tiny]})
+	_assert_underflow(ordinary, {"x": 0.0}, {"A": [tiny, half, _factor("A", 2.0, 2)]})
+	var small := _block([_definition("x")], {"x": u})
+	for operation in [StatModifierDefinition.Operation.OVERRIDE, StatModifierDefinition.Operation.CLAMP_MIN]:
+		_assert_underflow(small, {}, {"A": [half, _modifier("A", "limit", "x", operation, 1.0)]})
+	var bounded := _definition("x")
+	bounded.min_value = 1.0
+	bounded.min_policy = StatDefinition.BoundaryPolicy.CLAMP
+	_assert_underflow(_block([bounded], {"x": 1.0}), {}, {"A": [tiny, half]})
+	var large := _factor("A", 1e308)
+	var overflow := _factor("A", 1e308, 1)
+	assert_eq(ordinary.replace_source("A", [large, overflow, _factor("A", 0.0, 2)]).reason, "non_finite_intermediate")
+	assert_eq(ordinary.replace_source("A", [tiny, half, _factor("A", -1.0, 2)]).reason, "negative_factor")
+
+
+func test_mul_04_removal_must_validate_remaining_product() -> void:
+	var u := _least_positive()
+	var block := _block([_definition("x")], {"x": u})
+	var sources := {"A": [_factor("A", 2.0)], "B": [_factor("B", 0.5)]}
+	assert_eq(block.apply_batch({}, sources).status, StatBlock.Status.SUCCESS)
+	assert_eq(_value(block, "x"), u)
+	var before := _snapshot(block)
+	_assert_underflow(block, {}, {"A": []})
+	assert_eq(block.remove_source("A"), UNDERFLOW)
+	assert_eq(_snapshot(block), before)
+	assert_eq(block.apply_batch({}, {"A": [], "B": []}).status, StatBlock.Status.SUCCESS)
+	assert_true(block.modifiers_snapshot().is_empty())
+	assert_eq(block.remove_source("A").status, StatBlock.Status.NO_CHANGE)
+
+
+func test_mul_05_rejection_preserves_bound_life_and_all_attributes() -> void:
+	var block := _block([_definition("capacity"), _definition("x")], {"capacity": 100.0, "x": _least_positive()})
+	var life := ActorLife.new()
+	assert_true(life.configure(block, "capacity", 90.0, ActorLife.MaxPolicy.KEEP_CURRENT, false))
+	_assert_underflow(block, {"capacity": 50.0}, {"A": [_factor("A", 0.5)]}, life)
+	assert_eq(block.set_base_batch({"capacity": 50.0}).status, StatBlock.Status.SUCCESS)
+	assert_eq(life.max_hp(), 50.0)
+	assert_eq(life.current_hp(), 50.0)
+	assert_false(life.is_dead())

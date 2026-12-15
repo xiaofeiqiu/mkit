@@ -107,6 +107,8 @@ func remove_source(source_id: String) -> Dictionary:
 
 
 ## Atomically apply base changes and complete source replacements/removals.
+## StatBlock rejection (including multiply_underflow) is returned unchanged,
+## without emitting stat_changed.
 ## Reentrant mutations during this adapter's synchronous signal delivery are rejected.
 func apply_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictionary:
 	if _publishing:

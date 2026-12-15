@@ -116,7 +116,13 @@ func remove_source(source_id: String) -> Dictionary:
 ## Each source_changes value is an Array of StatModifier; an empty array removes that source.
 ## Results include changed effective values (old/new). A bound ActorLife maximum change
 ## includes life (before/after HP, old_max/new_max, signed actual and reason=max_changed).
-## Rejected batches leave all attributes, sources and HP unchanged.
+## While accumulating PERCENT_MULTIPLY factors in (priority, source_id, modifier_id)
+## order and applying their product to the additive result, two nonzero operands
+## rounding to zero reject the batch with reason "multiply_underflow". This check
+## precedes overrides and clamps. Explicit zero and nonzero subnormal results are
+## allowed subject to the stat domain. The PERCENT_ADD step is unchanged.
+## Rejected batches return empty changes and no life entry, leaving all attributes,
+## sources and HP unchanged. This also applies when removing a source.
 func apply_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictionary:
 	var staged := {}
 	var result := _prepare_batch(base_changes, source_changes, staged)
@@ -125,7 +131,8 @@ func apply_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictio
 	return result
 
 
-## Validate the identical complete candidate without mutating base, sources or cached values.
+## Validate the identical complete candidate with the same rejection reasons as
+## apply_batch, without mutating base, sources, cached values or HP.
 func validate_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dictionary:
 	return _prepare_batch(base_changes, source_changes, {})
 
@@ -250,7 +257,10 @@ func _evaluate(definition: StatDefinition, base: float, sources: Dictionary) -> 
 			StatModifierDefinition.Operation.PERCENT_ADD:
 				percent += modifier.value
 			StatModifierDefinition.Operation.PERCENT_MULTIPLY:
-				factor *= modifier.value
+				var next_factor := factor * modifier.value
+				if _multiply_underflow(factor, modifier.value, next_factor):
+					return _rejected("multiply_underflow")
+				factor = next_factor
 			StatModifierDefinition.Operation.OVERRIDE:
 				override_value = modifier.value
 			StatModifierDefinition.Operation.CLAMP_MIN:
@@ -266,7 +276,10 @@ func _evaluate(definition: StatDefinition, base: float, sources: Dictionary) -> 
 	value *= additive_factor
 	if not is_finite(value):
 		return _rejected("non_finite_intermediate")
-	value *= factor
+	var product := value * factor
+	if _multiply_underflow(value, factor, product):
+		return _rejected("multiply_underflow")
+	value = product
 	if not is_finite(value):
 		return _rejected("non_finite_intermediate")
 	if override_value != null:
@@ -280,6 +293,10 @@ func _evaluate(definition: StatDefinition, base: float, sources: Dictionary) -> 
 	if resolved == null or float(resolved) < lower or float(resolved) > upper:
 		return _rejected("effective_value_outside_domain")
 	return {"status": Status.SUCCESS, "reason": "", "value": resolved}
+
+
+func _multiply_underflow(left: float, right: float, product: float) -> bool:
+	return product == 0.0 and left != 0.0 and right != 0.0
 
 
 func _before(a: StatModifier, b: StatModifier) -> bool:

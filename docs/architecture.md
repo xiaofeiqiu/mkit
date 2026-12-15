@@ -18,6 +18,14 @@ CombatContext 可在 idle 打开一个 CombatWorld。布局由边界和带唯一
 
 `StatusLedger` 是战斗模拟中无 Node 的纯值状态台账，不依赖 Simulation、CombatRuntime 或 CombatWorld。owner 以整数逻辑毫秒调用 `apply` 与 `next_due`；台账不持有时钟、不读帧 delta、不注册服务、不发事件，也没有回调。它按 `(target_key, status_id, source_key)` 归并实例，执行 REFRESH、ADD_STACK、REPLACE、INDEPENDENT 四种叠层规则，并按到期时刻、同刻触发先于到期、实例序号的顺序逐个交出周期触发和到期。何时推进、事件在哪一阶段出队都由 owner 决定。非法调用整体拒绝且不改变状态；`snapshot` 与 `restore` 以校验过的值快照往返。效果执行、结束原因映射、作用域清理与持久化编码归组合层。场景域 `StatusEffectController` 保持帧时间语义，与台账互不依赖。契约见 API reference 中的 StatusLedger。
 
+## 文档存储与场景恢复（Kernel/save）
+
+`DurableDocumentStore` 为独占路径提供同步 JSON 存储。它无需 Node 或服务注册表，不发布事件，也不选择恢复来源。调用方串行化同一路径及其后缀文件的访问，提交完整值文档并提供同步、确定、无副作用的校验器。读取得到主档及各启用备份的独立候选和临时文件诊断。存在性未知时，调用方不能据此判断为新档。
+
+存储先写同目录临时文件，flush 并关闭后回读核验。常规写入按逆序复制并核验有效旧档，主档不合法时保留整个备份链。恢复写入可显式指定 `BackupPolicy.PRESERVE`，所有备份及其临时文件均保持原样。两种模式都以同目录主档替换为提交点，替换报错时依据新文档的结构等价和原主档的字节观测收敛为已提交、未提交或不确定。持久性以文件系统支持同目录原子替换为前提，覆盖目标是进程异常终止。断电和系统崩溃不在保证范围内。
+
+`SaveService` 使用同一个文件协议，保留场景收集、旧类型的 JSON 归一、envelope 迁移、预检、恢复、写入阻断和信号。只有确认已提交才发布一次成功信号。不确定时阻断该路径的保存，直到成功恢复。文档调用方自行决定何时采用候选和如何处理不确定结果。使用示例见[存档入口](cookbook/11_progression_and_save.md#独立文档的提交与恢复)。
+
 ## 计数资源（Inventory Module）
 
 调用方持有独立的 [CountedBalances](generated/html/classes/CountedBalances.html) 实例，管理无需背包槽位或物品实例的资源。它只依赖 Kernel 的 `SaveData`，在单线程内按顺序校验每一步增减，整批成功才替换余额。存档输入也须整体合法，输出为仅含正整数余额的独立字典。资源目录、跨对象事务、写盘和事件发布由调用方负责。

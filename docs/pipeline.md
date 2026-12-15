@@ -804,6 +804,7 @@ quest.advance_objective("quest.talk_villagers", "talk", 1)
 sequenceDiagram
     participant Caller as 调用方
     participant SV as SaveService
+    participant DS as DurableDocumentStore
     participant R as Saveable roots
     participant A as EntitySaveAgent
     participant C as SaveableComponent
@@ -816,10 +817,13 @@ sequenceDiagram
     A->>C: 收集实体根下组件
     C-->>A: components[get_save_key()] = to_save_data()
     A-->>SV: entities[get_entity_id()] = record
-    SV->>SV: JSON.stringify → 写 save_path
+    SV->>DS: write_document（归一化的 envelope，场景校验器）
+    DS-->>SV: 提交结果和诊断
 
     Note over Caller,SV: 读档
     Caller->>SV: load_game(root)
+    SV->>DS: 按槽读取，依次校验至首个有效候选
+    DS-->>SV: 原始解码文档，交给场景层迁移及恢复
     SV->>R: 优先按 scope 恢复，后按 roots 回填
     SV->>A: 按 entities 恢复实体组件
     A->>C: from_save_data(component_data)

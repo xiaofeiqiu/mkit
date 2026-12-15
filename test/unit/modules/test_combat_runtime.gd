@@ -2508,6 +2508,200 @@ func _drain(world: CombatWorld, ends: Array, rows := []) -> void:
 	assert_eq(world.next_projectile_contact(), event)
 
 
+static func _double_bits(value: float) -> int:
+	return PackedFloat64Array([value]).to_byte_array().decode_s64(0)
+
+
+func test_cost_01_terminal_range_and_lifetime(row = use_parameters([
+		[3.0, 100, "range", 0.0, 90], [3.0, 3, "range", 0.0, 0], [30.0, 3, "lifetime", 27.0, 0]])) -> void:
+	_setup()
+	var world := context.open_world(FLIGHT_MAP, [])
+	var member := _flight_member(world, source, Vector2.ZERO, "party")
+	var ends := []
+	assert_true(world.install_tick(10, 10, func(): _drain(world, ends)))
+	var flight: CombatWorld.Flight = _launch(world, member, 1, row[0], row[1], PackedStringArray()).flight
+	sim.clock.advance(10)
+	var state := flight.read()
+	assert_eq(state.status, "ended")
+	assert_eq(state.last_step_ms, 10)
+	assert_eq(state.remaining_lifetime_ms, row[4])
+	assert_eq(_double_bits(state.remaining_range), _double_bits(row[3]))
+	assert_eq(state.position, Vector2(3, 0))
+	assert_eq(state.end, {"sequence": 1, "source_id": "actor_1", "at_ms": 10,
+		"reason": row[2], "a": 0, "b": 10, "u": 0.3, "position": Vector2(3, 0)})
+	assert_eq(_double_bits(state.end.u), 0x3fd3333333333333)
+	assert_eq(ends, [{"done": false, "end": state.end}])
+	var saved := state.duplicate(true)
+	state.remaining_range = 9.0
+	state.end.reason = "changed"
+	ends[0].end.position = Vector2.ZERO
+	sim.clock.advance(10)
+	assert_eq(ends.size(), 1)
+	assert_eq(flight.read(), saved)
+
+
+const ProjectileNumber = preload("res://addons/mkit/modules/combat/simulation/projectile_number.gd")
+
+
+func _range_flight(world: CombatWorld, ends: Array, period: int, speed: float, distance: float,
+		direction := Vector2.RIGHT) -> CombatWorld.Flight:
+	var member := _flight_member(world, source, Vector2.ZERO, "party")
+	assert_true(world.install_tick(period, period, func(): _drain(world, ends)))
+	var release := world.launch(1, member, 0, Vector2.DOWN, direction, speed, distance, 300 * period, PackedStringArray())
+	assert_true(release.ok)
+	return release.flight
+
+
+func test_cost_02_full_steps(diagonal = use_parameters([false, true])) -> void:
+	_setup()
+	var world := context.open_world(Rect2(-40, -40, 80, 80), [])
+	var ends := []
+	var flight := _range_flight(world, ends, 10, 12.0, 30.0, Vector2(3, 4) if diagonal else Vector2.RIGHT)
+	var data := world._record().flights[flight]
+	assert_null(data.certified_speed)
+	if diagonal:
+		assert_eq(_double_bits(data.vx), 0x401ccccccccccccc)
+		assert_eq(_double_bits(data.vy), 0x4023333333333334)
+	var speed: ProjectileNumber.CertifiedSpeed
+	for ms in range(10, 2500, 10):
+		sim.clock.advance(10)
+		if ms == 10:
+			speed = data.certified_speed
+			assert_not_null(speed)
+		assert_same(data.certified_speed, speed)
+		if not diagonal or ms == 2490:
+			# The diagonal expectation uses the encoded components. At 2490,
+			# (30 - upper_midpoint)^2 < (vx² + vy²) * (249/100)^2 < (30 - lower_midpoint)^2.
+			var expected := 0x3fbeb851eb851e39 if diagonal else _double_bits((30000 - 12 * ms) / 1000.0)
+			assert_eq(_double_bits(CombatWorld._certified_remaining(speed, 30.0, ms)), expected)
+			assert_eq(_double_bits(flight.read().remaining_range), expected)
+	assert_eq(ends, [])
+	assert_eq(_double_bits(flight.read().remaining_range), 0x3fbeb851eb851e39 if diagonal else 0x3fbeb851eb851eb8)
+	sim.clock.advance(10)
+	assert_eq(ends.size(), 1)
+	assert_eq(flight.read().end.reason, "range")
+	assert_eq(_double_bits(flight.read().remaining_range), 0)
+
+
+func test_cost_02_certification_and_exact_fallback(row = use_parameters([
+		# period, speed, range, expected bits, branch
+		[125, 0x401fffffffffffff, 2.0, 0x3ff0000000000000, "tie_down"],
+		[125, 0x401ffffffffffffd, 2.0, 0x3ff0000000000002, "tie_up"],
+		[125, 0x400ffffffffffffe, 2.0, 0x3ff8000000000000, "tie_then_exact"],
+		[10, 300.0, 3.0 + 2.0 ** -51, 0x3cc0000000000000, "near_end"],
+		[(1 << 26) - 1, 1000.0 * 2.0 ** -26, 2.0, 0x3ff0000004000000, "certified"],
+		[1 << 26, 1000.0 * 2.0 ** -26, 2.0, 0x3ff0000000000000, "duration"],
+		[125, 2.0 ** -80, 1.0, 0x3ff0000000000000, "tiny"]])) -> void:
+	_setup()
+	var world := context.open_world(Rect2(-40, -40, 80, 80), [])
+	var ends := []
+	var ms: int = row[0]
+	var speed: float = PackedInt64Array([row[1]]).to_byte_array().decode_double(0) if row[1] is int else row[1]
+	var flight := _range_flight(world, ends, ms, speed, row[2])
+	sim.clock.advance(ms)
+	assert_eq(ends, [])
+	assert_eq(flight.read().status, "active")
+	assert_eq(_double_bits(flight.read().remaining_range), row[3])
+	var certified := world._record().flights[flight].certified_speed
+	if row[4] == "tiny":
+		assert_null(certified)
+		return
+	assert_not_null(certified)
+	var result := CombatWorld._certified_remaining(certified, row[2], ms)
+	if row[4] == "certified":
+		assert_eq(_double_bits(result), row[3])
+	else:
+		assert_true(is_nan(result))
+	if row[4] == "near_end":
+		sim.clock.advance(ms)
+		assert_eq(ends.size(), 1)
+		assert_eq(flight.read().end.reason, "range")
+		assert_eq(_double_bits(flight.read().remaining_range), 0)
+	elif row[4] == "tie_then_exact":
+		sim.clock.advance(ms)
+		assert_same(world._record().flights[flight].certified_speed, certified)
+		assert_eq(_double_bits(CombatWorld._certified_remaining(certified, row[2], 2 * ms)), 0x3ff0000000000001)
+		assert_eq(_double_bits(flight.read().remaining_range), 0x3ff0000000000001)
+
+
+func test_cost_02_speed_bounds_reject_uncertain_inputs() -> void:
+	var one := ProjectileNumber.Q.whole(1)
+	for invalid: float in [0.0, INF, -INF, NAN, 2.0 ** -65, 2.0 ** 65]:
+		assert_null(ProjectileNumber.CertifiedSpeed.try_create(one, invalid, 1.0))
+		assert_null(ProjectileNumber.CertifiedSpeed.try_create(one, 1.0, invalid))
+	assert_null(ProjectileNumber.CertifiedSpeed.try_create(one, 1.0 + 2.0 ** -20, 1.0))
+	var error := ProjectileNumber.Q.scalar(2.0 ** -70)
+	assert_false(ProjectileNumber.CertifiedSpeed._encloses_speed(one.add(error), 1.0, 0.0))
+	assert_false(ProjectileNumber.CertifiedSpeed._encloses_speed(one.sub(error), 1.0, 0.0))
+	for h: float in [2.0 ** -64, 2.0 ** 64]:
+		var speed2 := ProjectileNumber.Q.scalar(h * h)
+		var certified := ProjectileNumber.CertifiedSpeed.try_create(speed2, h, h)
+		assert_not_null(certified)
+		for ms: int in [0, 1, 2]:
+			assert_true(is_nan(CombatWorld._certified_remaining(certified, h, ms)))
+
+
+func test_cost_02_seeded_remaining_matches_exact_squared_distance() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 2026
+	var certified_count := 0
+	for i in 128:
+		# Vary the component ratio, exponent, product rounding and cancellation.
+		var scale := 2.0 ** rng.randi_range(-60, 30)
+		var vx := (1.0 + rng.randf()) * scale * 1000.0
+		var vy := rng.randf() * scale * 1000.0
+		var x := ProjectileNumber.Q.scalar(vx)
+		var y := ProjectileNumber.Q.scalar(vy)
+		var data := CombatWorld.InFlight.new()
+		data.speed2 = x.mul(x).add(y.mul(y)).div(ProjectileNumber.Q.whole(1000000))
+		data.approximate_speed = sqrt(vx * vx + vy * vy) / 1000.0
+		var ms := rng.randi_range(1, (1 << 26) - 1)
+		data.distance = data.approximate_speed * ms * (1.0 + 2.0 ** -rng.randi_range(0, 36))
+		data.range_value = ProjectileNumber.Q.scalar(data.distance)
+		var travel2 := ProjectileNumber.Root.rational(data.speed2.mul(ProjectileNumber.Q.whole(ms * ms)))
+		var expected := travel2.remaining(data.range_value)
+		var actual := CombatWorld._end_remaining(data, ms)
+		assert_eq(_double_bits(actual), _double_bits(expected), "sample %d" % i)
+		assert_not_null(data.certified_speed)
+		if not is_nan(CombatWorld._certified_remaining(data.certified_speed, data.distance, ms)):
+			certified_count += 1
+	assert_gt(certified_count, 64)
+	assert_lt(certified_count, 128)
+
+
+func test_cost_03_loss_of_world_liveness_before_drain(mode = use_parameters(["stream", "parent"])) -> void:
+	_setup()
+	var parent := sim.clock.root_scope.child()
+	var local := runtime.create_context(parent, "hits")
+	var owner := _actor(runtime, local, 10, 10)
+	var enemy := _actor(runtime, local, 10, 10)
+	assert_true(runtime.bind_actors(local, [owner, enemy]))
+	var world := local.open_world(FLIGHT_MAP, [])
+	var origin := _flight_member(world, owner, Vector2.ZERO, "party")
+	var member := _flight_member(world, enemy, Vector2(2, 0))
+	var events := []
+	assert_true(world.install_tick(10, 10, func():
+		assert_false(world.commit_motion([]).is_empty())
+		assert_true(world.eligible(member))
+		assert_eq(_target_reads(world, origin), _all_target_results([local.read_actor(enemy).actor_id]))
+		if mode == "stream":
+			sim.random.remove_stream("hits")
+			sim.random.create_stream("hits", 777)
+		else:
+			parent.cancel()
+		assert_false(world.eligible(origin))
+		assert_false(world.eligible(member))
+		assert_eq(_target_reads(world, origin), [{}, {}, {}])
+		events.append(world.next_projectile_contact())))
+	var flight: CombatWorld.Flight = _launch(world, origin).flight
+	sim.clock.advance(20)
+	assert_eq(events, [{}])
+	assert_eq(flight.read().status, "active")
+	assert_eq(flight.read().position, Vector2.ZERO)
+	assert_true(runtime.retire_context(local))
+	assert_eq(flight.read().end.reason, "world_closed")
+
+
 func test_s06_swept_contacts(mode = use_parameters(["thin", "cross", "escape", "tangent",
 		"outside", "overlap", "parallel", "stop", "wall", "wall_tie", "boundary", "range",
 		"lifetime", "both", "endpoint", "beyond", "empty", "near_ulp", "huge_speed"])) -> void:
@@ -2737,6 +2931,8 @@ func test_s06_ordered_settlement(mode = use_parameters(["retarget", "ordinal", "
 	if mode == "source_died":
 		expected.append(["source_invalid", 2, 0.475, 10])
 		assert_eq(remaining[0].read().end.position, Vector2(4.75,0))
+		assert_eq(remaining[0].read().position, Vector2(4.75, 0))
+		assert_eq(_double_bits(remaining[0].read().remaining_range), _double_bits(25.25))
 	assert_eq(facts, expected)
 	assert_eq(runtime.read_actor(target).current_hp, 0.0)
 	if mode == "partial":

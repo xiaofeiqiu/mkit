@@ -210,6 +210,12 @@ func _bound(context: CombatContext, actor: Actor) -> bool:
 	return _actors.has(actor) and _actors[actor].context == context
 
 
+# CombatWorld has already checked this context within the same synchronous call.
+# Revisit the exact binding and committed life, without copying a stats snapshot.
+func _bound_and_alive(context: CombatContext, actor: Actor) -> bool:
+	return _bound(context, actor) and not _actors[actor].life.is_dead()
+
+
 ## Unbind one actor and revoke its spatial membership, pending hits and retry eligibility.
 func unbind_actor(context: CombatContext, actor: Actor) -> bool:
 	if not _writable() or not _live_context(context) or not _bound(context, actor):

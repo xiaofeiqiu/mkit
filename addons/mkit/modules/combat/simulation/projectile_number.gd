@@ -251,3 +251,46 @@ class Root:
 		var midpoint := Q.scalar(low).add(Q.scalar(high)).mul(Q.scalar(0.5))
 		var side: int = compare_sample.call(midpoint)
 		return low if side < 0 or (side == 0 and lo % 2 == 0) else high
+
+
+# A split binary64 speed per millisecond, corrected to within h * 2^-90 of
+# sqrt(speed2). The original range and h must be in [2^-64, 2^64] so that
+# scalar error bounds for the segment end stay clear of overflow and underflow.
+class CertifiedSpeed:
+	var high: float
+	var low: float
+	var correction: float
+
+	static func try_create(speed2: Q, h: float, distance: float) -> CertifiedSpeed:
+		const MINIMUM := 2.0 ** -64
+		const MAXIMUM := 2.0 ** 64
+		if (not is_finite(h) or h < MINIMUM or h > MAXIMUM
+				or not is_finite(distance) or distance < MINIMUM or distance > MAXIMUM):
+			return null
+		var exact := Q.scalar(h)
+		var c := Root.rational(speed2.sub(exact.mul(exact))).estimate() / (2.0 * h)
+		if not is_finite(c) or absf(c) > h * (2.0 ** -48):
+			return null
+		if absf(c) < h * (2.0 ** -96):
+			c = 0.0
+		if not _encloses_speed(speed2, h, c):
+			return null
+		# Clearing 27 fraction bits leaves at most 26 significant bits above
+		# the split, and at most 27 below. Subtraction is exact.
+		var bits := PackedFloat64Array([h]).to_byte_array()
+		bits.encode_s64(0, bits.decode_s64(0) & ~((1 << 27) - 1))
+		var speed := CertifiedSpeed.new()
+		speed.high = bits.decode_double(0)
+		speed.low = h - speed.high
+		speed.correction = c
+		return speed
+
+	# The estimate is only a proposal. Verify both inequalities exactly,
+	# converting each term separately before summing the rational numbers.
+	static func _encloses_speed(speed2: Q, h: float, c: float) -> bool:
+		var center := Q.scalar(h).add(Q.scalar(c))
+		var error := Q.scalar(h * (2.0 ** -90))
+		var lower := center.sub(error)
+		var upper := center.add(error)
+		return (lower.n.signum > 0 and lower.mul(lower).sub(speed2).n.signum <= 0
+			and upper.mul(upper).sub(speed2).n.signum >= 0)

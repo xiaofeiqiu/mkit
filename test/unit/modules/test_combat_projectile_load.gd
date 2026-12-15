@@ -312,7 +312,9 @@ class Load:
 	var sequence := 0
 	var rng := RandomNumberGenerator.new()
 	var factions := PackedStringArray(ENEMIES)
-	var ends := 0
+	var ends := {}
+	var short_range := false
+	var short_flight: CombatWorld.Flight
 	var tick := 0
 
 
@@ -326,27 +328,39 @@ func _load_tick(state: Load) -> void:
 	var event := state.world.next_projectile_contact()
 	while event.has("end"):
 		state.active -= 1
-		state.ends += 1
+		var reason: String = event.end.reason
+		state.ends[reason] = state.ends.get(reason, 0) + 1
+		if state.short_range:
+			assert_eq(reason, "range")
+			assert_eq(event.end.position, Vector2(3, 0))
+			assert_eq(_bits(state.short_flight.read().remaining_range), "0000000000000000")
 		event = state.world.next_projectile_contact()
+	assert_eq(event, {"done": true})
 	_load_refill(state)
 
 
 func _load_refill(state: Load) -> void:
 	while state.active < state.flights:
 		state.sequence += 1
-		var direction := Vector2.from_angle(state.rng.randf() * TAU)
-		var release := state.world.launch(state.sequence, state.origin, sim.clock.now_ms, Vector2.ZERO,
-			direction, 12.0, 30.0, 5000, state.factions)
+		var release: Dictionary
+		if state.short_range:
+			release = state.world.launch(state.sequence, state.origin, sim.clock.now_ms, Vector2.ZERO,
+				Vector2.RIGHT, 1000.0, 3.0, 100, PackedStringArray())
+			state.short_flight = release.flight
+		else:
+			release = state.world.launch(state.sequence, state.origin, sim.clock.now_ms, Vector2.ZERO,
+				Vector2.from_angle(state.rng.randf() * TAU), 12.0, 30.0, 5000, state.factions)
 		assert_true(release.ok)
 		state.active += 1
 
 
-func _measure(flights: int, targets: int, samples: int) -> Dictionary:
+func _measure(flights: int, targets: int, samples: int, short_range := false) -> Dictionary:
 	_setup()
 	var state := Load.new()
 	state.rng.seed = 2026
 	state.flights = flights
-	var walls := [{"id": "n", "rect": Rect2(-2, -30, 4, 2)}, {"id": "s", "rect": Rect2(-2, 28, 4, 2)}]
+	state.short_range = short_range
+	var walls := [] if short_range else [{"id": "n", "rect": Rect2(-2, -30, 4, 2)}, {"id": "s", "rect": Rect2(-2, 28, 4, 2)}]
 	state.world = context.open_world(Rect2(-40, -40, 80, 80), walls)
 	state.origin = state.world.register(_actor(), "party", Vector2.ZERO, Vector2.RIGHT, Vector2(0.5, 0.5), 0.5)
 	for i in targets:
@@ -358,15 +372,32 @@ func _measure(flights: int, targets: int, samples: int) -> Dictionary:
 	_load_refill(state)
 	for i in 20:
 		sim.clock.advance(10)
+	var warmup_ends := state.ends
+	state.ends = {}
 	var ticks := PackedInt64Array()
+	var total := 0
 	for i in samples:
 		var start := Time.get_ticks_usec()
 		sim.clock.advance(10)
-		ticks.append(Time.get_ticks_usec() - start)
+		var elapsed := Time.get_ticks_usec() - start
+		ticks.append(elapsed)
+		total += elapsed
+	var ordered := ticks.duplicate()
 	ticks.sort()
 	var result := {"flights": flights, "targets": targets, "samples": samples, "ends": state.ends,
+		"short_range": short_range, "warmup_ends": warmup_ends, "ticks": state.tick,
+		"launches": state.sequence, "active": state.active, "mean_us": float(total) / samples,
 		"p50": ticks[int(samples * 0.50) - 1], "p95": ticks[int(samples * 0.95) - 1],
 		"p99": ticks[int(samples * 0.99) - 1], "max": ticks[-1]}
+	assert_eq(state.tick, samples + 20)
+	assert_eq(state.active, flights)
+	var ended := 0
+	for count: int in warmup_ends.values() + state.ends.values():
+		ended += count
+	assert_eq(state.sequence, flights + ended)
+	if OS.has_environment("MKIT_PROJECTILE_LOAD_SAMPLES"):
+		result.raw_us = ordered
+	print("S06 projectile load (us) ", JSON.stringify(result))
 	after_each()
 	return result
 
@@ -374,9 +405,13 @@ func _measure(flights: int, targets: int, samples: int) -> Dictionary:
 func test_s06_projectile_load_reference(shape = use_parameters([[16, 32], [16, 0], [1, 32], [0, 32]])) -> void:
 	var samples := int(OS.get_environment("MKIT_PROJECTILE_LOAD_SAMPLES")) if OS.has_environment("MKIT_PROJECTILE_LOAD_SAMPLES") else 200
 	var result := _measure(shape[0], shape[1], samples)
-	print("S06 projectile load flights=%d targets=%d warmup=20 samples=%d ends=%d p50=%d us p95=%d us p99=%d us max=%d us" %
-		[result.flights, result.targets, result.samples, result.ends, result.p50, result.p95, result.p99, result.max])
 	assert_eq(result.samples, samples)
+
+
+func test_s06_projectile_load_short_range() -> void:
+	var result := _measure(1, 0, 100, true)
+	assert_eq(result.warmup_ends, {"range": 20})
+	assert_eq(result.ends, {"range": 100})
 
 
 func test_seeded_rounding_certifies_adjacent_cells_and_exact_ties() -> void:

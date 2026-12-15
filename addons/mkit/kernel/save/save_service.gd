@@ -42,8 +42,10 @@ var _loading := false
 
 
 ## 从 root 下收集 Saveable roots、EntitySaveAgent entities 和 scope providers，
-## 写出 schema_version、roots、entities、scopes 到 `save_path`；重复 id、文件打开或临时文件替换失败时发 `save_failed` 并返回 false。
-## 写入成功后发 `save_completed` 并返回 true。
+## 沿用原 JSON 编码和 schema 2 的 envelope，通过 DurableDocumentStore 轮转备份并提交。
+## 仅已提交时发一次 save_completed 并返回 true，包括替换报错但确认新值已生效。
+## 未提交或结果不确定时发一次 save_failed 并返回 false。不确定时阻断该路径的
+## 后续保存，直到 load_game 成功从主档或启用的备份恢复。
 ## Saving a committed attribute notification is allowed; an entity still
 ## restoring its participants cannot be written back as a complete save.
 func save_game(root: Node) -> bool:
@@ -91,29 +93,19 @@ func save_game(root: Node) -> bool:
 		"entities": entities,
 		"scopes": scope_data,
 	}
-	var tmp_path := "%s.tmp" % save_path
-	var file := FileAccess.open(tmp_path, FileAccess.WRITE)
-	if file == null:
-		return _fail_save("Cannot open file for write")
-	var wrote := file.store_string(JSON.stringify(data, "  "))
-	file.flush()
-	var write_error := file.get_error()
-	if not wrote or write_error != OK:
-		file.close()
-		DirAccess.remove_absolute(tmp_path)
-		return _fail_save("Cannot write temporary save")
-	file.close()
-	var verified := _read_candidate(root, tmp_path)
-	if verified.has("error"):
-		DirAccess.remove_absolute(tmp_path)
-		return _fail_save("Invalid save: %s" % verified.error)
-	if not _rotate_backups(root):
-		DirAccess.remove_absolute(tmp_path)
-		return _fail_save("Cannot preserve previous save")
-	var rename_error := DirAccess.rename_absolute(tmp_path, save_path)
-	if rename_error != OK:
-		DirAccess.remove_absolute(tmp_path)
-		return _fail_save("Cannot replace save file: error_%d" % rename_error)
+	# Preserve the scene codec's normalization of legacy Godot payload types.
+	# Only this adapter accepts implicit conversions. The store takes JSON values.
+	var parser := JSON.new()
+	if parser.parse(JSON.stringify(data, "  ")) != OK or not parser.data is Dictionary:
+		return _fail_save("Cannot encode save")
+	var result := _make_document_store().write_document(parser.data, _validate_candidate.bind(root))
+	if result.status != DurableDocumentStore.Status.COMMITTED:
+		if result.status == DurableDocumentStore.Status.UNCERTAIN:
+			_blocked_paths[save_path] = true
+		var reason: String = DurableDocumentStore.Code.keys()[result.code]
+		if not result.diagnostics.is_empty() and not result.diagnostics[0].detail.is_empty():
+			reason += ": " + result.diagnostics[0].detail
+		return _fail_save(reason)
 	save_completed.emit(save_path)
 	return true
 
@@ -138,15 +130,30 @@ func load_game(root: Node) -> bool:
 func _load_game_impl(root: Node) -> bool:
 	load_errors.clear()
 	last_load_status = "new"
+	var store := _make_document_store()
+	var files := store._make_files()
 	for index in range(clampi(backup_count, 0, 2) + 1):
-		var path := _candidate_path(index)
-		if not FileAccess.file_exists(path):
+		# Stop at the first valid document. Never run scene preflight for
+		# later backups after selecting a candidate, even on restore failure.
+		var candidate := store._read_slot(files, index, _validate_candidate.bind(root))
+		if candidate.presence == DurableDocumentStore.Presence.MISSING:
 			continue
-		var result := _read_candidate(root, path)
-		if result.has("error"):
-			load_errors.append(result.error)
+		if not candidate.valid:
+			match candidate.code:
+				DurableDocumentStore.Code.VALIDATION_FAILED:
+					load_errors.append(candidate.diagnostic.detail)
+				DurableDocumentStore.Code.INVALID_JSON:
+					load_errors.append("Invalid JSON")
+				_:
+					load_errors.append("Cannot open file for read")
 			continue
-		var data: Dictionary = result.data
+		var data: Dictionary = candidate.document
+		# Preflight ran on a private value. Migrate only the selected value
+		# for restore, keeping raw document comparisons free of migrations.
+		var migration_error := _validate_save_envelope(data)
+		if not migration_error.is_empty():
+			load_errors.append(migration_error)
+			break
 		var restore_error := _restore_saveables(root, data.roots, data.scopes)
 		if restore_error.is_empty():
 			restore_error = _restore_entities(root, data.entities)
@@ -166,43 +173,23 @@ func _load_game_impl(root: Node) -> bool:
 
 ## Check for a primary or any enabled backup, including a missing-primary recovery.
 func has_save_files() -> bool:
+	var store := _make_document_store()
+	var files := store._make_files()
 	for index in range(clampi(backup_count, 0, 2) + 1):
-		if FileAccess.file_exists(_candidate_path(index)):
+		if files.exists(store._slot_path(index)):
 			return true
 	return false
 
 
-func _candidate_path(index: int) -> String:
-	return save_path if index == 0 else "%s.bak%d" % [save_path, index]
+# Tests alone may override this factory to exercise the real adapter with
+# fault-injected file operations. Production always uses the shared store.
+func _make_document_store() -> DurableDocumentStore:
+	return DurableDocumentStore.new(save_path, clampi(backup_count, 0, 2))
 
 
-func _rotate_backups(root: Node) -> bool:
-	for index in range(clampi(backup_count, 0, 2), 0, -1):
-		var source := _candidate_path(index - 1)
-		if not FileAccess.file_exists(source) or _read_candidate(root, source).has("error"):
-			continue
-		# If the primary is damaged, its surviving backups stay in their original slots.
-		if index == 2 and (not FileAccess.file_exists(save_path) or _read_candidate(root, save_path).has("error")):
-			continue
-		var destination := _candidate_path(index)
-		var temporary := destination + ".tmp"
-		if DirAccess.copy_absolute(source, temporary) != OK or DirAccess.rename_absolute(temporary, destination) != OK:
-			return false
-	return true
-
-
-func _read_candidate(root: Node, path: String) -> Dictionary:
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null:
-		return {"error": "Cannot open file for read"}
-	var parser := JSON.new()
-	if parser.parse(file.get_as_text()) != OK or not parser.data is Dictionary:
-		return {"error": "Invalid JSON"}
-	var data: Dictionary = parser.data
+func _validate_candidate(data: Dictionary, root: Node) -> String:
 	var error := _validate_save_envelope(data)
-	if error == "":
-		error = _preflight(root, data)
-	return {"data": data} if error == "" else {"error": error}
+	return _preflight(root, data) if error.is_empty() else error
 
 
 func _preflight(root: Node, data: Dictionary) -> String:

@@ -71,6 +71,25 @@ Mkit.ui().open_screen("save_menu", {"root": get_tree().root}, true)
 4. 只有世界区域、run/room/reward 这类“当前场景树可能还没加载，但仍要恢复”的系统，才用 save scope。
 5. 保存后打开 `user://save.json` 检查：玩家组件应在 `entities` 下，不要再出现另一套玩家聚合 root。
 
+## 独立文档的提交与恢复
+
+当调用方已持有完整的暂存值文档时，可以用 [DurableDocumentStore](../generated/html/classes/DurableDocumentStore.html) 在场景树之外提交到独占路径。不要与 `SaveService` 共用文件。校验函数接收 JSON 解码后的独立副本，可能在一次写入中执行多次。
+
+```gdscript
+var documents := DurableDocumentStore.new("user://profile.json", 2)
+
+func validate_profile(data: Dictionary) -> String:
+    return "" if SaveData.read_int(data.get("revision"), 1) != null else "invalid revision"
+
+func commit_profile(staged: Dictionary, recovering: bool) -> DurableDocumentStore.WriteResult:
+    var policy := DurableDocumentStore.BackupPolicy.ROTATE
+    if recovering:
+        policy = DurableDocumentStore.BackupPolicy.PRESERVE
+    return documents.write_document(staged, validate_profile, policy)
+```
+
+只在 `result.status == DurableDocumentStore.Status.COMMITTED` 时采用新值。`NOT_COMMITTED` 保持原状态。`UNCERTAIN` 时暂停后续写入，用 `documents.read_candidates(validate_profile)` 重新核实。先检查返回的 `status`，再按 `candidates` 检查每槽的 `presence`、`valid` 和 `document`。`temporaries` 仅供诊断。确认恢复时显式保留全部备份，后续常规写入按默认策略继续轮转。
+
 ## 关键认知：roots 存全局，entities 存实体组件
 
 - `Saveable`（`extends Node`）：`SaveService.save_game(root)` 会收集场景树中的 `Saveable` 并按 `get_save_id()` 写入 `roots`；通过 scope 可在场景树缺失时恢复世界/奖励状态。`QuestService`、`ProgressionService`、`ExperienceComponent` 都是 `Saveable`，开箱即存。

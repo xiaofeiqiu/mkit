@@ -404,22 +404,65 @@ func _heal(context: CombatContext, source: Actor, target: Actor, amount: float) 
 	return result
 
 
-func _apply_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary) -> Dictionary:
+func _apply_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary,
+		condition: Dictionary = {}) -> Dictionary:
 	if not _writable() or not _live_context(context) or not _bound(context, actor):
 		return _reject("invalid_actor")
 	_busy = true
-	var result := _commit_stats(context, actor, bases, sources)
-	_revoke_dead_source(context, actor)
+	var result := _commit_stats(context, actor, bases, sources, condition)
+	if condition.is_empty() or result.status in ["COMMITTED", "ACCEPTED_FAILED"]:
+		_revoke_dead_source(context, actor)
 	_busy = false
 	return result
 
 
-func _commit_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary) -> Dictionary:
+func _range_bounds(ranges: Variant) -> PackedFloat64Array:
+	var bounds := PackedFloat64Array()
+	if not ranges is Array:
+		return bounds
+	for pair: Variant in ranges:
+		if not pair is Array or pair.size() != 2 or not pair[0] is float or not pair[1] is float:
+			return PackedFloat64Array()
+		if not is_finite(pair[0]) or not is_finite(pair[1]) or pair[0] > pair[1]:
+			return PackedFloat64Array()
+		bounds.append(pair[0])
+		bounds.append(pair[1])
+	return bounds
+
+
+func _in_ranges(value: float, bounds: PackedFloat64Array) -> bool:
+	for i in range(0, bounds.size(), 2):
+		if bounds[i] <= value and value <= bounds[i + 1]:
+			return true
+	return false
+
+
+func _commit_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary,
+		condition: Dictionary) -> Dictionary:
 	var stats := _actors[actor].stats
+	var stat_id: String
+	var bounds := PackedFloat64Array()
+	if not condition.is_empty():
+		if not condition.stat_id is String or stats.query(condition.stat_id).status != StatBlock.Status.SUCCESS:
+			return _reject("unknown_stat_id")
+		stat_id = condition.stat_id
+		bounds = _range_bounds(condition.ranges)
+		if bounds.is_empty():
+			return _reject("invalid_stat_ranges")
+		if not stats._has_only_builtin_stat_scripts(sources):
+			return _reject("unsupported_stat_script")
 	var staged := {}
 	var candidate := stats._prepare_batch(bases, sources, staged)
 	if candidate.status == StatBlock.Status.REJECTED or not _live_context(context):
 		return _reject(candidate.reason if not candidate.reason.is_empty() else "inactive_context")
+	if not _bound(context, actor):
+		return _reject("invalid_actor")
+	if not bounds.is_empty():
+		# NO_CHANGE has no staged data. A changed batch always stages every effective value.
+		var value: float = (stats.query(stat_id).value if candidate.status == StatBlock.Status.NO_CHANGE
+			else staged["values"][stat_id])
+		if not _in_ranges(value, bounds):
+			return _reject("effective_value_outside_ranges")
 	if candidate.status == StatBlock.Status.NO_CHANGE:
 		return {"status": "NO_CHANGE", "receipts": []}
 	var id := _sim().ids.next_id("operation")

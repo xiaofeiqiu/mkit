@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M03-S05 adds `CombatContext.apply_stats_in_ranges`. A batch can require a single final effective stat to fall in the union of caller-supplied closed float intervals. An out-of-range value rejects the entire write, including on otherwise unchanged batches. Use original `StatDefinition` and `StatModifier` scripts for this command. Existing `apply_stats` calls remain unconditional.
+
 - WS1-M03-S05 (breaking) makes `StatBlock` reject an entire batch with `multiply_underflow` if two nonzero operands round to zero while accumulating or applying `PERCENT_MULTIPLY` factors. This includes source removal and restoration of older saves that reconstruct such a batch. Audit affected content and saves before upgrading, check rejection results and use an explicit zero factor when zero is intended and allowed. Existing records are neither rewritten nor skipped. The save schema and API signatures are unchanged.
 
 - WS1-M04-S02 adds `DurableDocumentStore` for scene-independent JSON persistence. It returns an explicit commit decision, reads all configured candidates without adopting them, and supports per-write backup preservation for recovery. `SaveService` now shares this file protocol while retaining schema 2, v1 migration and scene restore order. A reported rename error followed by a confirmed new value now emits only `save_completed` and returns true. An uncertain replacement emits `save_failed` and prevents further saves on that path until a successful load. Invalid JSON such as duplicate object keys or trailing commas is rejected.

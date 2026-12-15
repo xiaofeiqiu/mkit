@@ -66,6 +66,31 @@ func apply_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Diction
 	return runtime._apply_stats(self, actor, bases, sources) if runtime != null else CombatRuntime._reject("inactive_context")
 
 
+## Apply the same batch as [method apply_stats] only if one final effective value
+## lies in at least one closed range. This condition applies to this call alone.
+## Pass a declared String stat_id and a nonempty Array of two-element Arrays of
+## finite floats (low <= high). Singletons, duplicates and overlaps are allowed.
+## All pairs are checked and copied. Comparisons are exact, including on NO_CHANGE.
+## Serialize writes and leave inputs unchanged until publication. Actors may be dead.
+##
+## REJECTED has a reason and empty receipts. Check order is context and binding
+## (inactive_context or invalid_actor), unknown_stat_id, invalid_stat_ranges,
+## unsupported_stat_script (only original StatDefinition and StatModifier scripts,
+## including stored data), ordinary batch errors, effective_value_outside_ranges
+## and operation_id_exhausted. Rejection and NO_CHANGE publish nothing and consume no ID.
+## COMMITTED returns operation_id and either changes with empty receipts, or the
+## health_changed fields, event_ids and receipts for a maximum change. On
+## ACCEPTED_FAILED (publication_failed or owner_closed) the batch is committed.
+## Deliver the accepted receipt prefix and close the runtime at a safe boundary
+## without retrying the write.
+func apply_stats_in_ranges(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary,
+		stat_id: Variant, ranges: Variant) -> Dictionary:
+	var runtime := _runtime()
+	if runtime == null:
+		return CombatRuntime._reject("inactive_context")
+	return runtime._apply_stats(self, actor, bases, sources, {"stat_id": stat_id, "ranges": ranges})
+
+
 ## Open one world at idle. Obstacles are dictionaries with a unique nonempty String
 ## id and a Rect2 rect fully inside bounds. Invalid layouts leave the slot available.
 ## An optional owner predicate admits_input(world) must return true only on the stack

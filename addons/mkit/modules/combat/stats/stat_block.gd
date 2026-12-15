@@ -137,6 +137,23 @@ func validate_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dic
 	return _prepare_batch(base_changes, source_changes, {})
 
 
+# A conditional write must not dispatch to user overrides during validation,
+# copying, source comparison or evaluation. Use typed native get_script calls
+# so a script cannot shadow that method. Leave malformed data to _prepare_batch.
+func _has_only_builtin_stat_scripts(source_changes: Dictionary) -> bool:
+	for definition: StatDefinition in _definitions.values():
+		if definition.get_script() != StatDefinition:
+			return false
+	for sources: Dictionary in [_sources, source_changes]:
+		for group: Variant in sources.values():
+			if not group is Array:
+				continue
+			for entry: Variant in group:
+				if entry is StatModifier and (entry as StatModifier).get_script() != StatModifier:
+					return false
+	return true
+
+
 func _prepare_batch(base_changes: Dictionary, source_changes: Dictionary, staged: Dictionary) -> Dictionary:
 	if not _initialized:
 		return _rejected("not_configured")

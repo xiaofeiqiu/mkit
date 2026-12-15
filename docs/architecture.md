@@ -26,6 +26,12 @@ CombatContext 可在 idle 打开一个 CombatWorld。布局由边界和带唯一
 
 `SaveService` 使用同一个文件协议，保留场景收集、旧类型的 JSON 归一、envelope 迁移、预检、恢复、写入阻断和信号。只有确认已提交才发布一次成功信号。不确定时阻断该路径的保存，直到成功恢复。文档调用方自行决定何时采用候选和如何处理不确定结果。使用示例见[存档入口](cookbook/11_progression_and_save.md#独立文档的提交与恢复)。
 
+## 计数资源（Inventory Module）
+
+调用方持有独立的 [CountedBalances](generated/html/classes/CountedBalances.html) 实例，管理无需背包槽位或物品实例的资源。它只依赖 Kernel 的 `SaveData`，在单线程内按顺序校验每一步增减，整批成功才替换余额。存档输入也须整体合法，输出为仅含正整数余额的独立字典。资源目录、跨对象事务、写盘和事件发布由调用方负责。
+
+`InventoryModel` 继续管理背包槽位，`ProgressionState` 继续使用原有 `Wallet`。三者之间没有自动同步。每种资源应由一个模型持有权威余额。
+
 ## 当前层模型
 
 ```mermaid

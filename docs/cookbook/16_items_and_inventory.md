@@ -214,6 +214,22 @@ Mkit.events().subscribe(InventoryEvents.INVENTORY_CHANGED, func(event: DomainEve
 
 `InventoryController` / `EquipmentController` 都是 `SaveableComponent`——**不会**被 `SaveService` 当全局 root 收集。按 [Recipe 11 步骤 4](11_progression_and_save.md#步骤) 给玩家挂 `EntitySaveAgent`，背包格子、装备槽（含词缀、耐久）就会写入 `entities.player.components`。装备来源只由装备槽记录重建；实体 agent 联合恢复基础属性、其他持久来源和状态，不按组件顺序分别提交。正常装备替换/卸装也先提交来源与槽位，再发属性和装备通知，通知观察者可以保存一致快照。
 
+### 可选路径 · 无槽位的计数资源
+
+如果材料只需要记录数量，可由调用方直接持有 [CountedBalances](../generated/html/classes/CountedBalances.html)。例如将三份矿石转为一份金属锭。
+
+```gdscript
+var counts := CountedBalances.new()
+if counts.from_save_data({"ore": 3}):
+    var result := counts.apply_deltas([["ore", -3], ["ingot", 1]])
+    if result.code == CountedBalances.Code.OK:
+        print(counts.to_save_data())  # {"ingot": 1}
+    else:
+        print(result.index, result.code)
+```
+
+将初始矿石改为 2，第一步就会返回 `INSUFFICIENT_BALANCE`，下标为 0，矿石仍有 2 份，金属锭为 0。资源键须为非空 `String`，运行时增量须为非零 `int`。读档接受 JSON 解码后的整数值（如 `3.0`），拒绝零余额。由调用方保存导出的字典，加载失败时原余额保持不变。
+
 ## 运行验证
 
 1. `add_item` 3 瓶药水 → 背包同一格 `quantity=3`（堆叠生效）

@@ -47,3 +47,4 @@
 - [投射物运动、首接触与结束事实](spatial-projectiles.md) — WS1-M02-S06 上游候选设计及 AC03/05 验收向量。
 - [投射物步进与成员资格查询开销](spatial-projectile-step-cost.md) — WS1-M03-S06 上游候选设计，保留精确首交、逐位舍入和逐次资格重查。
 - [StatBlock 乘算倍率下溢时原子拒绝](stat-multiply-underflow.md) — WS1-M03-S05 上游候选设计，定义倍率累乘和最终乘积的拒绝条件与回归向量。
+- [CombatContext 属性批次提交前的有效值校验](stat-candidate-check.md) — WS1-M03-S05 上游候选设计，按调用方声明的区间原子校验已绑定 Actor 的候选有效值。

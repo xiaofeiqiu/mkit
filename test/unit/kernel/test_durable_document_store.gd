@@ -47,6 +47,38 @@ class LegacyProvider extends Saveable:
 		revision = int(data.revision)
 
 
+class PayloadProvider extends Saveable:
+	var payload := {}
+
+	func to_save_data() -> Dictionary:
+		return payload
+
+	func from_save_data(data: Dictionary) -> void:
+		payload = data
+
+
+class HeadlessRun extends RunDirector:
+	# Exercise the real start and scope paths without loading a room scene.
+	func enter_next_room() -> void:
+		pass
+
+
+class AlteredStore extends ObservedStore:
+	var change_temp := false
+	var number: String
+
+	func _on_checkpoint(point: String, index: int) -> void:
+		super(point, index)
+		if point == "K1":
+			# Change just the number, keeping the same live timestamp and envelope.
+			var temp := _path + ".tmp"
+			var changed := FileAccess.get_file_as_string(temp).replace("9007199254740993", number)
+			if change_temp:
+				files._put(temp, changed)
+			else:
+				files.replacement_text = changed
+
+
 var _id: String
 var _dir: String
 var _path: String
@@ -329,6 +361,7 @@ func test_dd06_invalid_json_and_validator_rejections_never_expose_a_document() -
 	for text in [
 		"[]", "null", "{} trailing", '{"a":1,}', '{"a":1,"a":2}', '{"a":1,"\\u0061":2}',
 		'{"a":9007199254740993}', '{"a":-9007199254740992}', '{"a":01}', '{"a":1.}', '{"a":"a\nb"}',
+		'{"a":9223372036854775807}', '{"a":-9223372036854775808}',
 	]:
 		_put("", text)
 		var bad := store.read_candidates(_accept).candidates[0]
@@ -452,6 +485,135 @@ func test_dd09_legacy_codec_clamp_scope_fallback_and_schema_migration() -> void:
 	assert_eq(_text(".bak1"), v1)
 	assert_eq(save.last_load_status, "backup_1")
 	assert_signal_emit_count(save, "load_completed", 2)
+
+
+func test_dd09_legacy_integer_tokens_restore_resave_and_rotate_without_rounding() -> void:
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = _path
+	save.backup_count = 2
+	var owner := PayloadProvider.new()
+	add_child_autofree(owner)
+	owner.save_id = "owner"
+	save.register_saveable_scope(owner)
+	# Unsorted keys, mixed nested fields and strings resembling numeric tokens.
+	var legacy := (
+		'{"schema_version":1,"roots":{"owner":{"z":9007199254740992,'
+		+ '"nested":[1.25,{"9007199254740993":"\\"-9007199254740992\\"",'
+		+ '"b":-9007199254740992,"a":9007199254740993},[4e0,-9007199254740993]],'
+		+ '"safe":9007199254740991.0,"max":9223372036854775807,"min":-9223372036854775808}}}'
+	)
+	var expected := {
+		"z": 9007199254740992,
+		"nested": [1.25, {"9007199254740993": '"-9007199254740992"', "b": -9007199254740992, "a": 9007199254740993}, [4.0, -9007199254740993]],
+		"safe": float(SaveData.MAX_SAFE_INT), "max": 9223372036854775807, "min": -9223372036854775807 - 1,
+	}
+	_put("", legacy)
+	_put(".bak1", legacy.replace('"z":9007199254740992', '"z":9007199254740993'))
+	var first: String = _text(".bak1")
+	assert_true(save.load_game(null))
+	assert_eq(save.last_load_status, "primary")
+	assert_eq_deep(owner.payload, expected)
+	assert_true(save.save_game(null))
+	assert_eq(_text(".bak1"), legacy)
+	assert_eq(_text(".bak2"), first)
+	owner.payload.clear()
+	assert_true(save.load_game(null))
+	assert_eq(save.last_load_status, "primary")
+	assert_eq_deep(owner.payload, expected)
+	assert_eq(Store.new(_path).read_candidates(_accept).candidates[0].code, Code.INVALID_JSON)
+	_put("", "{")
+	for index in [1, 2]:
+		owner.payload.clear()
+		assert_true(save.load_game(null))
+		assert_eq(save.last_load_status, "backup_%d" % index)
+		assert_eq_deep(owner.payload, expected)
+		_put(".bak%d" % index, "{")
+		expected.z = 9007199254740993
+
+
+func test_dd09_legacy_out_of_range_integer_fails_before_restore() -> void:
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = _path
+	var provider := LegacyProvider.new()
+	add_child_autofree(provider)
+	provider.save_id = "owner"
+	save.register_saveable_scope(provider)
+	for token in ["9223372036854775808", "-9223372036854775809", "9999999999999999999999999999999"]:
+		_put("", '{"schema_version":1,"roots":{"owner":{"revision":%s}}}' % token)
+		assert_false(save.load_game(null))
+		assert_eq(save.load_errors, ["Invalid JSON"])
+		assert_eq(provider.revision, 0)
+
+
+func test_dd09_run_seed_and_wallet_roundtrip_as_integer_tokens() -> void:
+	var events := EventService.new()
+	add_child_autofree(events)
+	assert_true(ServiceRegistry.register_service(EventService.SERVICE_ID, events))
+	assert_true(ServiceRegistry.register_service(RandomService.SERVICE_ID, RandomService.new()))
+	var save := SaveService.new()
+	add_child_autofree(save)
+	save.save_path = _path
+	var director: HeadlessRun = autofree(HeadlessRun.new())
+	director.save_id = "run_director"
+	director.run_length = 1
+	director.first_floor_room_pool = ["room"]
+	var progression := ProgressionService.new()
+	add_child_autofree(progression)
+	save.register_saveable_scope(director)
+	save.register_saveable_scope(progression)
+	for value in [9007199254740992, 9007199254740993, 9223372036854775807]:
+		director.start_run(-value)
+		progression.state.wallet.set_balance("coins", value)
+		assert_true(save.save_game(null))
+		var raw: String = _text()
+		assert_true(raw.contains('"seed":-%d,' % value))
+		assert_true(raw.contains('"coins":%d}' % value))
+		director.run_state.seed = 0
+		progression.state.wallet.set_balance("coins", 0)
+		assert_true(save.load_game(null))
+		assert_eq(director.run_state.seed, -value)
+		assert_eq(progression.get_currency("coins"), value)
+	assert_true(ServiceRegistry.unregister_service(RandomService.SERVICE_ID))
+	assert_true(ServiceRegistry.unregister_service(EventService.SERVICE_ID))
+
+
+func test_dd09_legacy_temp_and_reconcile_compare_exact_numbers() -> void:
+	var provider := LegacyProvider.new()
+	add_child_autofree(provider)
+	provider.save_id = "owner"
+	provider.revision = 9007199254740993
+	for row in [
+		[true, "9007199254740992", "TEMP_MISMATCH"],
+		[false, "9007199254740992", "REPLACE_UNCERTAIN"],
+		[false, "9007199254740992.0", "REPLACE_UNCERTAIN"],
+		[false, "9007199254740993.1", "REPLACE_UNCERTAIN"],
+		[false, "9007199254740993.0", ""],
+		[false, "9.007199254740993e15", ""],
+	]:
+		_clear_files()
+		var store := AlteredStore.new(_path, 0)
+		store.change_temp = row[0]
+		store.number = row[1]
+		var save := ObservedSave.new()
+		add_child_autofree(save)
+		save.store = store
+		save.save_path = _path
+		save.register_saveable_scope(provider)
+		watch_signals(save)
+		assert_eq(save.save_game(null), row[2] == "", str(row))
+		assert_eq(store.files.attempts, 0 if row[0] else 1)
+		if row[2] != "":
+			assert_push_error(row[2])
+			assert_signal_emit_count(save, "save_failed", 1)
+			assert_signal_not_emitted(save, "save_completed")
+		else:
+			assert_signal_emit_count(save, "save_completed", 1)
+			assert_signal_not_emitted(save, "save_failed")
+			provider.revision = 0
+			assert_true(save.load_game(null))
+			assert_eq(provider.revision, 9007199254740993)
 
 
 func test_dd09_replace_status_signals_and_uncertain_blocks_until_successful_load() -> void:
@@ -583,8 +745,10 @@ func test_dd11_preserve_process_hard_stop_at_k4_keeps_primary_and_backup_bytes()
 		assert_eq(_backup_snapshot(), before)
 		var read := Store.new(_path, count).read_candidates(_validate)
 		assert_eq(read.candidates.size(), count + 1)
-		assert_eq(SaveData.read_int(read.candidates[0].document.revision), 10)
-		assert_eq(SaveData.read_int(read.candidates[1].document.revision), 11)
+		for index in range(count + 1):
+			var candidate := read.candidates[index]
+			assert_true(candidate.valid)
+			assert_eq(SaveData.read_int(candidate.document.revision), [10, 11, 9][index])
 		assert_eq(read.temporaries[0].presence, Presence.PRESENT)
 
 

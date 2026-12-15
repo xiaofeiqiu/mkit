@@ -209,13 +209,19 @@ func _init(path: String, backup_count: int = 0) -> void:
 ## cannot change status. Assumes atomic rename and process termination only.
 ## No guarantee of persistence across power loss or an OS crash.
 func write_document(document: Dictionary, validate: Callable, backup_policy: BackupPolicy = BackupPolicy.ROTATE) -> WriteResult:
-	var admission := _admit(validate)
+	return _write(document, _Codec.new(validate), backup_policy)
+
+
+# SaveService supplies its envelope codec for this call only. Every file
+# observation in a write uses the same decoding and validation rules.
+func _write(document: Dictionary, codec: _Codec, backup_policy: BackupPolicy = BackupPolicy.ROTATE) -> WriteResult:
+	var admission := _admit(codec.validate)
 	if admission == Code.OK and backup_policy not in [BackupPolicy.ROTATE, BackupPolicy.PRESERVE]:
 		admission = Code.INVALID_ARGUMENT
 	if admission != Code.OK:
 		return _rejected(admission)
 	_busy = true
-	var result := _prepare(document, validate, backup_policy)
+	var result := _prepare(document, codec, backup_policy)
 	result.diagnostics.make_read_only()
 	_busy = false
 	return result
@@ -230,9 +236,10 @@ func read_candidates(validate: Callable) -> ReadResult:
 	if result.status == Code.OK:
 		_busy = true
 		var files := _make_files()
+		var codec := _Codec.new(validate)
 		for index in range(_count + 1):
 			var path := _slot_path(index)
-			var candidate := _read_slot(files, index, validate)
+			var candidate := _read_slot(files, index, codec)
 			result.candidates.append(candidate)
 			if not candidate.valid and candidate.presence != Presence.MISSING:
 				result.diagnostics.append(candidate.diagnostic)
@@ -297,19 +304,19 @@ func _validate(index: int, path: String, document: Dictionary, validate: Callabl
 
 
 # SaveService also uses the per-slot reader for its lazy scene preflight.
-func _read_slot(files: _Files, index: int, validate: Callable) -> Candidate:
-	return _candidate(index, files.observe(_slot_path(index)), validate)
+func _read_slot(files: _Files, index: int, codec: _Codec) -> Candidate:
+	return _candidate(index, files.observe(_slot_path(index)), codec)
 
 
-func _candidate(index: int, observation: _Files.Observation, validate: Callable) -> Candidate:
+func _candidate(index: int, observation: _Files.Observation, codec: _Codec) -> Candidate:
 	var path := _slot_path(index)
 	var diagnostic := _file_diagnostic(index, path, observation)
 	if diagnostic.code != Code.OK:
 		return Candidate.new(diagnostic, _presence(observation))
-	var document: Variant = _Codec.decode(observation.bytes)
+	var document: Variant = codec.decode(observation.bytes)
 	if document == null:
 		return Candidate.new(Diagnostic.new(index, path, Code.INVALID_JSON), Presence.PRESENT)
-	diagnostic = _validate(index, path, document, validate)
+	diagnostic = _validate(index, path, document, codec.validate)
 	return Candidate.new(diagnostic, Presence.PRESENT, document if diagnostic.code == Code.OK else null)
 
 
@@ -319,24 +326,24 @@ func _rejected(code: Code) -> WriteResult:
 	return WriteResult.new(Status.NOT_COMMITTED, code, Step.PREPARE, evidence)
 
 
-func _prepare(document: Dictionary, validate: Callable, policy: BackupPolicy) -> WriteResult:
-	var canonical: Variant = _Codec.canonical_value(document)
+func _prepare(document: Dictionary, codec: _Codec, policy: BackupPolicy) -> WriteResult:
+	var canonical: Variant = codec.canonical_value(document)
 	if canonical == null:
 		return _rejected(Code.INVALID_DOCUMENT)
 	var bytes := _Codec.encode(document)
-	var decoded: Variant = _Codec.decode(bytes)
+	var decoded: Variant = codec.decode(bytes)
 	if decoded == null or not ValueSnapshot._matches_dictionary(canonical, decoded):
 		return _rejected(Code.ENCODE_FAILED)
 	# Verify the callback contract before touching the temporary. The actual
 	# schema decision is made on a fresh parse of the on-disk bytes.
-	if _validate(0, _path, decoded, validate).code == Code.VALIDATOR_CONTRACT_ERROR:
+	if _validate(0, _path, decoded, codec.validate).code == Code.VALIDATOR_CONTRACT_ERROR:
 		return _rejected(Code.VALIDATOR_CONTRACT_ERROR)
 	var files := _make_files()
 	var temp := _path + ".tmp"
 	var error := files.open_temp(temp)
 	if error != OK:
 		return _failed(Step.TEMP_OPEN, Diagnostic.new(0, temp, Code.TEMP_OPEN_FAILED, error))
-	var result := _commit(files, bytes, decoded, validate, policy)
+	var result := _commit(files, bytes, decoded, codec, policy)
 	if result.code != Code.OK:
 		_cleanup(files, 0, result.diagnostics)
 	return result
@@ -346,7 +353,7 @@ func _failed(step: Step, diagnostic: Diagnostic) -> WriteResult:
 	return WriteResult.new(Status.NOT_COMMITTED, diagnostic.code, step, [diagnostic])
 
 
-func _commit(files: _Files, bytes: PackedByteArray, expected: Dictionary, validate: Callable, policy: BackupPolicy) -> WriteResult:
+func _commit(files: _Files, bytes: PackedByteArray, expected: Dictionary, codec: _Codec, policy: BackupPolicy) -> WriteResult:
 	var temp := _path + ".tmp"
 	var write_error := files.store(bytes)
 	var flush_error := files.flush()
@@ -359,32 +366,32 @@ func _commit(files: _Files, bytes: PackedByteArray, expected: Dictionary, valida
 	var readback := files.observe(temp)
 	if not readback.present or readback.error != OK:
 		return _failed(Step.TEMP_READ, Diagnostic.new(0, temp, Code.TEMP_READ_FAILED, readback.error))
-	var actual: Variant = _Codec.decode(readback.bytes)
+	var actual: Variant = codec.decode(readback.bytes)
 	if actual == null:
 		return _failed(Step.TEMP_VALIDATE, Diagnostic.new(0, temp, Code.TEMP_PARSE_FAILED))
 	if not ValueSnapshot._matches_dictionary(actual, expected):
 		return _failed(Step.TEMP_VALIDATE, Diagnostic.new(0, temp, Code.TEMP_MISMATCH))
-	var validation := _validate(0, temp, actual, validate)
+	var validation := _validate(0, temp, actual, codec.validate)
 	if validation.code != Code.OK:
 		return _failed(Step.TEMP_VALIDATE, validation)
 	_on_checkpoint("K2", 0)
 	var before := files.observe(_path)
 	if policy == BackupPolicy.ROTATE and _count > 0:
-		var failure := _rotate(files, before, validate)
+		var failure := _rotate(files, before, codec)
 		if failure != null:
 			return failure
 	_on_checkpoint("K4", 0)
 	var error := files.rename(temp, _path)
 	var result := WriteResult.new(Status.COMMITTED, Code.OK, Step.NONE, [])
 	if error != OK:
-		result = _reconcile(files.observe(_path), before, expected, validate, error)
+		result = _reconcile(files.observe(_path), before, expected, codec, error)
 	if result.status == Status.COMMITTED:
 		_on_checkpoint("K5", 0)
 	return result
 
 
-func _rotate(files: _Files, primary: _Files.Observation, validate: Callable) -> WriteResult:
-	var current := _candidate(0, primary, validate)
+func _rotate(files: _Files, primary: _Files.Observation, codec: _Codec) -> WriteResult:
+	var current := _candidate(0, primary, codec)
 	if current.code == Code.VALIDATOR_CONTRACT_ERROR:
 		return _failed(Step.BACKUP_COPY, current.diagnostic)
 	if not current.valid:
@@ -393,7 +400,7 @@ func _rotate(files: _Files, primary: _Files.Observation, validate: Callable) -> 
 		var source := primary
 		if index > 1:
 			source = files.observe(_slot_path(index - 1))
-			var prior := _candidate(index - 1, source, validate)
+			var prior := _candidate(index - 1, source, codec)
 			if prior.code in [Code.PRESENCE_UNKNOWN, Code.READ_FAILED, Code.VALIDATOR_CONTRACT_ERROR]:
 				return _failed(Step.BACKUP_COPY, prior.diagnostic)
 			if not prior.valid:
@@ -423,9 +430,9 @@ func _copy_backup(files: _Files, index: int, expected: PackedByteArray) -> Write
 	return null
 
 
-func _reconcile(after: _Files.Observation, before: _Files.Observation, expected: Dictionary, validate: Callable, error: Error) -> WriteResult:
+func _reconcile(after: _Files.Observation, before: _Files.Observation, expected: Dictionary, codec: _Codec, error: Error) -> WriteResult:
 	var evidence: Array[Diagnostic] = [Diagnostic.new(0, _path, Code.PRIMARY_REPLACE_FAILED, error)]
-	var candidate := _candidate(0, after, validate)
+	var candidate := _candidate(0, after, codec)
 	if candidate.valid and ValueSnapshot._matches_dictionary(candidate.document, expected):
 		return WriteResult.new(Status.COMMITTED, Code.REPLACE_CONFIRMED, Step.RECONCILE, evidence)
 	if not candidate.valid:

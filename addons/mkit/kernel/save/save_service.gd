@@ -20,6 +20,8 @@ const SERVICE_ID: String = "save"
 const DEFAULT_SCOPE: String = "global"
 ## 当前 SaveService 支持的 envelope schema；读取存档时用于拒绝不兼容结构。
 const CURRENT_SCHEMA_VERSION: int = 2
+const _Codec := preload("res://addons/mkit/kernel/save/document_codec.gd")
+
 ## 存档文件路径；通常使用 user://，为空时调用方应显式决定是否跳过读写。
 @export var save_path: String = "user://save.json"
 ## 写入存档的应用存档版本；用于迁移或显示。
@@ -36,6 +38,7 @@ const CURRENT_SCHEMA_VERSION: int = 2
 var last_load_status := "new"
 ## Diagnostics for rejected candidates or failed restoration.
 var load_errors: Array[String] = []
+
 var _blocked_paths: Dictionary = {}
 var _registered_scopes: Dictionary = {}
 var _loading := false
@@ -43,6 +46,7 @@ var _loading := false
 
 ## 从 root 下收集 Saveable roots、EntitySaveAgent entities 和 scope providers，
 ## 沿用原 JSON 编码和 schema 2 的 envelope，通过 DurableDocumentStore 轮转备份并提交。
+## 支持有符号 64 位整数的十进制 JSON 整数记法。独立文档接口仍限制为安全整数。
 ## 仅已提交时发一次 save_completed 并返回 true，包括替换报错但确认新值已生效。
 ## 未提交或结果不确定时发一次 save_failed 并返回 false。不确定时阻断该路径的
 ## 后续保存，直到 load_game 成功从主档或启用的备份恢复。
@@ -95,10 +99,11 @@ func save_game(root: Node) -> bool:
 	}
 	# Preserve the scene codec's normalization of legacy Godot payload types.
 	# Only this adapter accepts implicit conversions. The store takes JSON values.
-	var parser := JSON.new()
-	if parser.parse(JSON.stringify(data, "  ")) != OK or not parser.data is Dictionary:
+	var codec := _Codec.new(_validate_candidate.bind(root), _Codec.Format.SAVE_ENVELOPE)
+	var envelope: Variant = codec.decode(_Codec.encode(data, false))
+	if envelope == null:
 		return _fail_save("Cannot encode save")
-	var result := _make_document_store().write_document(parser.data, _validate_candidate.bind(root))
+	var result := _make_document_store()._write(envelope, codec)
 	if result.status != DurableDocumentStore.Status.COMMITTED:
 		if result.status == DurableDocumentStore.Status.UNCERTAIN:
 			_blocked_paths[save_path] = true
@@ -132,10 +137,11 @@ func _load_game_impl(root: Node) -> bool:
 	last_load_status = "new"
 	var store := _make_document_store()
 	var files := store._make_files()
+	var codec := _Codec.new(_validate_candidate.bind(root), _Codec.Format.SAVE_ENVELOPE)
 	for index in range(clampi(backup_count, 0, 2) + 1):
 		# Stop at the first valid document. Never run scene preflight for
 		# later backups after selecting a candidate, even on restore failure.
-		var candidate := store._read_slot(files, index, _validate_candidate.bind(root))
+		var candidate := store._read_slot(files, index, codec)
 		if candidate.presence == DurableDocumentStore.Presence.MISSING:
 			continue
 		if not candidate.valid:

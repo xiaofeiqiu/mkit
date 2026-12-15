@@ -25,10 +25,22 @@ func _init() -> void:
 		quit(2)
 		return
 	var path := "user://dd_%s/document" % args[0]
-	var store := StopBeforeReplace.new(path, int(args[1]))
+	var count := int(args[1])
+	var store := StopBeforeReplace.new(path, count)
+	# ROTATE skips an invalid primary. Prove that this very validator would
+	# allow rotation of every enabled source before testing PRESERVE.
+	var read := store.read_candidates(_validate)
+	if read.candidates.size() != count + 1:
+		quit(2)
+		return
+	for index in range(count + 1):
+		var candidate := read.candidates[index]
+		if not candidate.valid or SaveData.read_int(candidate.document.revision) != [10, 11, 9][index]:
+			quit(2)
+			return
 	store.write_document({"revision": 12}, _validate, DurableDocumentStore.BackupPolicy.PRESERVE)
 	quit(3)
 
 
 func _validate(data: Dictionary) -> String:
-	return "" if SaveData.read_int(data.get("revision")) == 12 else "not recovery data"
+	return "" if SaveData.read_int(data.get("revision"), 1) != null else "bad revision"

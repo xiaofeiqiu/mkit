@@ -7,6 +7,7 @@ allowed but must be listed.
 ## Unreleased
 
 - WS1-M04-S02 adds `DurableDocumentStore` for scene-independent JSON persistence. It returns an explicit commit decision, reads all configured candidates without adopting them, and supports per-write backup preservation for recovery. `SaveService` now shares this file protocol while retaining schema 2, v1 migration and scene restore order. A reported rename error followed by a confirmed new value now emits only `save_completed` and returns true. An uncertain replacement emits `save_failed` and prevents further saves on that path until a successful load. Invalid JSON such as duplicate object keys or trailing commas is rejected.
+  Scene saves preserve signed 64-bit JSON integer tokens, including run seeds and wallet balances. The independent document API still limits integers to `SaveData.MAX_SAFE_INT` in magnitude.
 
 - WS1-M04-S03 adds `CountedBalances` for caller-owned resources without slots. `apply_deltas` commits an ordered batch only if every intermediate count stays within zero and `SaveData.MAX_SAFE_INT`. Loading validates the whole dictionary before replacing balances. Progression's `Wallet` is unchanged.
 

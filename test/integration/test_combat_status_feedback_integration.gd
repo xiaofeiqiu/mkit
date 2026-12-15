@@ -291,6 +291,65 @@ func test_mk_ac04_zero_actual_hit_and_rounded_damage() -> void:
 	random.close()
 
 
+func test_mul_06_underflow_rejects_scene_batch_and_grouped_restore() -> void:
+	_boot_with_database(_make_database(null))
+	var entity := _make_entity("Target", "target", "enemy", false, false, false)
+	var stats := entity.get_component("StatsComponent") as StatsComponent
+	var status := entity.get_node("Controllers/StatusEffectController") as StatusEffectController
+	var agent := EntitySaveAgent.new()
+	agent.entity_id = "target"
+	entity.add_child(agent)
+	assert_eq(stats.set_base_stat("move_speed", 10.0).status, StatBlock.Status.SUCCESS)
+	var restore := agent.to_entity_save_record()
+	var records: Array = restore.components.StatsComponent.persistent_modifiers
+	var sources := {"A": [], "B": []}
+	for index in 1075:
+		var half := StatModifier.new()
+		half.stat_id = "move_speed"
+		half.source_id = "A" if index < 600 else "B"
+		half.modifier_id = str(index)
+		half.operation = StatModifierDefinition.Operation.PERCENT_MULTIPLY
+		half.value = 0.5
+		sources[half.source_id].append(half)
+		records.append(half.to_save_data())
+	assert_eq(records.size(), 1075)
+
+	# A successful restore would remove both the controller's status and the independent source.
+	assert_true(status.apply_status(STATUS_ID, entity))
+	var bonus := StatModifier.new()
+	bonus.stat_id = "attack_power"
+	bonus.source_id = "original"
+	bonus.modifier_id = "bonus"
+	bonus.value = 2.0
+	assert_eq(stats.replace_source("original", [bonus]).status, StatBlock.Status.SUCCESS)
+	var before := agent.to_entity_save_record()
+	var effective := stats.effective_snapshot()
+	watch_signals(stats)
+	assert_eq(stats.apply_batch({}, sources), {"status": StatBlock.Status.REJECTED,
+		"reason": "multiply_underflow", "changes": {}})
+	assert_signal_not_emitted(stats, "stat_changed")
+	assert_eq(stats.effective_snapshot(), effective)
+	assert_eq(agent.to_entity_save_record(), before)
+
+	var reason := "target/mkit.attributes: multiply_underflow"
+	assert_eq(agent.validate_entity_record(restore), reason)
+	assert_eq(agent.apply_entity_save_record(restore), reason)
+	assert_eq(agent.get_save_errors(), [reason])
+	assert_true(status.has_status(STATUS_ID))
+	assert_signal_not_emitted(stats, "stat_changed")
+	assert_eq(stats.effective_snapshot(), effective)
+	assert_eq(agent.to_entity_save_record(), before)
+
+	records.pop_back()
+	assert_eq(agent.apply_entity_save_record(restore), "")
+	assert_false(status.has_status(STATUS_ID))
+	assert_true(stats.source_snapshot("original").is_empty())
+	assert_eq(stats.source_snapshot("A").size(), 600)
+	assert_eq(stats.source_snapshot("B").size(), 474)
+	assert_eq(stats.get_stat_value("move_speed"), PackedByteArray([10, 0, 0, 0, 0, 0, 0, 0]).decode_double(0))
+	assert_signal_emitted(stats, "stat_changed")
+
+
 func test_tc_int_cmb_04_status_duration_expiry_removes_stat_modifier() -> void:
 	_boot_with_database(_make_database(null))
 	var effects := ServiceRegistry.get_port("effects") as EffectService

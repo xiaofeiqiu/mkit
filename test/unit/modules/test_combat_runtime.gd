@@ -3315,3 +3315,41 @@ func test_s06_solid_order_and_closed_faces() -> void:
 	for row: Dictionary in ends:
 		ordered.append([row.end.sequence, row.end.reason, row.end.u])
 	assert_eq(ordered, [[3,"obstacle",0.0],[4,"boundary",0.0],[2,"obstacle",0.5],[1,"range",0.5]])
+
+
+func test_mul_05_underflow_rejects_before_operation_id_or_health_event() -> void:
+	_setup()
+	var capacity := StatDefinition.new()
+	capacity.stat_id = "capacity"
+	var x := StatDefinition.new()
+	x.stat_id = "x"
+	var u := PackedByteArray([1, 0, 0, 0, 0, 0, 0, 0]).decode_double(0)
+	assert_true(u > 0.0)
+	assert_eq(u * 0.5, 0.0)
+	var actor := runtime.create_actor(context, [capacity, x], {"capacity": 100.0, "x": u},
+		"capacity", 90.0, ActorLife.MaxPolicy.KEEP_CURRENT, false)
+	assert_true(runtime.bind_actors(context, [actor]))
+	var half := StatModifier.new()
+	half.stat_id = "x"
+	half.source_id = "A"
+	half.modifier_id = "half"
+	half.operation = StatModifierDefinition.Operation.PERCENT_MULTIPLY
+	half.value = 0.5
+	var observed := []
+	assert_true(context.subscribe("*", _observe.bind(observed)))
+	var before := _state()
+	var original := context.read_actor(actor)
+	var facts := _recent_facts()
+	var rejected := context.apply_stats(actor, {"capacity": 50.0}, {"A": [half]})
+	assert_eq(rejected, {"status": "REJECTED", "reason": "multiply_underflow", "receipts": []})
+	assert_eq(context.read_actor(actor), original)
+	assert_eq(_state(), before)
+	assert_eq(_recent_facts(), facts)
+	assert_true(observed.is_empty())
+	var changed := context.apply_stats(actor, {"capacity": 50.0}, {})
+	assert_eq(changed.status, "COMMITTED")
+	assert_eq(changed.get("operation_id", ""), "operation_1")
+	assert_eq(_types(changed), ["health_changed"])
+	assert_eq(changed.receipts, observed)
+	assert_eq(context.read_actor(actor).current_hp, 50.0)
+	assert_eq(context.read_actor(actor).stats.x, u)

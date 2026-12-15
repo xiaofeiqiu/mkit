@@ -238,6 +238,10 @@ Entity died: player_12345
 
 > `StatModifierDefinition` 是静态定义；`StatModifier` 的 source、modifier、stat 三元组唯一。`replace_source` 替换整个来源，`remove_source` 只清除该来源；`apply_batch` 可同时更改基础值和多个完整来源。中间非有限值、重复 key、非法因子、来源夹取与定义域冲突均拒绝整批，已缓存值保持不变。查询不会排序或改写存储。状态效果到期由实际 scene controller 移除其来源，StatBlock 不计时。
 
+**倍率下溢**。按上述顺序从 1 开始累乘 `PERCENT_MULTIPLY`，再把累计倍率乘到加法与百分比加成的结果上。这两步中的任一次乘法，若两个操作数都非零而乘积舍入为正零或负零，`validate_batch` 和 `apply_batch` 都返回 `REJECTED`，原因为 `multiply_underflow`。例如先后施加 1075 个 0.5，第 1074 次仍得到可表示的非零次正规数，第 1075 次就会拒绝。后续显式零、覆盖或夹取都无法挽救已发生的下溢。合法的显式零、加法抵消、百分比加成步骤本身产生的零仍按原定义域处理。
+
+移除来源也要检查返回值。若剩余倍率会使乘积下溢，原来源保留，可在同一个 `apply_batch` 中联合替换或移除相关来源。拒绝时不改变基础值、来源、缓存与 HP，也不发出 `stat_changed`。升级前应检查旧内容和存档，重建这类倍率的实体属性组会拒绝恢复。确实需要零时，在定义域允许的前提下显式使用零倍率。
+
 ### ResourcePoolComponent
 
 | 字段 | 类型/默认 | 含义 | 什么时候改 |

@@ -7,7 +7,7 @@
 
 ## 1. 证据、缺口与方案
 
-在锁定基线，[SaveService](../../addons/mkit/kernel/save/save_service.gd) 的 `save_game` 同时负责收集场景树/作用域数据、构造 envelope、写临时文件、回读校验、备份轮转、改名替换与信号发布；`_rotate_backups` 已保护损坏或缺失主档时的备份；`_read_candidate` 解析 JSON、迁移旧 envelope 并对场景做 preflight。`load_game` 自动选首个可用副本，持有阻断状态。写盘失败返回布尔值，无法表达替换报错但已生效；场景树之外的调用方不能提交暂存文档或只读枚举副本。[SaveData](../../addons/mkit/kernel/save/save_data.gd) 已提供 JSON 安全整数范围与严格数值读取。现有 [SaveService unit tests](../../test/unit/kernel/test_save_service.gd) 覆盖 roundtrip、重复 id、无效 payload、schema v1 迁移、临时路径替换等；[bootstrap tests](../../test/unit/kernel/test_game_bootstrap.gd) 使用两份备份配置。以上是静态取证，并非本次运行测试结果。
+在锁定基线，[SaveService](https://github.com/xiaofeiqiu/mkit/blob/80772330f862ce8039ce446200b682496c93d0f9/addons/mkit/kernel/save/save_service.gd) 的 `save_game` 同时负责收集场景树/作用域数据、构造 envelope、写临时文件、回读校验、备份轮转、改名替换与信号发布；`_rotate_backups` 已保护损坏或缺失主档时的备份；`_read_candidate` 解析 JSON、迁移旧 envelope 并对场景做 preflight。`load_game` 自动选首个可用副本，持有阻断状态。写盘失败返回布尔值，无法表达替换报错但已生效；场景树之外的调用方不能提交暂存文档或只读枚举副本。[SaveData](https://github.com/xiaofeiqiu/mkit/blob/80772330f862ce8039ce446200b682496c93d0f9/addons/mkit/kernel/save/save_data.gd) 已提供 JSON 安全整数范围与严格数值读取。现有 [SaveService unit tests](https://github.com/xiaofeiqiu/mkit/blob/80772330f862ce8039ce446200b682496c93d0f9/test/unit/kernel/test_save_service.gd) 覆盖 roundtrip、重复 id、无效 payload、schema v1 迁移、临时路径替换等；[bootstrap tests](https://github.com/xiaofeiqiu/mkit/blob/80772330f862ce8039ce446200b682496c93d0f9/test/unit/kernel/test_game_bootstrap.gd) 使用两份备份配置。以上是静态取证，并非本次运行测试结果。
 
 选项：
 

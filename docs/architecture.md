@@ -18,6 +18,12 @@ CombatContext 可在 idle 打开一个 CombatWorld。布局由边界和带唯一
 
 `StatusLedger` 是战斗模拟中无 Node 的纯值状态台账，不依赖 Simulation、CombatRuntime 或 CombatWorld。owner 以整数逻辑毫秒调用 `apply` 与 `next_due`；台账不持有时钟、不读帧 delta、不注册服务、不发事件，也没有回调。它按 `(target_key, status_id, source_key)` 归并实例，执行 REFRESH、ADD_STACK、REPLACE、INDEPENDENT 四种叠层规则，并按到期时刻、同刻触发先于到期、实例序号的顺序逐个交出周期触发和到期。何时推进、事件在哪一阶段出队都由 owner 决定。非法调用整体拒绝且不改变状态；`snapshot` 与 `restore` 以校验过的值快照往返。效果执行、结束原因映射、作用域清理与持久化编码归组合层。场景域 `StatusEffectController` 保持帧时间语义，与台账互不依赖。契约见 API reference 中的 StatusLedger。
 
+## 计数资源（Inventory Module）
+
+调用方持有独立的 [CountedBalances](generated/html/classes/CountedBalances.html) 实例，管理无需背包槽位或物品实例的资源。它只依赖 Kernel 的 `SaveData`，在单线程内按顺序校验每一步增减，整批成功才替换余额。存档输入也须整体合法，输出为仅含正整数余额的独立字典。资源目录、跨对象事务、写盘和事件发布由调用方负责。
+
+`InventoryModel` 继续管理背包槽位，`ProgressionState` 继续使用原有 `Wallet`。三者之间没有自动同步。每种资源应由一个模型持有权威余额。
+
 ## 当前层模型
 
 ```mermaid

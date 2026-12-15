@@ -12,9 +12,26 @@ CombatContext.subscribe 将 Simulation EventBus 的订阅寿命绑定到 context
 
 CombatContext 可在 idle 打开一个 CombatWorld。布局由边界和带唯一 ID 的矩形障碍组成，成员以真实 Actor 句柄登记。世界保存空间几何；每次快照和资格判断都从当前绑定读取生命状态。解绑、退休 Actor 或移除成员会撤销该次成员资格。组合层可在打开世界时绑定只读谓词，在已消费本遭遇 activation 的受信输入栈内核对当前遭遇与世界对象，以允许同步增删成员。发布与结算重入仍由 Runtime 写门拦截。世界的周期任务使用 SimulationClock，事件订阅使用本地 EventBus。关闭世界会取消空间子树并释放订阅，同一遭遇保留原 Actor 绑定与 HP，可再次打开空世界。
 
-世界的同步格点回调可通过 `CombatWorld.commit_motion` 一次提交成员的位移与朝向。阻挡盒遇到地图边界或静态矩形即停止，受击圆及其他成员不参与阻挡。回执按 Actor 分配序返回，以最简分数保留精确的首交时刻。整批失败可在同一格点重试。速度、输入锁存及后续玩法阶段归组合层所有。
+世界的同步格点回调可通过 `CombatWorld.commit_motion` 一次提交成员的位移与朝向。阻挡盒遇到地图边界或静态矩形即停止，受击圆及其他成员不参与阻挡。回执按 Actor 分配序返回，以最简分数保留精确的首交时刻。整批失败可在同一格点重试。速度、输入锁存、量化差额及后续玩法阶段归组合层所有。
+
+### 量化后的贴面判定
+
+组合层可在某轴的非零位移量化为零时，用 `zero_delta_direction` 保留该轴的方向。世界只在本次请求的首次扫掠中使用它。存点复核只看实际坐标差，投射物轨迹取已提交的起止坐标和移动比例。比如成员向右下移动，向右的分量被舍入为零，在格点回调中可提交这一行。
+
+```gdscript
+var receipt := world.commit_motion([{
+    "member": member, "delta": Vector2(0, 4), "facing": Vector2.ZERO,
+    "zero_delta_direction": Vector2i.RIGHT
+}])
+```
+
+若阻挡盒右侧已贴住墙的左侧，且纵向已重叠，整段在起点受阻。若向下走 2 才进入墙的纵向范围，回执为 `blocked=true`、比例 1/2。只要横向还有间隙，这个方向就无法触及该墙。纯沿墙移动应省略该键或传 `Vector2i.ZERO`。同一批可以混用两种行。每个非零位移分量对应的方向都必须为 0，非法输入拒绝整批。详见 [CombatWorld](generated/html/classes/CombatWorld.html)。
+
+### 投射物与运动提交
 
 世界拥有每次 `launch` 签发的 Flight。组合层在同一格点的运动提交后循环调用 `next_projectile_contact`，每次取得一个结束事实；目标接触还返回几何命中及原成员，供调用者显式签发、提交 M01 Hit。返回 `done` 后才进入本格的普通攻击和发射。弹道按完整运动段推进，等待期间寿命照计。世界关闭时已有句柄保留终态。几何与格点规则见[投射物契约](technical/spatial-projectiles.md)。
+
+### 状态台账
 
 `StatusLedger` 是战斗模拟中无 Node 的纯值状态台账，不依赖 Simulation、CombatRuntime 或 CombatWorld。owner 以整数逻辑毫秒调用 `apply` 与 `next_due`；台账不持有时钟、不读帧 delta、不注册服务、不发事件，也没有回调。它按 `(target_key, status_id, source_key)` 归并实例，执行 REFRESH、ADD_STACK、REPLACE、INDEPENDENT 四种叠层规则，并按到期时刻、同刻触发先于到期、实例序号的顺序逐个交出周期触发和到期。何时推进、事件在哪一阶段出队都由 owner 决定。非法调用整体拒绝且不改变状态；`snapshot` 与 `restore` 以校验过的值快照往返。效果执行、结束原因映射、作用域清理与持久化编码归组合层。场景域 `StatusEffectController` 保持帧时间语义，与台账互不依赖。契约见 API reference 中的 StatusLedger。
 

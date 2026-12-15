@@ -342,10 +342,18 @@ func register(actor: CombatRuntime.Actor, faction: String, position: Vector2, fa
 
 
 ## During this world's synchronous tick, atomically move exact living members once.
-## Each row contains exactly member, delta and facing. Zero facing keeps the old
-## direction. The blocking box stops at first map or obstacle contact, including
-## an entering contact at the segment endpoint. Other members and hurt circles
-## do not block. An empty batch consumes the tick's commit opportunity.
+## Each row requires member (Member), delta and facing (Vector2). Zero facing keeps
+## the old direction. Turning applies even when movement is blocked.
+## The only optional key is zero_delta_direction (Vector2i, default Vector2i.ZERO).
+## On each axis supply -1 or +1 only for motion in that direction quantized to
+## exactly zero in delta. Use 0 for a stationary axis or any nonzero delta.
+## A sign adds no travel and cannot cross a gap. Outward motion at a touching
+## map edge blocks immediately. Motion into a touching obstacle face blocks
+## when the other axis is inside or enters, even later in the segment.
+## A mere corner graze does not block. Signs apply only to this request.
+## The blocking box stops at first map or obstacle contact, including an entering
+## contact at the segment endpoint. Other members and hurt circles do not block.
+## An empty batch consumes the tick's commit opportunity.
 ## Success returns step_ms and members in actor allocation order. Each result has
 ## actor_id, start, position, facing, blocked and fraction. Its numerator and
 ## denominator are reduced unsigned big-endian PackedByteArrays. An empty result
@@ -364,9 +372,17 @@ func commit_motion(rows: Array) -> Dictionary:
 func _prepare_motion(record: Record, rows: Array) -> Dictionary:
 	var requests: Dictionary[Entry, Dictionary] = {}
 	for row: Variant in rows:
-		if not row is Dictionary or row.size() != 3 or not row.get("member") is Member or not (
+		if not row is Dictionary or not row.get("member") is Member or not (
 				row.get("delta") is Vector2 and row.get("facing") is Vector2):
 			return {}
+		if row.size() != 3:
+			if row.size() != 4 or not row.get("zero_delta_direction") is Vector2i:
+				return {}
+			var signs: Vector2i = row.zero_delta_direction
+			var delta: Vector2 = row.delta
+			for axis in 2:
+				if absi(signs[axis]) > 1 or (signs[axis] != 0 and delta[axis] != 0.0):
+					return {}
 		var entry: Entry = record.entries.get(row.member)
 		if not record._eligible(entry) or requests.has(entry):
 			return {}
@@ -387,7 +403,8 @@ func _prepare_motion(record: Record, rows: Array) -> Dictionary:
 			if not direction.is_normalized():
 				return {}
 		var half: Vector2 = geometry.half_extents
-		var result := _MotionSweep.resolve(record.bounds, record.obstacles, geometry.position, row.delta, half)
+		var result := _MotionSweep.resolve(record.bounds, record.obstacles, geometry.position,
+			row.delta, half, row.get("zero_delta_direction", Vector2i.ZERO))
 		if result.is_empty():
 			return {}
 		var center: Vector2 = result.position

@@ -158,6 +158,7 @@ API reference 由 Godot doctool XML 生成，入口是 [generated/html/index.htm
 
 | 任务 | 先看 | 关联 Reference |
 |------|------|----------------|
+| 提交格点移动与贴面方向 | [量化后的贴面判定](architecture.md#量化后的贴面判定) | [CombatWorld](generated/html/classes/CombatWorld.html) |
 | 做一个技能 | [cookbook/05_ability.md](cookbook/05_ability.md) | [AbilityDefinition](generated/html/classes/AbilityDefinition.html), [AbilityController](generated/html/classes/AbilityController.html), [CastAction](generated/html/classes/CastAction.html) |
 | 做一个任务 | [cookbook/10_quest.md](cookbook/10_quest.md) | [QuestDefinition](generated/html/classes/QuestDefinition.html), [QuestService](generated/html/classes/QuestService.html), [AdvanceObjectiveEffect](generated/html/classes/AdvanceObjectiveEffect.html) |
 | 做一个商店 | [cookbook/14_shop.md](cookbook/14_shop.md) | [ShopDefinition](generated/html/classes/ShopDefinition.html), [ShopService](generated/html/classes/ShopService.html), [ShopEntry](generated/html/classes/ShopEntry.html) |

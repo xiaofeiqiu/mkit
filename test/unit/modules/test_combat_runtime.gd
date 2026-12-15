@@ -1363,24 +1363,34 @@ func _fraction(n_hex: String, d_hex: String) -> Dictionary:
 
 
 # Replay one member's command tape using the actual order -1 dispatch. Expected
-# columns: delta, facing input, committed position, committed facing, blocked, n/d.
-func _motion_tape(world: CombatWorld, member: CombatWorld.Member, steps: Array) -> Array:
+# columns: delta, facing input, committed position, committed facing, blocked,
+# n/d and (optionally) zero_delta_direction.
+func _motion_tape(world: CombatWorld, member: CombatWorld.Member, steps: Array, per_tick := false) -> Array:
 	var receipts := []
 	var actor_id: String = context.read_actor(source).actor_id
 	assert_true(world.install_tick(10, 10, func():
 		var i := receipts.size()
-		var start: Vector2 = world.snapshot().members[0].position
+		var expected := world.snapshot()
+		var start: Vector2 = expected.members[0].position
 		var step: Array = steps[i]
 		var before := _state()
-		var result := world.commit_motion([_motion_row(member, step[0], step[1])])
+		var row := _motion_row(member, step[0], step[1])
+		if step.size() == 7:
+			row.zero_delta_direction = step[6]
+		var result := world.commit_motion([row])
 		receipts.append(result)
 		assert_eq(result, {"step_ms": (i + 1) * 10, "members": [{
 			"actor_id": actor_id, "start": start, "position": step[2],
 			"facing": step[3], "blocked": step[4], "fraction": step[5]}]})
-		var stored: Dictionary = world.snapshot().members[0]
-		assert_eq([stored.position, stored.facing], [step[2], step[3]])
+		expected.members[0].position = step[2]
+		expected.members[0].facing = step[3]
+		assert_eq(world.snapshot(), expected)
 		assert_eq(_state(), before)))
-	sim.clock.advance(steps.size() * 10)
+	if per_tick:
+		for _step in steps:
+			sim.clock.advance(10)
+	else:
+		sim.clock.advance(steps.size() * 10)
 	assert_eq(receipts.size(), steps.size())
 	return receipts
 
@@ -1504,7 +1514,30 @@ func test_s03_v5b_sub_ulp_stop_times(exponent = use_parameters([0, 60, 100])) ->
 		assert_eq((1 << 61) - stop, 2 if exponent == 60 else 0)
 
 
-func test_s03_v6_failed_batches_leave_one_commit_and_no_side_effects() -> void:
+func _invalid_direction_rows(member: CombatWorld.Member) -> Array:
+	var rows := []
+	for signs: Variant in [null, Vector2.RIGHT, [1, 0], Vector2i(2, 0), Vector2i(-2, 0),
+			Vector2i(0, 2), Vector2i(0, -2), Vector2i(-2147483648, 0)]:
+		var row := _motion_row(member, Vector2.ZERO)
+		row.zero_delta_direction = signs
+		rows.append(row)
+	for signs: Vector2i in [Vector2i.RIGHT, Vector2i.DOWN]:
+		for amount: float in [1.0, -1.0, 2.0 ** -149, -(2.0 ** -149)]:
+			var row := _motion_row(member, Vector2(signs) * amount)
+			row.zero_delta_direction = signs
+			rows.append(row)
+	for key: String in ["member", "delta", "facing", "extra"]:
+		var row := _motion_row(member, Vector2.DOWN)
+		row.zero_delta_direction = Vector2i.RIGHT
+		if key == "extra":
+			row.extra = 1
+		else:
+			row.erase(key)
+		rows.append(row)
+	return rows
+
+
+func test_s03_v6_failed_batches_leave_one_commit_and_no_side_effects(marked = use_parameters([false, true])) -> void:
 	_setup(10, 10)
 	var world := context.open_world(MOTION_MAP, [])
 	var a := _motion_member(world, source)
@@ -1533,18 +1566,26 @@ func test_s03_v6_failed_batches_leave_one_commit_and_no_side_effects() -> void:
 		_motion_row(living, Vector2(NAN, 0)), _motion_row(living, Vector2(0, INF)),
 		_motion_row(living, Vector2(1e38, 0)), _motion_row(living, Vector2.ZERO, Vector2(INF, 0)),
 		_motion_row(living, Vector2.ZERO, Vector2(1e-40, 0))]
+	if marked:
+		good.zero_delta_direction = Vector2i.UP
+		invalid.append_array(_invalid_direction_rows(living))
+	var flights := []
 	var ticks := []
 	assert_true(world.install_tick(10, 10, func():
 		ticks.append(sim.clock.now_ms)
 		var snapshot := world.snapshot()
 		var before := _state()
 		var facts := _recent_facts()
+		var initial_flight: Dictionary = flights[0].read() if marked else {}
 		for bad: Variant in invalid:
 			for batch: Array in [[good, bad], [bad, good]]:
 				assert_eq(world.commit_motion(batch), {})
 				assert_eq(world.snapshot(), snapshot)
 				assert_eq(_state(), before)
 				assert_eq(_recent_facts(), facts)
+				if marked:
+					assert_eq(flights[0].read(), initial_flight)
+					assert_eq(world.next_projectile_contact(), {})
 		var result := world.commit_motion([good])
 		assert_eq(result.get("step_ms"), 10)
 		assert_eq(world.commit_motion([]), {})
@@ -1552,19 +1593,29 @@ func test_s03_v6_failed_batches_leave_one_commit_and_no_side_effects() -> void:
 		assert_eq(world.snapshot().members[0].facing, Vector2.DOWN)
 		assert_eq(world.snapshot().members[1], snapshot.members[1])
 		assert_eq(world.snapshot().members[2], snapshot.members[2])
+		if marked:
+			assert_eq(world.next_projectile_contact(), {"done": true})
+			assert_eq(flights[0].read().position, CENTER + Vector2.RIGHT)
 		assert_eq(_state(), before)
 		assert_eq(_recent_facts(), facts)))
+	if marked:
+		flights.append(world.launch(1, a, 0, CENTER, Vector2.RIGHT, 100, 20, 100, PackedStringArray()).flight)
 	sim.clock.advance(10)
 	assert_eq(ticks, [10])
 	assert_true(sim.events.emit_event("probe"))
 	assert_eq(notifications, [true])
 
 
-func test_s03_v6_empty_commit_only_inside_own_dispatch() -> void:
+func test_s03_v6_empty_commit_only_inside_own_dispatch(mixed = use_parameters([false, true])) -> void:
 	_setup(10, 10)
 	var world := context.open_world(MOTION_MAP, [], func(_world): return true)
 	var a := _motion_member(world, source)
 	var batch := [_motion_row(a, Vector2.ONE)]
+	if mixed:
+		var row := _motion_row(_motion_member(world, target), Vector2.DOWN)
+		row.zero_delta_direction = Vector2i.LEFT
+		batch.append(row)
+	var snapshot := world.snapshot()
 	var sibling := runtime.create_context(sim.clock.root_scope, "hits")
 	var other := sibling.open_world(MOTION_MAP, [])
 	var observations := []
@@ -1584,9 +1635,10 @@ func test_s03_v6_empty_commit_only_inside_own_dispatch() -> void:
 	assert_eq(observations, [["sibling", {}], ["input", {}], ["publication", {}],
 		["tick", {"step_ms": 10, "members": []}], ["completion", {}]])
 	assert_eq(world.snapshot().members[0].position, CENTER)
+	assert_eq(world.snapshot(), snapshot)
 
 
-func test_s03_v6_numeric_order_and_copy_ownership() -> void:
+func test_s03_v6_numeric_order_and_copy_ownership(mixed = use_parameters([false, true])) -> void:
 	_setup(10, 10)
 	var tenth: CombatRuntime.Actor
 	for i in 8:
@@ -1597,8 +1649,17 @@ func test_s03_v6_numeric_order_and_copy_ownership() -> void:
 	var a2 := _motion_member(world, target)
 	var steps := []
 	assert_true(world.install_tick(10, 10, func():
-		var result := world.commit_motion([_motion_row(a10, Vector2.DOWN), _motion_row(a2, Vector2.RIGHT)])
+		var first := _motion_row(a10, Vector2.DOWN)
+		if mixed:
+			first.zero_delta_direction = Vector2i.LEFT
+		var result := world.commit_motion([first, _motion_row(a2, Vector2.RIGHT)])
+		first.clear()
 		var members: Array = result.members
+		assert_eq(result, {"step_ms": 10, "members": [
+			{"actor_id": "actor_2", "start": CENTER, "position": CENTER + Vector2.RIGHT,
+				"facing": Vector2.RIGHT, "blocked": false, "fraction": _fraction("01", "01")},
+			{"actor_id": "actor_10", "start": CENTER, "position": CENTER + Vector2.DOWN,
+				"facing": Vector2.RIGHT, "blocked": false, "fraction": _fraction("01", "01")}]})
 		steps.append([members[0].actor_id, members[1].actor_id])
 		var snapshot := world.snapshot()
 		members[0].position = Vector2.ZERO
@@ -1806,11 +1867,11 @@ func _fixture_rect(values: Array) -> Rect2:
 	return Rect2(values[0], values[1], values[2], values[3])
 
 
-func test_s03_exact_oracle_fixtures() -> void:
+func test_s03_exact_oracle_fixtures(explicit_zero = use_parameters([false, true])) -> void:
 	_setup(10, 10)
 	var fixture: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://test/oracles/spatial_motion.json"))
 	assert_eq(fixture.version, 1.0)
-	assert_gt(fixture.cases.size(), 0)
+	assert_gte(fixture.cases.size(), 39)
 	for sample: Dictionary in fixture.cases:
 		var obstacles := []
 		for wall: Dictionary in sample.obstacles:
@@ -1823,7 +1884,10 @@ func test_s03_exact_oracle_fixtures() -> void:
 		assert_not_null(member, sample.id)
 		var results := []
 		assert_true(world.install_tick(10, 10, func():
-			results.append(world.commit_motion([_motion_row(member, delta)]))
+			var row := _motion_row(member, delta)
+			if explicit_zero:
+				row.zero_delta_direction = Vector2i.ZERO
+			results.append(world.commit_motion([row]))
 			if sample.expected.is_empty():
 				assert_eq(world.snapshot().members[0].position, start, sample.id)
 				assert_false(world.commit_motion([]).is_empty(), sample.id)))
@@ -1841,6 +1905,224 @@ func test_s03_exact_oracle_fixtures() -> void:
 				"fraction": {"numerator": PackedByteArray(fraction.numerator),
 					"denominator": PackedByteArray(fraction.denominator)}}]}, sample.id)
 		assert_true(world.close())
+
+
+const CONTACT_MAP := Rect2(-8, -8, 16, 16)
+const CONTACT_AXES := [Vector2i.RIGHT, Vector2i.LEFT, Vector2i.DOWN, Vector2i.UP]
+
+
+func _contact_tape(start: Vector2, walls: Array, steps: Array, bounds := CONTACT_MAP) -> void:
+	_setup(10, 10)
+	var world := context.open_world(bounds, walls)
+	var member := _motion_member(world, source, start, 0.25)
+	assert_not_null(member)
+	assert_eq(world.snapshot().members[0].position, start)
+	_motion_tape(world, member, steps, true)
+
+
+func test_s11_z1_rounded_flush(mode = use_parameters(["into", "omitted", "zero", "away"])) -> void:
+	var u := 2.0 ** -17
+	var full := _fraction("01", "01")
+	var second := [Vector2(0, u / 8), Vector2.ZERO, Vector2(64, u / 8), Vector2.RIGHT, false, full]
+	match mode:
+		"into":
+			second = [Vector2(0, u / 8), Vector2.ZERO, Vector2(64, 0), Vector2.RIGHT, true,
+				_fraction("00", "01"), Vector2i.RIGHT]
+		"zero":
+			second.append(Vector2i.ZERO)
+		"away":
+			second.append(Vector2i.LEFT)
+	# 64 - U/8 rounds to the face at 64 without entering it in the first tick.
+	_contact_tape(Vector2(64 - u / 2, 0), [{"id": "wall", "rect": Rect2(65, -2, 1, 4)}], [
+		[Vector2(3 * u / 8, 0), Vector2.ZERO, Vector2(64, 0), Vector2.RIGHT, false, full],
+		second], Rect2(0, -8, 128, 16))
+
+
+func test_s11_z1_delayed_entry(mode = use_parameters(["endpoint", "gap", "half", "mirror", "swap", "both"])) -> void:
+	var u := 2.0 ** -17
+	var normal := Vector2.DOWN if mode in ["swap", "both"] else Vector2.RIGHT
+	if mode in ["mirror", "both"]:
+		normal = -normal
+	var along := Vector2(normal.y, normal.x)
+	var gap := u if mode == "gap" else 0.0
+	var y := -u / 8 if mode == "endpoint" else -u / 16
+	var bounds := Rect2(-8 * along, 128 * normal + 16 * along).abs()
+	var wall := Rect2((65 + gap) * normal + along, normal + 2 * along).abs()
+	var flush := 64 * normal
+	var stop := flush + (u / 16) * along if mode == "gap" else flush
+	var full := _fraction("01", "01")
+	_contact_tape((64 - u / 2) * normal + y * along, [{"id": "wall", "rect": wall}], [
+		[(3 * u / 8) * normal, Vector2.ZERO, flush + y * along, Vector2.RIGHT, false, full],
+		[(u / 8) * along, Vector2.ZERO, stop, Vector2.RIGHT, mode != "gap",
+			full if mode in ["endpoint", "gap"] else _fraction("01", "02"), Vector2i(normal)]], bounds)
+
+
+func test_s11_z2_zero_travel_then_subnormal(signs = use_parameters(CONTACT_AXES)) -> void:
+	var normal := Vector2(signs)
+	var along := Vector2(normal.y, normal.x)
+	var wall := Rect2(normal - 2 * along, normal + 4 * along).abs()
+	var tiny := normal * (2.0 ** -149)
+	var zero := Vector2.ZERO
+	var full := _fraction("01", "01")
+	var into := [zero, zero, zero, Vector2.RIGHT, true, _fraction("00", "01"), signs]
+	var away := [zero, zero, zero, Vector2.RIGHT, false, full, -signs]
+	_contact_tape(zero, [{"id": "wall", "rect": wall}], [
+		into, into, away, away, [-tiny, zero, -tiny, Vector2.RIGHT, false, full]])
+
+
+func test_s11_z2_positive_subnormal_gap(signs = use_parameters(CONTACT_AXES)) -> void:
+	var normal := Vector2(signs)
+	var along := Vector2(normal.y, normal.x)
+	var wall := Rect2(normal - 2 * along, normal + 4 * along).abs()
+	var tiny := normal * (2.0 ** -149)
+	var full := _fraction("01", "01")
+	assert_ne(tiny, Vector2.ZERO)
+	assert_eq(tiny.length(), 0.0)
+	_contact_tape(-tiny, [{"id": "wall", "rect": wall}], [
+		[Vector2.ZERO, Vector2.ZERO, -tiny, Vector2.RIGHT, false, full, signs],
+		[tiny, Vector2.ZERO, Vector2.ZERO, Vector2.RIGHT, true, full]])
+
+
+func test_s11_z2_open_corner(signs = use_parameters(CONTACT_AXES)) -> void:
+	var along := Vector2i(signs.y, signs.x)
+	var corner := Vector2(signs + along)
+	var z := Vector2.ZERO
+	var full := _fraction("01", "01")
+	_contact_tape(z, [{"id": "corner", "rect": Rect2(corner, corner).abs()}], [
+		[Vector2(-0.0, -0.0), z, z, Vector2.RIGHT, true, _fraction("00", "01"), signs + along],
+		[z, z, z, Vector2.RIGHT, false, full, signs],
+		[z, z, z, Vector2.RIGHT, false, full, signs - along],
+		[-Vector2(along), z, -Vector2(along), Vector2.RIGHT, false, full, signs]])
+
+
+func test_s11_z2_map_and_facing(signs = use_parameters(CONTACT_AXES)) -> void:
+	var start := Vector2(signs) * 7
+	var delta := Vector2(signs.y, signs.x) * 2
+	_contact_tape(start, [], [
+		[delta, Vector2.DOWN, start, Vector2.DOWN, true, _fraction("00", "01"), signs],
+		[delta, Vector2.ZERO, start + delta, Vector2.DOWN, false, _fraction("01", "01")]])
+
+
+func test_s11_z2_map_away_or_gap(mode = use_parameters(["away", "gap"])) -> void:
+	var start := Vector2(7 - 2.0 ** -21 if mode == "gap" else 7, 0)
+	var signs := Vector2i.RIGHT if mode == "gap" else Vector2i.LEFT
+	_contact_tape(start, [], [[Vector2(0, 2), Vector2.ZERO, Vector2(start.x, 2), Vector2.RIGHT,
+		false, _fraction("01", "01"), signs]])
+
+
+func test_s11_z2_map_corner_and_coincident_faces(signs = use_parameters([
+		Vector2i.ONE, Vector2i.LEFT, Vector2i.RIGHT])) -> void:
+	var start := Vector2(7, 7) if signs == Vector2i.ONE else Vector2.ZERO
+	var bounds := CONTACT_MAP if signs == Vector2i.ONE else Rect2(-1, -8, 2, 16)
+	_contact_tape(start, [], [[Vector2.ZERO, Vector2.ZERO, start, Vector2.RIGHT,
+		true, _fraction("00", "01"), signs]], bounds)
+
+
+func test_s11_z2_exact_far_face_gap(map_edge = use_parameters([true, false])) -> void:
+	# Both far faces would appear flush if calculated via Rect2.end.
+	var start := Vector2(2, 0) if map_edge else Vector2.ZERO
+	var bounds := Rect2(-1.5 + 2.0 ** -23, -8, 4.5, 16) if map_edge else CONTACT_MAP
+	var wall := Rect2(-2, -2, 1 - 2.0 ** -24, 4)
+	var signs := Vector2i.RIGHT if map_edge else Vector2i.LEFT
+	_contact_tape(start, [] if map_edge else [{"id": "wall", "rect": wall}], [
+		[Vector2.DOWN, Vector2.ZERO, start + Vector2.DOWN, Vector2.RIGHT, false,
+			_fraction("01", "01"), signs]], bounds)
+
+
+# Verify the private tie-break and face mask alongside the public receipts.
+func _check_first_contact(start: Vector2, walls: Array, first_id: String, normals: int) -> void:
+	const Sweep = preload("res://addons/mkit/modules/combat/simulation/motion_sweep.gd")
+	var origin := Sweep._components(start)
+	var half := Sweep._components(Vector2.ONE)
+	var solids: Dictionary[String, Array] = {}
+	for wall: Dictionary in walls:
+		solids[wall.id] = Sweep._faces(wall.rect, origin, half, false)
+	var map := Sweep._faces(CONTACT_MAP, origin, half, true)
+	var contact := Sweep._sweep(map, solids, Sweep._components(Vector2.DOWN), Vector2i.RIGHT)
+	assert_eq([contact.blocked, contact.first_id, contact.normals], [true, first_id, normals])
+
+
+func test_s11_z3_exact_order(mode = use_parameters(["tie", "tie_reversed", "earlier", "earlier_reversed"])) -> void:
+	var start := Vector2(0, 2.0 ** -60)
+	var earlier: bool = mode.begins_with("earlier")
+	var walls := [{"id": "b", "rect": Rect2(1, 2, 1, 1)},
+		{"id": "a", "rect": Rect2(-1, 1.5 if earlier else 2, 1, 1)}]
+	if mode.ends_with("reversed"):
+		walls.reverse()
+	var fraction := _fraction("07ffffffffffffff" if earlier else "0fffffffffffffff", "1000000000000000")
+	_contact_tape(start, walls, [[Vector2.DOWN, Vector2.ZERO, Vector2(0, 0.5 if earlier else 1),
+		Vector2.RIGHT, true, fraction, Vector2i.RIGHT]])
+	_check_first_contact(start, walls, "a", 2)
+
+
+func test_s11_z3_simultaneous_map_and_obstacle() -> void:
+	var start := Vector2(7, 0)
+	var walls := [{"id": "wall", "rect": Rect2(6, 1, 1, 1)}]
+	_contact_tape(start, walls, [[Vector2.DOWN, Vector2.ZERO, start, Vector2.RIGHT,
+		true, _fraction("00", "01"), Vector2i.RIGHT]])
+	_check_first_contact(start, walls, "", 3)
+
+
+func test_s11_z4_flight_uses_committed_motion(mode = use_parameters(["retry", "direct", "omitted", "stationary"])) -> void:
+	_setup(10, 10)
+	var world := context.open_world(Rect2(0, 0, 16, 16), [{"id": "wall", "rect": Rect2(7, 5, 1, 2)}])
+	var origin := Vector2(2, 4)
+	var start := Vector2(6, 4) if mode == "stationary" else Vector2(6, 2)
+	var friend := _motion_member(world, source, origin, 0.25)
+	var enemy := world.register(target, "enemy", start, Vector2.RIGHT, Vector2.ONE, 0.25)
+	var flights := []
+	var observed := []
+	assert_true(world.install_tick(10, 10, func():
+		var before := _state()
+		var snapshot := world.snapshot()
+		var initial: Dictionary = flights[0].read()
+		var row := _motion_row(enemy, Vector2(0, 4))
+		if mode == "retry":
+			row.zero_delta_direction = Vector2i.ONE
+			assert_eq(world.commit_motion([row]), {})
+			assert_eq(world.next_projectile_contact(), {})
+			assert_eq(flights[0].read(), initial)
+			assert_eq(world.snapshot(), snapshot)
+			assert_eq(_state(), before)
+		var blocked: bool = mode != "omitted"
+		var stop := Vector2(6, 4) if blocked else Vector2(6, 6)
+		var fraction := _fraction("01", "01")
+		if blocked:
+			row.zero_delta_direction = Vector2i.RIGHT
+			fraction = _fraction("00", "01") if mode == "stationary" else _fraction("01", "02")
+		var motion := world.commit_motion([row])
+		assert_eq(motion, {"step_ms": 10, "members": [{"actor_id": "actor_2", "start": start,
+			"position": stop, "facing": Vector2.RIGHT, "blocked": blocked, "fraction": fraction}]})
+		assert_eq(world.commit_motion([row]), {})
+		row.clear()
+		motion.members[0].position = Vector2.ZERO
+		motion.members[0].fraction.numerator[0] = 99
+		snapshot.members[1].position = stop
+		assert_eq(world.snapshot(), snapshot)
+		if blocked:
+			# The target is stationary at (6,4) when 2 + 5u first reaches 5.75.
+			var hit := {"sequence": 1, "source_id": "actor_1", "target_id": "actor_2",
+				"at_ms": 10, "a": 0, "b": 10, "u": 0.75, "position": Vector2(5.75, 4),
+				"target_position": Vector2(6, 4)}
+			var end := hit.duplicate()
+			end.reason = "target"
+			assert_eq(world.next_projectile_contact(), {"done": false, "source": friend,
+				"target": enemy, "hit": hit, "end": end})
+			assert_eq(flights[0].read().end, end)
+		assert_eq(world.next_projectile_contact(), {"done": true})
+		assert_eq(_state(), before)
+		observed.append(sim.clock.now_ms)))
+	var release := world.launch(1, friend, 0, origin, Vector2.RIGHT, 500, 20, 100, PackedStringArray(["enemy"]))
+	assert_true(release.ok)
+	flights.append(release.flight)
+	sim.clock.advance(10)
+	assert_eq(observed, [10])
+	assert_true(runtime.is_context_live(context))
+	var flight: Dictionary = release.flight.read()
+	if mode == "omitted":
+		assert_eq([flight.status, flight.position], ["active", Vector2(7, 4)])
+	else:
+		assert_eq([flight.status, flight.position], ["ended", Vector2(5.75, 4)])
 
 
 const TARGET_MAP := Rect2(-32, -32, 64, 64)

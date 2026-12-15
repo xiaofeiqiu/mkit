@@ -14,6 +14,9 @@ class Ratio:
 			n = numerator
 			d = denominator
 
+	static func zero() -> Ratio:
+		return Ratio.new(Integer.new(), Integer.unit())
+
 	func compare(other: Ratio) -> int:
 		return n.times(other.d).compare(other.n.times(d))
 
@@ -73,45 +76,55 @@ static func _faces(rect: Rect2, center: Array[Integer], half: Array[Integer], in
 	return [lo, hi]
 
 
-static func _obstacle(contact: Contact, faces: Array, delta: Array[Integer], obstacle_id: String) -> void:
+static func _obstacle(contact: Contact, faces: Array, delta: Array[Integer],
+		zero_direction: Vector2i, obstacle_id: String) -> void:
 	var enter: Ratio
 	var exit_time: Ratio
 	var axes := 0
 	for axis in 2:
 		var low: Integer = faces[0][axis]
 		var high: Integer = faces[1][axis]
+		var near: Ratio
 		if delta[axis].signum == 0:
-			if low.signum >= 0 or high.signum <= 0:
+			if low.signum < 0 and high.signum > 0:
+				continue
+			# Only inward intent on a touching face gives the open interval
+			# (0, infinity). It has an entry time but no exit constraint.
+			if not ((low.signum == 0 and zero_direction[axis] == 1)
+					or (high.signum == 0 and zero_direction[axis] == -1)):
 				return
-			continue
-		var near := Ratio.new(low, delta[axis])
-		var far := Ratio.new(high, delta[axis])
-		if delta[axis].signum < 0:
-			var swap := far
-			far = near
-			near = swap
+			near = Ratio.zero()
+		else:
+			var forward := delta[axis].signum > 0
+			near = Ratio.new(low if forward else high, delta[axis])
+			var far := Ratio.new(high if forward else low, delta[axis])
+			if exit_time == null or far.compare(exit_time) < 0:
+				exit_time = far
 		var order := near.compare(enter) if enter != null else 1
 		if order > 0:
 			enter = near
 			axes = 1 << axis
 		elif order == 0:
 			axes |= 1 << axis
-		if exit_time == null or far.compare(exit_time) < 0:
-			exit_time = far
 	# Start is feasible, so entering strictly before zero cannot block.
-	if enter != null and exit_time.compare(enter) > 0:
+	if enter != null and (exit_time == null or exit_time.compare(enter) > 0):
 		contact.consider(enter, axes, obstacle_id)
 
 
-static func _sweep(map: Array, solids: Dictionary[String, Array], delta: Array[Integer]) -> Contact:
+static func _sweep(map: Array, solids: Dictionary[String, Array], delta: Array[Integer],
+		zero_direction: Vector2i) -> Contact:
 	var contact := Contact.new()
 	for axis in 2:
 		var direction := delta[axis].signum
 		if direction != 0:
 			var face: Integer = map[1 if direction > 0 else 0][axis]
 			contact.consider(Ratio.new(face, delta[axis]), 1 << axis, "")
+		elif zero_direction[axis] != 0:
+			var touching: Integer = map[1 if zero_direction[axis] > 0 else 0][axis]
+			if touching.signum == 0:
+				contact.consider(Ratio.zero(), 1 << axis, "")
 	for id: String in solids:
-		_obstacle(contact, solids[id], delta, id)
+		_obstacle(contact, solids[id], delta, zero_direction, id)
 	return contact
 
 
@@ -203,7 +216,8 @@ static func _may_reach(rect: Rect2, sweep: PackedFloat64Array) -> bool:
 	return sweep[1] <= bottom + _far_face_error(rect.position.y, rect.size.y)
 
 
-static func resolve(bounds: Rect2, obstacles: Array, start: Vector2, movement: Vector2, extent: Vector2) -> Dictionary:
+static func resolve(bounds: Rect2, obstacles: Array, start: Vector2, movement: Vector2,
+		extent: Vector2, zero_direction: Vector2i) -> Dictionary:
 	# This native binary32 vector sum stores the exact endpoint rounded once.
 	var endpoint := start + movement
 	if not movement.is_finite() or not is_finite(movement.length()) or not endpoint.is_finite():
@@ -225,7 +239,7 @@ static func resolve(bounds: Rect2, obstacles: Array, start: Vector2, movement: V
 	var solids: Dictionary[String, Array] = {}
 	for obstacle: Dictionary in nearby:
 		solids[obstacle.id] = _faces(obstacle.rect, origin, half, false)
-	var contact := _sweep(map, solids, delta)
+	var contact := _sweep(map, solids, delta, zero_direction)
 	var stored := Vector2.ZERO
 	var actual: Array[Integer] = []
 	for axis in 2:
@@ -243,7 +257,8 @@ static func resolve(bounds: Rect2, obstacles: Array, start: Vector2, movement: V
 			stored[axis] = _adjacent(bits, stored[axis], inward)
 			offset = Integer.from_component(stored[axis]).plus(origin[axis].negated())
 		actual.append(offset)
-	var check := _sweep(map, solids, actual)
+	# Validate just the stored chord. Intent applies only to the original request.
+	var check := _sweep(map, solids, actual, Vector2i.ZERO)
 	if check.blocked and check.time.n.compare(check.time.d) < 0:
 		return {}
 	return {"position": stored, "blocked": contact.blocked, "fraction": contact.time.receipt()}

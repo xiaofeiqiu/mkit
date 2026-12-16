@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M09-S04/S05 adds two independent reads on `CombatWorld`. `query_point_range` tests a point against a closed radius from the last committed member center. `query_segment_blocked` tests whether the segment enters a static rectangle's interior. Both reject invalid inputs or stale membership with `{}`.
+
 - WS1-M09-S05 adds `CombatContext.project_stats_in_ranges`. It checks the same batch as `validate_stats_in_ranges` and, on admission, returns independent before and after actor readings plus `max_lower_clamped` for this evaluation. Existing validation results, commands, events and checkpoint formats are unchanged.
 
 - WS1-M09-S02 adds `CombatRuntime.export_checkpoint`, `validate_checkpoint` and `restore_checkpoint` for one idle combat world. v1 preserves ordered registrations, stat sources, HP, activations, ID and stream witnesses, sequence watermarks and in-flight paths. Restoration claims a fresh Simulation without replay. Install the original tick phase to enable writes. The SaveService schema and ordinary world setup are unchanged.

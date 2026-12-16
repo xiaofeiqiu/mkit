@@ -455,8 +455,41 @@ func _prepare_motion(record: Record, rows: Array) -> Dictionary:
 
 ## Return current combat qualification, including exact membership, binding and M01 life.
 func eligible(member: Member) -> bool:
+	return _eligible_entry(_record(), member) != null
+
+
+static func _eligible_entry(record: Record, member: Member) -> Entry:
+	if record == null or not record._live():
+		return null
+	var entry: Entry = record.entries.get(member)
+	return entry if record._eligible(entry) else null
+
+
+## Return a new dictionary containing only the boolean in_range. Test the exact
+## distance from the source's last committed center to point against the closed
+## radius. Ignore obstacles, facing, member shapes, factions and projectiles.
+## A finite point may lie outside the map. Radius must be finite and nonnegative.
+## Return {} for invalid inputs or if [method eligible] fails. This synchronous
+## read works during pause, tick dispatch, publication and advance completion.
+func query_point_range(source: Member, point: Vector2, radius: float) -> Dictionary:
+	var origin := _eligible_entry(_record(), source)
+	if origin == null or not point.is_finite() or not is_finite(radius) or radius < 0.0:
+		return {}
+	return {"in_range": _TargetGeometry.point_in_range(origin.geometry.position, point, radius)}
+
+
+## Return a new dictionary containing only the boolean blocked. The zero-width
+## segment from the source's last committed center to point must enter the open
+## interior of a static rectangle to be blocked. Touching an edge or corner
+## alone is clear. Ignore map boundaries, distance limits, members and projectiles.
+## Use exact stored components. Apply the same read windows and source and point
+## checks as [method query_point_range], returning {} on rejection.
+func query_segment_blocked(source: Member, point: Vector2) -> Dictionary:
 	var record := _record()
-	return record != null and record._live() and record._eligible(record.entries.get(member))
+	var origin := _eligible_entry(record, source)
+	if origin == null or not point.is_finite():
+		return {}
+	return {"blocked": _MotionSweep.segment_blocked(record.obstacles, origin.geometry.position, point)}
 
 
 ## Read all other living members in the exact source's world, using committed
@@ -503,10 +536,8 @@ func _query_targets(source: Member, allowed_factions: PackedStringArray,
 		radius: _TargetGeometry.Radius = null, radial_mode := RadialMode.HURT_CIRCLE,
 		cone: _TargetGeometry.Cone = null) -> Dictionary:
 	var record := _record()
-	if record == null or not record._live():
-		return {}
-	var origin: Entry = record.entries.get(source)
-	if not record._eligible(origin):
+	var origin := _eligible_entry(record, source)
+	if origin == null:
 		return {}
 	var factions: Dictionary[String, bool] = {}
 	if not _collect_factions(allowed_factions, factions):

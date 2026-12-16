@@ -18,6 +18,10 @@ CI 使用 `chickensoft-games/setup-godot` 安装 4.7.0-dev5，实际运行已确
 
 ---
 
+## 成员到指定点的查询
+
+[CombatWorld 的点距离和线段遮挡查询](architecture.md#成员到指定点的查询) 是 0.x 的增量接口。现有选敌、移动接触与投射物判定保持不变。存档与战斗检查点均无需迁移。
+
 ## 区间属性批次预览
 
 [CombatContext.project_stats_in_ranges](cookbook/03_health_and_stats.md#预览区间属性批次) 是 0.x 的增量接口。现有写入与验证方法的输入、返回字段和事件保持不变。存档与战斗检查点均无需迁移。

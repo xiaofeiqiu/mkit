@@ -45,3 +45,4 @@
 - [空间选敌查询](spatial-target-queries.md) — WS1-M02-S04 候选设计，定义同一世界内的只读最近、圆形及方向查询与验收向量。
 - [攻击形状与命中事实](spatial-attack-facts.md) — WS1-M02-S05 候选设计，定义圆形及定向矩形判定、有序事实、独立重查与显式 M01 结算。
 - [投射物运动、首接触与结束事实](spatial-projectiles.md) — WS1-M02-S06 上游候选设计及 AC03/05 验收向量。
+- [区间属性批次预览](stat-batch-projection.md) — WS1-M09-S05 上游候选设计，定义只读准入后的属性与生命读数、上限下界钳制判据及验收向量。

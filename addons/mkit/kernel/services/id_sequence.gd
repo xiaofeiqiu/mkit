@@ -29,13 +29,16 @@ func _require_open() -> bool:
 	return true
 
 
+# Read-only availability for framework operations that must stop before allocation.
+func _can_allocate(prefix: String) -> bool:
+	return not _closed and not prefix.strip_edges().is_empty() and _counters.get(prefix, 0) < SaveData.MAX_SAFE_INT
+
+
 ## Allocate one identifier and advance only the requested prefix.
 func next_id(prefix: String) -> String:
-	if not _require_open():
+	if not _require_open() or not _can_allocate(prefix):
 		return ""
 	var current: int = _counters.get(prefix, 0)
-	if prefix.strip_edges().is_empty() or current >= SaveData.MAX_SAFE_INT:
-		return ""
 	_counters[prefix] = current + 1
 	return "%s_%d" % [prefix, current + 1]
 

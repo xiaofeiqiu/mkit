@@ -404,13 +404,14 @@ func _heal(context: CombatContext, source: Actor, target: Actor, amount: float) 
 	return result
 
 
-func _apply_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary,
-		condition: Dictionary = {}) -> Dictionary:
+func _stat_batch(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary,
+		validate_only: bool, condition: Dictionary) -> Dictionary:
 	if not _writable() or not _live_context(context) or not _bound(context, actor):
 		return _reject("invalid_actor")
 	_busy = true
-	var result := _commit_stats(context, actor, bases, sources, condition)
-	if condition.is_empty() or result.status in ["COMMITTED", "ACCEPTED_FAILED"]:
+	var result := _resolve_stats(context, actor, bases, sources, validate_only, condition)
+	# Ordinary writes also revoke on rejection or NO_CHANGE. Queries never revoke.
+	if not validate_only and (condition.is_empty() or result.status in ["COMMITTED", "ACCEPTED_FAILED"]):
 		_revoke_dead_source(context, actor)
 	_busy = false
 	return result
@@ -437,8 +438,8 @@ func _in_ranges(value: float, bounds: PackedFloat64Array) -> bool:
 	return false
 
 
-func _commit_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary,
-		condition: Dictionary) -> Dictionary:
+func _resolve_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary,
+		validate_only: bool, condition: Dictionary) -> Dictionary:
 	var stats := _actors[actor].stats
 	var stat_id: String
 	var bounds := PackedFloat64Array()
@@ -449,8 +450,8 @@ func _commit_stats(context: CombatContext, actor: Actor, bases: Dictionary, sour
 		bounds = _range_bounds(condition.ranges)
 		if bounds.is_empty():
 			return _reject("invalid_stat_ranges")
-		if not stats._has_only_builtin_stat_scripts(sources):
-			return _reject("unsupported_stat_script")
+	if (validate_only or not condition.is_empty()) and not stats._has_only_builtin_stat_scripts(sources):
+		return _reject("unsupported_stat_script")
 	var staged := {}
 	var candidate := stats._prepare_batch(bases, sources, staged)
 	if candidate.status == StatBlock.Status.REJECTED or not _live_context(context):
@@ -465,6 +466,10 @@ func _commit_stats(context: CombatContext, actor: Actor, bases: Dictionary, sour
 			return _reject("effective_value_outside_ranges")
 	if candidate.status == StatBlock.Status.NO_CHANGE:
 		return {"status": "NO_CHANGE", "receipts": []}
+	if validate_only:
+		if not _sim().ids._can_allocate("operation"):
+			return _reject("operation_id_exhausted")
+		return {"status": "ADMISSIBLE", "receipts": []}
 	var id := _sim().ids.next_id("operation")
 	if id.is_empty():
 		return _reject("operation_id_exhausted")

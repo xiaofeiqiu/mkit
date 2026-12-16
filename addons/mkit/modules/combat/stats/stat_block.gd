@@ -137,7 +137,7 @@ func validate_batch(base_changes: Dictionary, source_changes: Dictionary) -> Dic
 	return _prepare_batch(base_changes, source_changes, {})
 
 
-# A conditional write must not dispatch to user overrides during validation,
+# Admission queries and conditional writes must not dispatch to user overrides during validation,
 # copying, source comparison or evaluation. Use typed native get_script calls
 # so a script cannot shadow that method. Leave malformed data to _prepare_batch.
 func _has_only_builtin_stat_scripts(source_changes: Dictionary) -> bool:

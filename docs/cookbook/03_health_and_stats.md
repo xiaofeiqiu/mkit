@@ -256,6 +256,28 @@ var both := context.apply_stats_in_ranges(actor, {}, {"A": [], "B": []}, "x", al
 
 即使该属性没变或整个批次没有变化，也要满足条件。有效值已计入所有保留来源、覆盖、夹取与定义域策略。原批次错误优先，例如允许零仍不能通过 `multiply_underflow`。拒绝和 `NO_CHANGE` 均不分配操作 ID，也不发布事实。若生命上限变化，按顺序交付返回的 [health_changed 回执](../event_payloads.md#simulation-实例战斗事实)。`ACCEPTED_FAILED` 表示属性和 HP 已提交，交付已接受的回执后在安全边界关闭 Runtime，不要重试。
 
+### 只读检查属性批次
+
+如果需要在写入前做决定，可以把同一批基础值和完整来源传给 [CombatContext](../generated/html/classes/CombatContext.html) 的查询方法。沿用上例，在撤下任何来源之前，比较两个条件。
+
+```gdscript
+var remove_a := {"A": []}
+var plain := context.validate_stats(actor, {}, remove_a)
+var limited := context.validate_stats_in_ranges(actor, {}, remove_a, "x", [[0.0, 0.0], [1.0, 4.0]])
+```
+
+假设写入窗口开放、操作号充足且定义域允许 0.5，`plain.status` 为 `ADMISSIBLE`。0.5 落在两个区间之间，`limited.status` 为 `REJECTED`，`limited.reason` 为 `effective_value_outside_ranges`。两次查询后 A 和 B 都在，x 仍为 2。
+
+| status | 含义 |
+|---|---|
+| `REJECTED` | 当前条件下拒绝，`reason` 给出首个原因。 |
+| `NO_CHANGE` | 允许操作，基础值和来源都没变，无需操作号。 |
+| `ADMISSIBLE` | 允许操作，基础值或来源有变化，操作号可用。即使新增来源只乘 1，也可能属于这种情况。 |
+
+每次返回独立字典，`receipts` 都是新的空数组，只有拒绝时才有 `reason`。两项查询都要求使用原版 `StatDefinition` 和 `StatModifier`。检查范围包括本次输入和所有已存定义与修饰，即使打算删除旧来源也会检查。普通写入仍支持子类，因此 `validate_stats` 返回 `unsupported_stat_script` 时，不能推断 `apply_stats` 也会拒绝。
+
+两项查询都要求精确绑定的 Actor 和可写的 Runtime。暂停或执行普通定时任务时可以查询。在同一 Runtime 的结算期间、事件发布中和时钟推进完成回调内，即使换一个 Context 也会拒绝。请串行调用，返回前保持输入稳定。查询不预留操作号，也不预测发布能否成功。后续写入会重新检查当时的输入和绑定，仍须处理实际结果及回执。
+
 ### ResourcePoolComponent
 
 | 字段 | 类型/默认 | 含义 | 什么时候改 |

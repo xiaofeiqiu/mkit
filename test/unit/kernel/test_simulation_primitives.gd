@@ -274,6 +274,32 @@ func test_borrowed_rng_after_close_is_isolated_not_revoked() -> void:
 	sandbox_ids.close()
 
 
+func test_admit_04_id_availability_is_prefix_local_and_does_not_reserve() -> void:
+	var ids := IdSequence.new()
+	var counters := {"operation": SaveData.MAX_SAFE_INT - 1, "event": SaveData.MAX_SAFE_INT}
+	ids.from_save_data(counters)
+	for attempt in 2:
+		assert_true(ids._can_allocate("operation"))
+		assert_false(ids._can_allocate("event"))
+		assert_true(ids._can_allocate(" event "))
+		assert_false(ids._can_allocate(" \t "))
+		assert_false(ids._can_allocate(""))
+		assert_eq(ids.to_save_data(), counters)
+	assert_eq(ids.next_id("operation"), "operation_%d" % SaveData.MAX_SAFE_INT)
+	assert_false(ids._can_allocate("operation"))
+	assert_eq(ids.next_id("operation"), "")
+	assert_eq(ids.next_id("event"), "")
+	assert_eq(ids.next_id(" \t "), "")
+	assert_eq(ids.next_id(" event "), " event _1")
+	assert_true(ids._can_allocate(" event "))
+	assert_eq(ids.next_id(" event "), " event _2")
+	assert_eq(ids.to_save_data(), {"operation": SaveData.MAX_SAFE_INT, "event": SaveData.MAX_SAFE_INT, " event ": 2})
+	ids.close()
+	assert_false(ids._can_allocate("other"))
+	assert_eq(ids.next_id("other"), "")
+	assert_push_error("IdSequence: container is closed")
+
+
 func test_id_sequence_close_and_snapshot_isolation() -> void:
 	var a := IdSequence.new()
 	var b := IdSequence.new()

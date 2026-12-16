@@ -362,3 +362,28 @@ func test_mul_05_rejection_preserves_bound_life_and_all_attributes() -> void:
 	assert_eq(life.max_hp(), 50.0)
 	assert_eq(life.current_hp(), 50.0)
 	assert_false(life.is_dead())
+
+
+func test_proj_03_clamp_diagnostic_is_private_even_on_equal_values() -> void:
+	var cap := _definition("limit")
+	cap.min_value = 1.0
+	cap.min_policy = StatDefinition.BoundaryPolicy.CLAMP
+	var block := _block([cap], {"limit": 1.0})
+	var life := ActorLife.new()
+	assert_true(life.configure(block, "limit", 1.0, ActorLife.MaxPolicy.KEEP_CURRENT, false))
+	var reduction := _modifier("A", "m", "limit", StatModifierDefinition.Operation.FLAT_ADD, -1.0)
+	var sources := {"A": [reduction]}
+	var expected := {"status": StatBlock.Status.SUCCESS, "reason": "", "changes": {}}
+	var staged := {}
+	assert_eq(block._prepare_batch({}, sources, staged), expected)
+	assert_true(staged.max_lower_clamped)
+	assert_eq(staged["values"], {"limit": 1.0})
+	assert_eq(block.validate_batch({}, sources), expected)
+	assert_eq(block.source_snapshot("A"), [])
+	assert_eq(block.apply_batch({}, sources), expected)
+	assert_eq(block.effective_snapshot(), {"limit": 1.0})
+	assert_eq(block.query("limit"), {"status": StatBlock.Status.SUCCESS, "reason": "", "value": 1.0})
+	var unchanged := {}
+	assert_eq(block._prepare_batch({}, sources, unchanged), {
+		"status": StatBlock.Status.NO_CHANGE, "reason": "", "changes": {}})
+	assert_eq(unchanged, {})

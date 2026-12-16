@@ -62,7 +62,7 @@ func heal(source: CombatRuntime.Actor, target: CombatRuntime.Actor, amount: floa
 ## StatBlock rejection (including multiply_underflow) returns REJECTED with the
 ## original reason and empty receipts before allocating an operation ID or publishing.
 func apply_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary) -> Dictionary:
-	return _stat_batch(actor, bases, sources, false)
+	return _stat_batch(actor, bases, sources, CombatRuntime._StatMode.WRITE)
 
 
 ## Apply the same batch as [method apply_stats] only if one final effective value
@@ -84,7 +84,7 @@ func apply_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Diction
 ## without retrying the write.
 func apply_stats_in_ranges(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary,
 		stat_id: Variant, ranges: Variant) -> Dictionary:
-	return _stat_batch(actor, bases, sources, false, {"stat_id": stat_id, "ranges": ranges})
+	return _stat_batch(actor, bases, sources, CombatRuntime._StatMode.WRITE, {"stat_id": stat_id, "ranges": ranges})
 
 
 ## Check admission for [method apply_stats] in the current write window without
@@ -96,7 +96,7 @@ func apply_stats_in_ranges(actor: CombatRuntime.Actor, bases: Dictionary, source
 ## Returns a fresh dictionary with status and a fresh empty receipts array.
 ## Only REJECTED adds a reason. Checks context and binding (inactive_context or
 ## invalid_actor), scripts, batch errors including life limits, then operation_id_exhausted.
-## Both queries reject derived StatDefinition or StatModifier scripts anywhere in
+## All admission queries reject derived StatDefinition or StatModifier scripts anywhere in
 ## stored or supplied data with unsupported_stat_script. Ordinary apply_stats still
 ## supports subclasses, so this rejection does not predict its outcome.
 ##
@@ -104,7 +104,7 @@ func apply_stats_in_ranges(actor: CombatRuntime.Actor, bases: Dictionary, source
 ## sources and an ID is available. Nothing is reserved. A later command validates
 ## again and may still return ACCEPTED_FAILED if publication fails after commit.
 func validate_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary) -> Dictionary:
-	return _stat_batch(actor, bases, sources, true)
+	return _stat_batch(actor, bases, sources, CombatRuntime._StatMode.VALIDATE)
 
 
 ## Check admission for [method apply_stats_in_ranges] with the read-only behavior
@@ -114,15 +114,35 @@ func validate_stats(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dict
 ## checking ID availability. A mismatch rejects even an otherwise unchanged batch.
 func validate_stats_in_ranges(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary,
 		stat_id: Variant, ranges: Variant) -> Dictionary:
-	return _stat_batch(actor, bases, sources, true, {"stat_id": stat_id, "ranges": ranges})
+	return _stat_batch(actor, bases, sources, CombatRuntime._StatMode.VALIDATE, {"stat_id": stat_id, "ranges": ranges})
+
+
+## Preview [method apply_stats_in_ranges] with the same inputs, read-only guarantees
+## and rejection order as [method validate_stats_in_ranges]. Serialize calls and keep
+## inputs stable until return. No IDs are reserved and publication is never attempted.
+## A later write checks its own inputs and may fail even after committing.
+##
+## Returns status and fresh empty receipts. REJECTED adds only the first reason.
+## NO_CHANGE and ADMISSIBLE add independent before and after snapshots in the shape
+## of [method read_actor] (actor_id, all effective stats, current_hp, max_hp, dead)
+## and a bool max_lower_clamped. Values preserve binary64 representations, including
+## signed zero. A source change can be ADMISSIBLE even with identical readings.
+##
+## max_lower_clamped is true only if this batch recomputes the bound maximum and
+## a source minimum raises the post-override value or the domain minimum raises
+## the source-clamped value. Exactly reaching a floor, reducing HP to fit the new
+## maximum and NO_CHANGE do not set the flag. It never reports prior clamps.
+func project_stats_in_ranges(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary,
+		stat_id: Variant, ranges: Variant) -> Dictionary:
+	return _stat_batch(actor, bases, sources, CombatRuntime._StatMode.PROJECT, {"stat_id": stat_id, "ranges": ranges})
 
 
 func _stat_batch(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary,
-		validate_only: bool, condition: Dictionary = {}) -> Dictionary:
+		mode: CombatRuntime._StatMode, condition: Dictionary = {}) -> Dictionary:
 	var runtime := _runtime()
 	if runtime == null:
 		return CombatRuntime._reject("inactive_context")
-	return runtime._stat_batch(self, actor, bases, sources, validate_only, condition)
+	return runtime._stat_batch(self, actor, bases, sources, mode, condition)
 
 
 ## Open one world at idle. Obstacles are dictionaries with a unique nonempty String

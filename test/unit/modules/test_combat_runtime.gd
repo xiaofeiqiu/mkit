@@ -3152,7 +3152,7 @@ func test_s06_late_registration(rebind = use_parameters([false, true])) -> void:
 
 
 func test_s06_ordered_settlement(mode = use_parameters(["retarget", "ordinal", "range_tie",
-		"source_died", "partial"])) -> void:
+		"source_died", "source_died_control", "partial"])) -> void:
 	_setup(10, 10)
 	var world := context.open_world(FLIGHT_MAP, [])
 	var origin := _flight_member(world, source, Vector2.ZERO, "party")
@@ -3191,21 +3191,25 @@ func test_s06_ordered_settlement(mode = use_parameters(["retarget", "ordinal", "
 					assert_eq(world.next_projectile_contact(), {})
 					return
 				assert_eq(settlement.status, "COMMITTED")
-				if mode == "source_died":
+				if mode in ["source_died", "source_died_control"]:
 					var queue := runtime._contexts[context].world.invalidations
 					assert_eq(queue, [remaining[0].read().end])
 					assert_eq(queue[0].sequence, 2)
 					assert_eq(queue[0].reason, "source_invalid")
-					for ranged in [false, true]:
-						_assert_admission(target, {"capacity": 20.0}, {}, "ADMISSIBLE",
-							ranged, [[20.0, 20.0]], "capacity")
+					if mode == "source_died":
+						for ranged in [false, true]:
+							var preview := _assert_admission(target, {"capacity": 20.0}, {}, "ADMISSIBLE",
+								ranged, [[20.0, 20.0]], "capacity")
+							if ranged:
+								_assert_snapshot(preview.after, {"actor_id": target.id(), "stats": {"capacity": 20.0},
+									"current_hp": 0.0, "max_hp": 20.0, "dead": true})
 					assert_eq(queue, [remaining[0].read().end])
 				assert_eq(context.submit(hit).receipts, [])
 			event = world.next_projectile_contact()
 		assert_eq(event, {"done": true})))
 	assert_true(_launch(world, origin, 1, 4.75 if mode == "range_tie" else 30.0, 100,
 		PackedStringArray([] if mode == "range_tie" else ENEMIES)).ok)
-	remaining.append(_launch(world, first if mode == "source_died" else origin, 2,
+	remaining.append(_launch(world, first if mode in ["source_died", "source_died_control"] else origin, 2,
 		4.75 if mode == "range_tie" else 30.0).flight)
 	sim.clock.advance(20)
 	var expected := []
@@ -3219,7 +3223,7 @@ func test_s06_ordered_settlement(mode = use_parameters(["retarget", "ordinal", "
 		var u := 0.475 if mode == "ordinal" else 0.775
 		expected.append_array([["hit", 2, "actor_10" if mode == "ordinal" else "actor_3", 10],
 			["target", 2, u, 10], "hit_resolved", "damage_applied", "entity_died"])
-	if mode == "source_died":
+	if mode in ["source_died", "source_died_control"]:
 		expected.append(["source_invalid", 2, 0.475, 10])
 		assert_eq(runtime._contexts[context].world.invalidations, [])
 		assert_eq(remaining[0].read().end.position, Vector2(4.75,0))
@@ -3652,20 +3656,29 @@ const X_RANGES := [[0.0, 0.0], [1.0, 4.0]]
 const OUTSIDE := "effective_value_outside_ranges"
 const Op := StatModifierDefinition.Operation
 var range_events: Array = []
+var range_readings: Array = []
 
 
 func _setup_ranges(counters := {}) -> void:
 	_setup(100.0, 100.0, counters)
 	range_events.clear()
+	range_readings.clear()
+	assert_true(context.subscribe("health_changed", func(event: DomainEvent) -> void:
+		for handle: CombatRuntime.Actor in runtime._actors:
+			if handle.id() == event.target_id:
+				range_readings.append(context.read_actor(handle))))
 	assert_true(context.subscribe("*", _observe.bind(range_events)))
 
 
 func _range_actor(x := 2.0, hp := 90.0, policy := ActorLife.MaxPolicy.KEEP_CURRENT,
-		definition := StatDefinition.new(), owner := context) -> CombatRuntime.Actor:
+		definition := StatDefinition.new(), owner := context, maximum := 100.0, floor_at_one := false) -> CombatRuntime.Actor:
 	var cap := StatDefinition.new()
 	cap.stat_id = "cap"
+	if floor_at_one:
+		cap.min_value = 1.0
+		cap.min_policy = StatDefinition.BoundaryPolicy.CLAMP
 	definition.stat_id = "x"
-	var actor := runtime.create_actor(owner, [cap, definition], {"cap": 100.0, "x": x},
+	var actor := runtime.create_actor(owner, [cap, definition], {"cap": maximum, "x": x},
 		"cap", hp, policy, hp == 0.0)
 	assert_true(runtime.bind_actors(owner, [actor]))
 	return actor
@@ -3690,17 +3703,19 @@ func _halves(count: int) -> Array[StatModifier]:
 
 func _modifier_state(m: StatModifier) -> Array:
 	# Keep identity and values. Calling copy or to_save_data would invoke the probes.
-	return [m.get_instance_id(), m.source_id, m.stat_id, m.modifier_id, m.operation, m.value,
-		m.priority, m.remaining_duration, m.tags.duplicate(), m.restored_by_owner]
+	return [m.get_instance_id(), m.source_id, m.stat_id, m.modifier_id, m.operation, _double_bits(m.value),
+		m.priority, _double_bits(m.remaining_duration), m.tags.duplicate(), m.restored_by_owner]
 
 
 func _range_state(actor: CombatRuntime.Actor) -> Array:
 	var state := [_state(), _recent_facts(), range_events.duplicate(true), sim.clock.now_ms,
 		sim.clock.next_due_ms(), sim.clock.is_paused(), runtime._busy, runtime._faulted,
-		runtime._issued.keys(), runtime.read_actor(actor)]
+		runtime._issued.keys(), runtime.read_actor(actor), range_readings.duplicate(true)]
 	if runtime._actors.has(actor):
 		var record := runtime._actors[actor]
-		state.append_array([record.context, record.stats.base_snapshot(), record.stats.effective_snapshot()])
+		state.append_array([record.context, record.stats.base_snapshot(), record.stats.effective_snapshot(),
+			_double_bits(record.life.current_hp()), _range_input(record.stats._base.values()),
+			_range_input(record.stats._values.values())])
 		for key: String in record.stats._sources:
 			state.append(key)
 			for m: StatModifier in record.stats._sources[key]:
@@ -3720,7 +3735,8 @@ func _admission_state(actor: CombatRuntime.Actor, bases: Dictionary, sources: Di
 	var state := _range_state(actor)
 	state.append_array([sim.ids.is_closed, sim.events.is_closed, sim.events.is_publishing(), sim.random.rng.state,
 		sim.clock.is_faulted(), sim.clock.pause_revision, sim.clock.is_advancing(), sim.clock.is_completing(),
-		sim.clock._last_id, sim.clock._last_seq, bases.duplicate(true), sources.duplicate(true), _range_input(ranges)])
+		sim.clock._last_id, sim.clock._last_seq, bases.duplicate(true), _range_input(bases.values()),
+		sources.duplicate(true), _range_input(ranges)])
 	for handle: CombatRuntime.Actor in runtime._actors:
 		var bound := runtime._actors[handle]
 		state.append([handle, handle.id(), bound.id, bound.lifetime, bound.context])
@@ -3748,9 +3764,58 @@ func _admission_state(actor: CombatRuntime.Actor, bases: Dictionary, sources: Di
 	return state
 
 
+# Numeric equality alone misses signed zero and int/float substitutions.
+func _assert_snapshot(actual: Dictionary, expected: Dictionary) -> void:
+	assert_eq(actual, expected)
+	assert_true(actual.actor_id is String and actual.dead is bool)
+	for field in ["current_hp", "max_hp"]:
+		assert_true(actual[field] is float)
+		assert_eq(_double_bits(actual[field]), _double_bits(expected[field]))
+	for key in actual.stats:
+		assert_true(key is String and actual.stats[key] is float)
+		assert_eq(_double_bits(actual.stats[key]), _double_bits(expected.stats[key]))
+
+
+# PROJ-01..08. Compare two previews to the original admission answer before
+# mutating either result. Neither side may alias another result or live state.
+func _assert_projection(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary,
+		answer: Dictionary, ranges: Variant, stat_id: Variant, owner: CombatContext,
+		clamped: bool, before: Array) -> Dictionary:
+	var first := owner.project_stats_in_ranges(actor, bases, sources, stat_id, ranges)
+	assert_true(_admission_state(actor, bases, sources, ranges) == before)
+	var second := owner.project_stats_in_ranges(actor, bases, sources, stat_id, ranges)
+	assert_true(_admission_state(actor, bases, sources, ranges) == before)
+	var expected := answer.duplicate(true)
+	if answer.status != "REJECTED":
+		expected.before = owner.read_actor(actor)
+		expected.after = expected.before if answer.status == "NO_CHANGE" else second.after.duplicate(true)
+		expected.max_lower_clamped = clamped
+		for reading in [first, second]:
+			_assert_snapshot(reading.before, expected.before)
+			_assert_snapshot(reading.after, expected.after)
+			assert_false(is_same(reading.before, reading.after))
+			assert_false(is_same(reading.before.stats, reading.after.stats))
+	assert_eq(first, expected)
+	assert_eq(second, expected)
+	assert_false(is_same(first, second))
+	assert_false(is_same(first.receipts, second.receipts))
+	first.status = "caller_edit"
+	first.receipts.append("caller_edit")
+	if first.has("before"):
+		first.before.stats.clear()
+		first.before.clear()
+		_assert_snapshot(first.after, expected.after)
+		first.after.stats.clear()
+		first.after.clear()
+	assert_eq(second, expected)
+	assert_true(_admission_state(actor, bases, sources, ranges) == before, "projection aliases state or input")
+	return second
+
+
 # The expected value is ADMISSIBLE, NO_CHANGE or the independently specified rejection reason.
 func _assert_admission(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary,
-		expected: String, ranged := false, ranges: Variant = X_RANGES, stat_id: Variant = "x", owner := context) -> void:
+		expected: String, ranged := false, ranges: Variant = X_RANGES, stat_id: Variant = "x",
+		owner := context, clamped := false) -> Dictionary:
 	var before := _admission_state(actor, bases, sources, ranges)
 	var answer := {"status": expected, "receipts": []}
 	if expected not in ["ADMISSIBLE", "NO_CHANGE"]:
@@ -3769,16 +3834,36 @@ func _assert_admission(actor: CombatRuntime.Actor, bases: Dictionary, sources: D
 		result.receipts.append("caller_edit")
 		assert_true(_admission_state(actor, bases, sources, ranges) == before, "query result aliases state or inputs")
 		previous = result
+	if ranged:
+		return _assert_projection(actor, bases, sources, answer, ranges, stat_id, owner, clamped, before)
+	return {}
 
 
 func _check_batch(actor: CombatRuntime.Actor, bases: Dictionary, sources: Dictionary,
-		expected: String, ranged := false, ranges: Variant = X_RANGES, stat_id: Variant = "x", owner := context) -> Dictionary:
-	_assert_admission(actor, bases, sources, expected, ranged, ranges, stat_id, owner)
+		expected: String, ranged := false, ranges: Variant = X_RANGES, stat_id: Variant = "x",
+		owner := context, clamped := false) -> Dictionary:
+	var preview := _assert_admission(actor, bases, sources, expected, ranged, ranges, stat_id, owner, clamped)
+	var readings := range_readings.size()
+	var facts := range_events.size()
+	var operation: int = sim.ids.to_save_data().get("operation", 0) if expected == "ADMISSIBLE" else 0
 	var before := _range_state(actor)
 	var result := (owner.apply_stats_in_ranges(actor, bases, sources, stat_id, ranges)
 		if ranged else owner.apply_stats(actor, bases, sources))
 	if expected == "ADMISSIBLE":
 		assert_eq(result.status, "COMMITTED")
+		if ranged:
+			_assert_snapshot(owner.read_actor(actor), preview.after)
+			assert_eq(result.operation_id, "operation_%d" % (operation + 1))
+			assert_eq(sim.ids.to_save_data().operation, operation + 1)
+			assert_eq(result.receipts, range_events.slice(facts))
+			if preview.before.max_hp != preview.after.max_hp:
+				assert_eq(_types(result), ["health_changed"])
+				assert_eq(range_readings.size(), readings + 1)
+				_assert_snapshot(range_readings.back(), preview.after)
+				assert_eq(result.after, preview.after.current_hp)
+			else:
+				assert_eq(result.receipts, [])
+				assert_eq(range_readings.size(), readings)
 	else:
 		if expected == "NO_CHANGE":
 			assert_eq(result, {"status": "NO_CHANGE", "receipts": []})
@@ -3994,6 +4079,7 @@ func test_range_04_no_calls_to_derived_definition_even_when_checking_a_different
 	_assert_admission(actor, {}, {}, "unsupported_stat_script")
 	_assert_range_unchanged(actor, {"x": 3.0}, {}, "unsupported_stat_script", [[100.0, 100.0]], "cap")
 	_assert_range_unchanged(actor, {}, {}, "unsupported_stat_script")
+	_assert_range_unchanged(actor, {"cap": "invalid"}, {}, "unsupported_stat_script")
 	assert_eq(stored.calls, [])
 	assert_eq(context.apply_stats(actor, {"x": 3.0}, {}).status, "COMMITTED")
 	assert_true(stored.calls.has("contains"))
@@ -4012,6 +4098,10 @@ func test_range_04_no_calls_to_derived_modifier_in_input_or_retained_by_ordinary
 	_assert_admission(actor, {}, batch, "unsupported_stat_script")
 	_assert_admission(actor, {"bad": 2.0}, batch, "unsupported_stat_script")
 	_assert_range_unchanged(actor, {}, batch, "invalid_stat_ranges", null)
+	_assert_range_unchanged(actor, {"cap": "invalid"}, batch, "unknown_stat_id", [], &"x")
+	for invalid in [[], [[1.0, 4.0], [2.0, 1.0]], [[0.0, INF]], [[0, 1.0]]]:
+		_assert_range_unchanged(actor, {"cap": "invalid"}, batch, "invalid_stat_ranges", invalid)
+	_assert_range_unchanged(actor, {"cap": "invalid"}, batch, "unsupported_stat_script")
 	_assert_range_unchanged(actor, {}, batch, "unsupported_stat_script")
 	_assert_range_unchanged(actor, {"bad": 2.0}, batch, "unsupported_stat_script")
 	assert_eq(custom.calls, [])
@@ -4021,6 +4111,7 @@ func test_range_04_no_calls_to_derived_modifier_in_input_or_retained_by_ordinary
 	for sources in [{"B": [_x_modifier("B", 0.5)]}, {"A": []}, {"A": [_x_modifier("A", 1.0)]}]:
 		_assert_admission(actor, {}, sources, "unsupported_stat_script")
 		_assert_range_unchanged(actor, {}, sources, "unsupported_stat_script")
+		_assert_range_unchanged(actor, {"cap": "invalid"}, sources, "unsupported_stat_script")
 	_assert_range_unchanged(actor, {"cap": 50.0}, {}, "unsupported_stat_script")
 	assert_eq(custom.calls, [])
 	assert_eq(context.apply_stats(actor, {}, {"A": [_x_modifier("A", 1.0)]}).status, "NO_CHANGE")
@@ -4066,6 +4157,7 @@ func test_admit_04_exhausted_id_only_rejects_eligible_changes(ranged = use_param
 		_assert_range_unchanged(high, {}, neutral)
 	var eight := [[8.0, 8.0]]
 	_check_batch(high, {}, {}, "NO_CHANGE", ranged, eight)
+	_check_batch(high, {}, {"absent": []}, "NO_CHANGE", ranged, eight)
 	_check_batch(high, {"cap": 50.0}, {}, "operation_id_exhausted", ranged, eight)
 	_check_batch(high, {}, neutral, "operation_id_exhausted", ranged, eight)
 
@@ -4231,7 +4323,9 @@ func _range_world_trace(attempt: bool) -> Array:
 	assert_eq(second.read().status, "active")
 	if attempt:
 		for ranged in [false, true]:
-			_assert_admission(actor, {"cap": 50.0}, {}, "ADMISSIBLE", ranged)
+			var preview := _assert_admission(actor, {"cap": 50.0}, {}, "ADMISSIBLE", ranged)
+			if ranged:
+				_assert_snapshot(preview.after, _reading(actor, 50.0, 50.0))
 			_assert_admission(actor, {"cap": 0.0}, {}, "invalid_life_maximum", ranged)
 			_assert_admission(actor, {}, {}, "NO_CHANGE", ranged)
 		_assert_range_unchanged(actor, {"x": 8.0, "cap": 50.0}, {})
@@ -4264,7 +4358,10 @@ func test_range_07_publication_failure_preserves_commit_and_exact_prefix(row = u
 			_observe(event, observed)
 			sim.events.close()))
 	var bases := {"cap": 50.0}
-	_assert_admission(actor, bases, {}, "ADMISSIBLE", ranged)
+	var preview := _assert_admission(actor, bases, {}, "ADMISSIBLE", ranged)
+	if ranged:
+		_assert_snapshot(preview.after, _reading(actor, 50.0, 50.0))
+	assert_eq(range_readings, [])
 	assert_eq(observed, [])
 	assert_eq(context.read_actor(actor).current_hp, 90.0)
 	assert_false(runtime._faulted)
@@ -4283,6 +4380,9 @@ func test_range_07_publication_failure_preserves_commit_and_exact_prefix(row = u
 		assert_eq(result.receipts[0].payload.reason, "max_changed")
 	assert_eq(runtime.read_actor(actor).max_hp, 50.0)
 	assert_eq(runtime.read_actor(actor).current_hp, 50.0)
+	if ranged:
+		_assert_snapshot(runtime.read_actor(actor), preview.after)
+		assert_eq(range_readings, [] if exhaust else [preview.after])
 	assert_false(runtime.is_context_live(context))
 	assert_false(runtime._busy)
 	assert_true(runtime._faulted)
@@ -4320,6 +4420,8 @@ func test_range_08_multiply_underflow_precedes_ranges_for_both_products(ranged =
 		var bases := {"x": row[0], "cap": 50.0}
 		var sources := {"A": _halves(row[1])}
 		_check_batch(actor, bases, sources, "multiply_underflow", ranged)
+		sources.A.append(_x_modifier("A", 8.0, Op.OVERRIDE, "override"))
+		_check_batch(actor, bases, sources, "multiply_underflow", ranged)
 	var zero := {"A": [_x_modifier("A", 0.0, Op.PERCENT_MULTIPLY)]}
 	_check_batch(actor, {"x": 10.0}, zero, "ADMISSIBLE", ranged)
 	assert_eq(context.read_actor(actor).stats.x, 0.0)
@@ -4327,3 +4429,160 @@ func test_range_08_multiply_underflow_precedes_ranges_for_both_products(ranged =
 	assert_eq(ordinary.status, "COMMITTED")
 	assert_eq(_double_bits(context.read_actor(actor).stats.x), _double_bits(10.0 * pow(2.0, -600)))
 	assert_eq(range_events, [])
+
+
+# WS1-M09-S05. Existing range and admission vectors above also run both previews
+# via _assert_admission, including PROJ-04, PROJ-06 and the busy windows in PROJ-07.
+func _projection_actor(maximum := 100.0, hp := 90.0,
+		policy := ActorLife.MaxPolicy.KEEP_CURRENT, x := 2.0) -> CombatRuntime.Actor:
+	return _range_actor(x, hp, policy, StatDefinition.new(), context, maximum, true)
+
+
+func _cap_modifier(value: float, op := Op.FLAT_ADD, id := "m", key := "A") -> StatModifier:
+	var modifier := _x_modifier(key, value, op, id)
+	modifier.stat_id = "cap"
+	return modifier
+
+
+func _reading(actor: CombatRuntime.Actor, maximum: float, hp: float, x := 2.0) -> Dictionary:
+	return {"actor_id": actor.id(), "stats": {"cap": maximum, "x": x},
+		"max_hp": maximum, "current_hp": hp, "dead": hp == 0.0}
+
+
+func test_proj_01_bound_moving_member_and_simultaneous_changes(hp = use_parameters([60.0, 90.0])) -> void:
+	_setup_ranges()
+	var actor := _projection_actor(100.0, hp)
+	var world := context.open_world(MOTION_MAP, [])
+	var member := _motion_member(world, actor)
+	assert_true(world.eligible(member))
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 100.0, hp))
+	var modifiers := {"A": [_cap_modifier(-20.0), _x_modifier("A", 1.0)]}
+	_assert_range_unchanged(actor, {}, modifiers, OUTSIDE, [[2.0, 2.0]])
+	_check_batch(actor, {}, modifiers, "ADMISSIBLE", true)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 80.0, 80.0 if hp == 90.0 else 60.0, 3.0))
+	assert_true(world.install_tick(10, 10, func():
+		var delta := Vector2.RIGHT * float(context.read_actor(actor).stats.x)
+		assert_false(world.commit_motion([_motion_row(member, delta)]).is_empty())))
+	assert_eq(sim.clock.advance(10), 10)
+	assert_eq(world.snapshot().members[0].position, CENTER + Vector2(3, 0))
+
+
+func test_proj_01_equal_maxima_with_different_sources(scaled = use_parameters([false, true])) -> void:
+	_setup_ranges()
+	var actor := _projection_actor(100.0 if scaled else 150.0)
+	if scaled:
+		var increase := {"B": [_cap_modifier(0.5, Op.PERCENT_ADD, "bonus", "B")]}
+		assert_eq(context.apply_stats(actor, {}, increase).status, "COMMITTED")
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 150.0, 90.0))
+	_check_batch(actor, {}, {"A": [_cap_modifier(-20.0)]}, "ADMISSIBLE", true)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 120.0 if scaled else 130.0, 90.0))
+
+
+func test_proj_01_max_increase_and_death(row = use_parameters([
+		[ActorLife.MaxPolicy.KEEP_CURRENT, 90.0, 90.0], [ActorLife.MaxPolicy.KEEP_CURRENT, 0.0, 0.0],
+		[ActorLife.MaxPolicy.ADD_MAX_INCREASE, 90.0, 110.0], [ActorLife.MaxPolicy.ADD_MAX_INCREASE, 0.0, 0.0]])) -> void:
+	_setup_ranges()
+	var actor := _projection_actor(100.0, row[1], row[0])
+	_check_batch(actor, {"cap": 120.0}, {}, "ADMISSIBLE", true)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 120.0, row[2]))
+
+
+func test_proj_02_exact_endpoint_and_rounding(row = use_parameters([
+		[21.0, 10.0, -20.0, false], [20.0, 10.0, -20.0, true],
+		[1.0, 1.0, -pow(2.0, -53), true], [1.0, 1.0, -pow(2.0, -54), false]])) -> void:
+	_setup_ranges()
+	var actor := _projection_actor(row[0], row[1])
+	var batch := {"A": [_cap_modifier(row[2])]}
+	_check_batch(actor, {}, batch, "ADMISSIBLE", true, X_RANGES, "x", context, row[3])
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 1.0, 1.0))
+
+
+func test_proj_02_post_override_and_source_clamps(row = use_parameters([
+		[Op.OVERRIDE, 5.0, false], [Op.CLAMP_MIN, 6.0, true],
+		[Op.CLAMP_MIN, 5.0, false], [Op.CLAMP_MAX, 4.0, false]])) -> void:
+	_setup_ranges()
+	var actor := _projection_actor()
+	var modifiers := [_cap_modifier(-120.0), _cap_modifier(5.0, Op.OVERRIDE, "override")]
+	if row[0] != Op.OVERRIDE:
+		modifiers.append(_cap_modifier(row[1], row[0], "bound"))
+	_check_batch(actor, {}, {"A": modifiers}, "ADMISSIBLE", true, X_RANGES, "x", context, row[2])
+	_assert_snapshot(context.read_actor(actor), _reading(actor, row[1], row[1]))
+
+
+func test_proj_02_other_stat_clamp_is_not_a_maximum_clamp() -> void:
+	_setup_ranges()
+	var bounded := StatDefinition.new()
+	bounded.min_value = 0.0
+	bounded.min_policy = StatDefinition.BoundaryPolicy.CLAMP
+	var actor := _range_actor(2.0, 90.0, ActorLife.MaxPolicy.KEEP_CURRENT, bounded, context, 100.0, true)
+	_check_batch(actor, {}, {"A": [_x_modifier("A", -3.0)]}, "ADMISSIBLE", true)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 100.0, 90.0, 0.0))
+
+
+func test_proj_03_unchanged_values_and_no_clamp_history() -> void:
+	_setup_ranges()
+	var actor := _projection_actor(20.0, 10.0)
+	_check_batch(actor, {}, {"A": [_cap_modifier(-19.0)]}, "ADMISSIBLE", true)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 1.0, 1.0))
+	var result := _check_batch(actor, {}, {"A": [_cap_modifier(-20.0)]}, "ADMISSIBLE",
+		true, X_RANGES, "x", context, true)
+	assert_eq(result, {"status": "COMMITTED", "changes": {}, "operation_id": "operation_2", "receipts": []})
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 1.0, 1.0))
+	_check_batch(actor, {}, {"A": [_cap_modifier(-20.0)]}, "NO_CHANGE", true)
+	_check_batch(actor, {"x": 3.0}, {}, "ADMISSIBLE", true)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 1.0, 1.0, 3.0))
+	_check_batch(actor, {}, {"A": []}, "ADMISSIBLE", true)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 20.0, 1.0, 3.0))
+
+
+func test_proj_03_source_replacement_recomputes_removed_stats() -> void:
+	_setup_ranges()
+	var actor := _projection_actor()
+	var initial := {"A": [_cap_modifier(20.0)], "B": [_cap_modifier(0.5, Op.PERCENT_ADD, "scale", "B")]}
+	_check_batch(actor, {}, initial, "ADMISSIBLE", true)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 180.0, 90.0))
+	_check_batch(actor, {}, {"A": [_x_modifier("A", 1.0)]}, "ADMISSIBLE", true)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 150.0, 90.0, 3.0))
+
+
+func test_proj_05_signed_zero_requires_complete_staged_values() -> void:
+	_setup_ranges()
+	# Literal +0.0 and -0.0 may share a GDScript constant slot.
+	var negative_zero := PackedInt64Array([1 << 63]).to_byte_array().decode_double(0)
+	var actor := _projection_actor(100.0, 90.0, ActorLife.MaxPolicy.KEEP_CURRENT, negative_zero)
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 100.0, 90.0, negative_zero))
+	var result := _check_batch(actor, {}, {"A": [_x_modifier("A", 1.0, Op.PERCENT_MULTIPLY)]}, "ADMISSIBLE", true)
+	assert_eq(result.changes, {})
+	_assert_snapshot(context.read_actor(actor), _reading(actor, 100.0, 90.0, 0.0))
+
+
+func test_proj_05_arithmetic_and_domain_errors_before_ranges() -> void:
+	_setup_ranges()
+	var actor := _projection_actor()
+	var twice := {"A": [_x_modifier("A", 2.0, Op.PERCENT_MULTIPLY)]}
+	_assert_range_unchanged(actor, {"x": 1e308}, twice, "non_finite_intermediate")
+	var empty := {"A": [_x_modifier("A", 3.0, Op.CLAMP_MIN), _x_modifier("A", 2.0, Op.CLAMP_MAX, "max")]}
+	_assert_range_unchanged(actor, {"x": 8.0}, empty, "empty_clamp_intersection")
+	var positive := StatDefinition.new()
+	positive.min_value = 0.0
+	positive.min_inclusive = false
+	var open := _range_actor(2.0, 90.0, ActorLife.MaxPolicy.KEEP_CURRENT, positive)
+	_assert_range_unchanged(open, {}, {"A": [_x_modifier("A", -2.0)]}, "effective_value_outside_domain", [[1.0, 4.0]])
+
+
+func test_proj_08_mutated_base_and_revoked_binding() -> void:
+	_setup_ranges()
+	var actor := _projection_actor()
+	var bases := {"cap": 50.0}
+	for revoked in [false, true]:
+		var preview := _assert_admission(actor, bases, {}, "ADMISSIBLE", true)
+		_assert_snapshot(preview.after, _reading(actor, 50.0, 50.0))
+		if revoked:
+			assert_true(runtime.unbind_actor(context, actor))
+		else:
+			bases.cap = 0.0
+		_assert_range_unchanged(actor, bases, {}, "invalid_actor" if revoked else "invalid_base")
+		bases.cap = 50.0
+		_assert_snapshot(runtime.read_actor(actor), _reading(actor, 100.0, 90.0))
+	assert_eq(range_events, [])
+	assert_false(sim.ids.to_save_data().has("operation"))

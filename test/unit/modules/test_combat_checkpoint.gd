@@ -996,6 +996,18 @@ func test_c9_installation_quarantine_and_teardown() -> void:
 	assert_eq(run.context.heal(actor, actor, 1).status, "REJECTED")
 	assert_eq(run.context.apply_stats(actor, {"cap": 20}, {}).status, "REJECTED")
 	assert_eq(run.context.validate_stats(actor, {"cap": 20}, {}).status, "REJECTED")
+	# PROJ-07. The restored actor is readable, but no write window exists yet.
+	var rejected := {"status": "REJECTED", "reason": "invalid_actor", "receipts": []}
+	var bases := {"cap": 20}
+	for ranges in [[], [[20.0, 20.0]]]:
+		assert_eq(run.context.validate_stats_in_ranges(actor, bases, {}, "cap", ranges), rejected)
+		for attempt in 2:
+			var preview := run.context.project_stats_in_ranges(actor, bases, {}, "cap", ranges)
+			assert_eq(preview, rejected)
+			preview.receipts.append("caller_edit")
+			assert_false(run.runtime._busy)
+			assert_eq(run.inspect(), expected)
+		assert_eq(run.context.apply_stats_in_ranges(actor, bases, {}, "cap", ranges), rejected)
 	assert_false(run.world.remove(run.members.actor_1))
 	assert_false(run.context.subscribe("*", run.gate))
 	assert_false(run.world.subscribe("*", run.gate))

@@ -114,3 +114,24 @@ func test_mk_ac04_initial_state_and_modifier_max() -> void:
 	assert_eq(block.replace_source("item", [modifier]).life.after, 110.0)
 	assert_eq(life.max_hp(), 150.0)
 	assert_eq(block.remove_source("item").life.after, 100.0)
+
+
+func test_proj_01_clamped_max_growth_stages_hp_without_publishing_diagnostics() -> void:
+	assert_true(_setup_life(60.0, 100.0, ActorLife.MaxPolicy.ADD_MAX_INCREASE))
+	var lower := StatModifier.new()
+	lower.stat_id = "capacity"
+	lower.source_id = "S"
+	lower.modifier_id = "minimum"
+	lower.operation = StatModifierDefinition.Operation.CLAMP_MIN
+	lower.value = 120.0
+	var sources := {"S": [lower]}
+	var expected := {"status": StatBlock.Status.SUCCESS, "reason": "",
+		"changes": {"capacity": {"old": 100.0, "new": 120.0}},
+		"life": {"before": 60.0, "after": 80.0, "old_max": 100.0, "new_max": 120.0,
+			"actual": 20.0, "reason": "max_changed"}}
+	assert_eq(block.validate_batch({}, sources), expected)
+	assert_eq(life.max_hp(), 100.0)
+	assert_eq(life.current_hp(), 60.0)
+	assert_eq(block.apply_batch({}, sources), expected)
+	assert_eq(life.max_hp(), 120.0)
+	assert_eq(life.current_hp(), 80.0)

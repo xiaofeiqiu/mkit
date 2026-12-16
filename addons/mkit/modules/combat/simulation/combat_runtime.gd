@@ -5,6 +5,9 @@ extends RefCounted
 ## Commands return COMMITTED, DUPLICATE, NO_CHANGE, REJECTED or ACCEPTED_FAILED. After a
 ## publication failure the owner receives the accepted prefix and must close.
 
+## Internal mode of a single stat batch. Only WRITE may commit or revoke.
+enum _StatMode { WRITE, VALIDATE, PROJECT }
+
 const _Checkpoint = preload("combat_checkpoint.gd")
 
 ## Stable identity. The runtime checks exact issued handles for every mutation.
@@ -270,8 +273,13 @@ func read_actor(actor: Actor) -> Dictionary:
 	var record := _actors.get(actor) as ActorRecord
 	if record == null:
 		return {}
-	return {"actor_id": record.id, "stats": record.stats.effective_snapshot(),
-		"current_hp": record.life.current_hp(), "max_hp": record.life.max_hp(), "dead": record.life.is_dead()}
+	return _actor_snapshot(record, record.stats.effective_snapshot(), record.life.current_hp())
+
+
+# Each caller supplies an independent copy of the complete effective values.
+func _actor_snapshot(record: ActorRecord, values: Dictionary, hp: float) -> Dictionary:
+	return {"actor_id": record.id, "stats": values,
+		"current_hp": hp, "max_hp": values[record.life._max_id], "dead": hp == 0.0}
 
 
 ## Bind unbound, live handles atomically. A duplicate or foreign entry rejects the batch.
@@ -490,13 +498,13 @@ func _heal(context: CombatContext, source: Actor, target: Actor, amount: float) 
 
 
 func _stat_batch(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary,
-		validate_only: bool, condition: Dictionary) -> Dictionary:
+		mode: _StatMode, condition: Dictionary) -> Dictionary:
 	if not _writable() or not _live_context(context) or not _bound(context, actor):
 		return _reject("invalid_actor")
 	_busy = true
-	var result := _resolve_stats(context, actor, bases, sources, validate_only, condition)
+	var result := _resolve_stats(context, actor, bases, sources, mode, condition)
 	# Ordinary writes also revoke on rejection or NO_CHANGE. Queries never revoke.
-	if not validate_only and (condition.is_empty() or result.status in ["COMMITTED", "ACCEPTED_FAILED"]):
+	if mode == _StatMode.WRITE and (condition.is_empty() or result.status in ["COMMITTED", "ACCEPTED_FAILED"]):
 		_revoke_dead_source(context, actor)
 	_busy = false
 	return result
@@ -524,7 +532,7 @@ func _in_ranges(value: float, bounds: PackedFloat64Array) -> bool:
 
 
 func _resolve_stats(context: CombatContext, actor: Actor, bases: Dictionary, sources: Dictionary,
-		validate_only: bool, condition: Dictionary) -> Dictionary:
+		mode: _StatMode, condition: Dictionary) -> Dictionary:
 	var stats := _actors[actor].stats
 	var stat_id: String
 	var bounds := PackedFloat64Array()
@@ -535,7 +543,7 @@ func _resolve_stats(context: CombatContext, actor: Actor, bases: Dictionary, sou
 		bounds = _range_bounds(condition.ranges)
 		if bounds.is_empty():
 			return _reject("invalid_stat_ranges")
-	if (validate_only or not condition.is_empty()) and not stats._has_only_builtin_stat_scripts(sources):
+	if (mode != _StatMode.WRITE or not condition.is_empty()) and not stats._has_only_builtin_stat_scripts(sources):
 		return _reject("unsupported_stat_script")
 	var staged := {}
 	var candidate := stats._prepare_batch(bases, sources, staged)
@@ -549,12 +557,20 @@ func _resolve_stats(context: CombatContext, actor: Actor, bases: Dictionary, sou
 			else staged["values"][stat_id])
 		if not _in_ranges(value, bounds):
 			return _reject("effective_value_outside_ranges")
-	if candidate.status == StatBlock.Status.NO_CHANGE:
-		return {"status": "NO_CHANGE", "receipts": []}
-	if validate_only:
-		if not _sim().ids._can_allocate("operation"):
+	var changed: bool = candidate.status == StatBlock.Status.SUCCESS
+	if mode != _StatMode.WRITE or not changed:
+		if changed and not _sim().ids._can_allocate("operation"):
 			return _reject("operation_id_exhausted")
-		return {"status": "ADMISSIBLE", "receipts": []}
+		var result := {"status": "ADMISSIBLE" if changed else "NO_CHANGE", "receipts": []}
+		if mode == _StatMode.PROJECT:
+			result.before = read_actor(actor)
+			result.max_lower_clamped = staged.get("max_lower_clamped", false)
+			if changed:
+				var hp: float = candidate.life.after if candidate.has("life") else result.before.current_hp
+				result.after = _actor_snapshot(_actors[actor], staged["values"].duplicate(), hp)
+			else:
+				result.after = result.before.duplicate(true)
+		return result
 	var id := _sim().ids.next_id("operation")
 	if id.is_empty():
 		return _reject("operation_id_exhausted")

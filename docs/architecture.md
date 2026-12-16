@@ -12,6 +12,8 @@ Mkit 的当前分层模型、依赖规则、ServiceRegistry 服务边界、实�
 
 组合层需要先判断当前能否写入时，使用 [CombatContext.validate_stats 或 validate_stats_in_ranges](cookbook/03_health_and_stats.md#只读检查属性批次)。两项查询与对应命令共用 Runtime 写入门禁、私有来源、生命上限校验和可选的区间检查。查询只向本实例的 IdSequence 检查操作号是否可分配，随即丢弃候选。它不会预留 ID、提交状态、撤销投射物、发布事实或执行用户回调。为保证这一点，两项查询和区间写入都限制为原版属性脚本，普通写入保留对子类的支持。查询结果仅描述本次调用，后续命令会独立校验并处理提交后的发布结果。
 
+要查看区间批次对属性与 HP 的影响，可用 [CombatContext.project_stats_in_ranges](cookbook/03_health_and_stats.md#预览区间属性批次)。预览沿用区间准入的门禁与单次求值。StatBlock 在私有候选中标记本批是否向上钳制了生命上限。Runtime 仅在准入通过后复制批次前后的完整有效值，HP 沿用同一批的 ActorLife 候选。读数和标记均不写入权威状态或检查点。组合层负责在实际提交前复核预览，并处理写入和发布结果。
+
 CombatContext.subscribe 将 Simulation EventBus 的订阅寿命绑定到 context。owner 交付最后一批 receipts 后，可在安全边界调用 retire_context，或先调用 retire_scope_contexts(parent) 同步退休活动子树中的 context，再取消自己的 parent。暂停期间无需推进时钟。Runtime 自动退休 context-scoped Actor；runtime-scoped Actor 保留原身份与 HP，可换绑或显式退休。若意外裸取消 Scope，旧回调立即停止交付。owner 可在安全交接用 `CombatRuntime.is_context_live(context)` 识别失效的 Context，再逐个调用 retire_context。查询支持无 Actor 的 Context，并可在暂停、发布、推进和完成回调中读取当下活性。整个 Simulation 或核心容器故障时调用 Runtime.close；正常顺序为先 Runtime.close，再 Simulation.dispose。
 
 CombatContext 可在 idle 打开一个 CombatWorld。布局由边界和带唯一 ID 的矩形障碍组成，成员以真实 Actor 句柄登记。世界保存空间几何；每次快照和资格判断都从当前绑定读取生命状态。解绑、退休 Actor 或移除成员会撤销该次成员资格。组合层可在打开世界时绑定只读谓词，在已消费本遭遇 activation 的受信输入栈内核对当前遭遇与世界对象，以允许同步增删成员。发布与结算重入仍由 Runtime 写门拦截。世界的周期任务使用 SimulationClock，事件订阅使用本地 EventBus。关闭世界会取消空间子树并释放订阅，同一遭遇保留原 Actor 绑定与 HP，可再次打开空世界。

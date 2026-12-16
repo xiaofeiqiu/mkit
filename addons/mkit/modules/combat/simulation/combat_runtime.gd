@@ -5,6 +5,8 @@ extends RefCounted
 ## Commands return COMMITTED, DUPLICATE, NO_CHANGE, REJECTED or ACCEPTED_FAILED. After a
 ## publication failure the owner receives the accepted prefix and must close.
 
+const _Checkpoint = preload("combat_checkpoint.gd")
+
 ## Stable identity. The runtime checks exact issued handles for every mutation.
 class Actor:
 	var _id: String:
@@ -91,23 +93,102 @@ var _issued: Dictionary[int, HitRecord] = {}
 var _busy := false
 var _faulted := false
 var _closed := false
+var _awaiting_tick := false
 
 
 ## Attach at an idle boundary. Invalid policy/types leave the simulation claim available.
 static func attach(sim: Simulation, policy: Callable, types: PackedStringArray) -> CombatRuntime:
-	if sim == null or not policy.is_valid() or policy.get_argument_count() != 2 or types.is_empty():
+	if sim == null or not _valid_policy(policy, types):
 		return null
+	var runtime := CombatRuntime.new()
+	return runtime if runtime._claim(sim, policy, types) else null
+
+
+static func _valid_policy(policy: Callable, types: PackedStringArray) -> bool:
+	if not policy.is_valid() or policy.get_argument_count() != 2 or types.is_empty():
+		return false
 	for type in types:
 		if type.strip_edges().is_empty() or types.count(type) != 1:
-			return null
-	var runtime := CombatRuntime.new()
-	runtime._pipeline = DamagePipeline.new(policy, types)
+			return false
+	return true
+
+
+func _claim(sim: Simulation, policy: Callable, types: PackedStringArray) -> bool:
+	_pipeline = DamagePipeline.new(policy, types)
 	if not sim.try_claim_runtime_domain(&"mkit.combat"):
-		return null
-	runtime._simulation = weakref(sim)
-	runtime._clock = weakref(sim.clock)
-	runtime._events = weakref(sim.events)
-	return runtime
+		return false
+	_simulation = weakref(sim)
+	_clock = weakref(sim.clock)
+	_events = weakref(sim.events)
+	return true
+
+
+## Capture the sole live context and its exact world between operations, possibly paused.
+## Supply a bijection from stable nonblank String keys to all live activation tokens.
+## Requires one pending world tick installed at opening with first delay equal to
+## period, original stat scripts and no outstanding Hit (including retries and duplicates).
+## Returns {ok: true, data} or {ok: false, reason}. Reasons in order are inactive,
+## busy, unsupported, outstanding_hit, invalid_activations and invalid_value.
+## The isolated data contains no handles. See [method validate_checkpoint] for v1.
+## The owner must first collect all results and independently persist game state.
+func export_checkpoint(world: CombatWorld, activations: Dictionary) -> Dictionary:
+	return _Checkpoint.capture(self, world, activations)
+
+
+## Check a checkpoint without a Simulation, callbacks or retained authorization.
+## Returns {ok: true} or {ok: false, reason}. Missing or non-int version and invalid
+## values give invalid_value. An int version other than 1 gives unsupported_version.
+## v1 contains version, time_ms, seed, ids, streams, stream_id, damage_types, guarded,
+## activation_keys, actors and world. Only String-key dictionaries, arrays, Strings,
+## bools, null and safe ints are accepted. Convert JSON numbers with SaveData.read_int
+## first. Times, seeds, stream states, priorities and world sequences are canonical
+## int64 decimal strings. Finite floats are 16 lowercase hex digits, most significant
+## first. Vector2 uses a pair of 8-digit component encodings. Rect2 pairs position
+## and size. Keep the complete value, array order and original engine precision.
+##
+## ids and streams are complete IdSequence and RandomStreams values. The stream_id
+## names the borrowed stream. Preserve damage_types order, guarded input gate flag
+## and sorted unique activation_keys. Actor rows in increasing numeric ID order
+## store actor_id, lifetime (runtime or context), bound, stats, modifiers, max_id,
+## max_policy and hp. Each stat in declaration order stores stat_id, required,
+## default_value, min_value, max_value, min_inclusive, max_inclusive, min_policy,
+## max_policy, base and effective. Null represents an absent default or unbounded
+## endpoint. Each modifier in StatBlock.modifiers_snapshot order stores source_id,
+## stat_id, modifier_id, operation, priority, value, remaining_duration,
+## restored_by_owner and ordered tags. Definitions, sources and HP are revalidated.
+##
+## World fields are opened_ms, period_ms, next_due_ms, bounds, obstacles (id and
+## rect), attack_sequence, flight_sequence, members and flights. Each member in
+## registration order stores actor_id, registered_ms, spawn, position, facing,
+## faction, half_extents and hurt_radius. Active flights in sequence order store
+## sequence, source_id, at_ms, origin, raw_direction, speed, travel_range, lifetime_ms,
+## sorted unique factions, elapsed_ms, last_step_ms, position, remaining_range and
+## remaining_lifetime_ms. Phase and path are measured through the last completed grid.
+## Validation checks current consistency, not provenance, past contacts or game rules.
+static func validate_checkpoint(data: Variant) -> Dictionary:
+	return _Checkpoint.new().decode(data)
+
+
+## Revalidate and silently claim a new combat domain. Use an exclusive, idle,
+## unpaused Simulation at the saved time with matching seed, IDs and named streams,
+## no tasks, driver or listeners and a live parent. Match the original damage type
+## order, two-argument policy and optional one-argument input gate. Serialize access
+## and keep arguments stable. No callback, allocation of business IDs, draw or replay.
+## After value checks the failure reasons are invalid_owner, invalid_callbacks,
+## state_mismatch, scope_failed and domain_unavailable. Failure leaves the owner intact.
+## Success returns ok, runtime, context, world and independent handle dictionaries
+## actors and members by actor_id, flights by int sequence and activations by key.
+## Only reads and safe teardown are available until the exact saved tick is installed
+## via [method CombatWorld.install_tick] at the original time. Then reconnect listeners,
+## pauses and driving. On subsequent setup failure close and dispose this candidate.
+## Claims are permanent. No default RNG, status ledger or game state is restored.
+static func restore_checkpoint(sim: Simulation, parent: TaskScope, policy: Callable, types: PackedStringArray,
+		admits_input: Callable, data: Variant) -> Dictionary:
+	var candidate := _Checkpoint.new()
+	var checked := candidate.decode(data)
+	if not checked.ok:
+		return checked
+	return candidate.restore(sim, parent, policy, types, admits_input, data)
 
 
 func _sim() -> Simulation:
@@ -122,6 +203,10 @@ func _live() -> bool:
 
 
 func _writable() -> bool:
+	return not _awaiting_tick and _idle_for_write()
+
+
+func _idle_for_write() -> bool:
 	return not _busy and _live() and not _sim().events.is_publishing() and not _sim().clock.is_completing()
 
 

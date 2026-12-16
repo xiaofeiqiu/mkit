@@ -1,6 +1,6 @@
 class_name CombatWorld
 extends RefCounted
-## Encounter-local spatial capability issued by CombatContext.open_world.
+## Encounter-local spatial capability issued for one CombatContext.
 ## Positions use logical +X right, +Y down. The context owns all spatial state.
 
 const _MotionSweep = preload("motion_sweep.gd")
@@ -39,6 +39,7 @@ class Flight:
 class InFlight:
 	var source: Member
 	var factions: Dictionary[String, bool] = {}
+	var raw_direction: Vector2
 	var vx: float
 	var vy: float
 	var elapsed := 0
@@ -55,6 +56,7 @@ class InFlight:
 
 class Entry:
 	var registered_ms: int
+	var spawn: Vector2
 	var actor: CombatRuntime.Actor
 	var scope: TaskScope
 	var ordinal: int
@@ -114,6 +116,10 @@ class Record:
 	var generation := RefCounted.new()
 	var flights: Dictionary[Flight, InFlight] = {}
 	var flight_sequence := 0
+	var opened_ms: int
+	var checkpoint_phase := false
+	var restored_at := -1
+	var restored_due := -1
 	var period := 0
 	var first_segment_start_ms := 0
 	var draining := false
@@ -262,6 +268,11 @@ static func _fits_layout(bounds: Rect2, obstacles: Array, center: Vector2, half:
 		maxf(half.x, radius), maxf(half.y, radius)) and _avoids_obstacles(obstacles, center, half)
 
 
+static func _fits_after_motion(bounds: Rect2, obstacles: Array, center: Vector2, half: Vector2, radius: float) -> bool:
+	return _representable(center, half, radius) and _contains_extent(bounds, center, half.x, half.y) and (
+		_avoids_obstacles(obstacles, center, half))
+
+
 static func _representable(center: Vector2, half: Vector2, radius: float) -> bool:
 	var circle := Vector2(radius, radius)
 	return _ordered(center - half, center + half) and _ordered(center - circle, center + circle)
@@ -287,11 +298,23 @@ static func _avoids_obstacles(obstacles: Array, center: Vector2, half: Vector2) 
 
 ## Install this world's sole order -1 periodic callback at idle. Both delays must be
 ## positive milliseconds. The callback may register/remove members of this world.
+## After [method CombatRuntime.restore_checkpoint] install exactly the saved period
+## and next_due_ms minus time_ms before advancing, pausing or scheduling other work.
+## Rejection leaves a pending installation retryable at that time. Closing instead
+## invalidates the restored domain for writes.
 func install_tick(period_ms: int, first_delay_ms: int, dispatch: Callable) -> bool:
 	var record := _record()
-	if record == null or not record._writable() or record.tick != null or period_ms <= 0 or first_delay_ms <= 0:
+	if record == null or record.tick != null or period_ms <= 0 or first_delay_ms <= 0 or not record._live():
 		return false
-	var clock := record.context._runtime()._sim().clock
+	var runtime := record.context._runtime()
+	var clock := record.clock
+	if runtime._awaiting_tick:
+		if (not runtime._idle_for_write() or clock.is_paused() or clock.root_scope.pending_count() != 0
+				or clock.now_ms != record.restored_at or period_ms != record.period
+				or first_delay_ms != record.restored_due - record.restored_at):
+			return false
+	elif not record._writable():
+		return false
 	if clock.is_advancing() or not dispatch.is_valid() or dispatch.get_argument_count() != 0:
 		return false
 	if not clock._can_add(clock.now_ms, first_delay_ms) or not clock._can_add(clock.now_ms + first_delay_ms, period_ms):
@@ -299,6 +322,8 @@ func install_tick(period_ms: int, first_delay_ms: int, dispatch: Callable) -> bo
 	var task := clock.every(period_ms, record._tick, first_delay_ms, record.scope, -1)
 	if not task.is_pending():
 		return false
+	record.checkpoint_phase = runtime._awaiting_tick or (record.opened_ms == clock.now_ms and period_ms == first_delay_ms)
+	runtime._awaiting_tick = false
 	record.period = period_ms
 	record.first_segment_start_ms = clock.now_ms + first_delay_ms - period_ms
 	record.tick = task
@@ -336,6 +361,7 @@ func register(actor: CombatRuntime.Actor, faction: String, position: Vector2, fa
 	var member := Member.new()
 	member._generation = record.generation
 	entry.registered_ms = record._now()
+	entry.spawn = position
 	record.entries[member] = entry
 	record.by_actor[actor] = member
 	return member
@@ -408,8 +434,7 @@ func _prepare_motion(record: Record, rows: Array) -> Dictionary:
 		if result.is_empty():
 			return {}
 		var center: Vector2 = result.position
-		if not _representable(center, half, geometry.hurt_radius) or not (
-				_contains_extent(record.bounds, center, half.x, half.y) and _avoids_obstacles(record.obstacles, center, half)):
+		if not _fits_after_motion(record.bounds, record.obstacles, center, half, geometry.hurt_radius):
 			return {}
 		result.actor_id = geometry.actor_id
 		result.start = geometry.position
@@ -712,13 +737,28 @@ func launch(sequence: int, source: Member, at_ms: int, origin: Vector2, directio
 		return _reject_launch("invalid_source")
 	if sequence <= record.flight_sequence:
 		return _reject_launch("invalid_sequence")
+	var flight := Flight.new()
+	var data := _prepare_launch(record, flight, sequence, source, at_ms, origin, direction,
+		speed, travel_range, lifetime_ms, allowed_factions)
+	if data == null:
+		return _reject_launch("invalid_parameters")
+	record.flights[flight] = data
+	record.flight_sequence = sequence
+	return {"ok": true, "flight": flight}
+
+
+# Construct a private candidate from the original input. The rounded display
+# direction cannot reproduce the velocity components for a restored path.
+static func _prepare_launch(record: Record, flight: Flight, sequence: int, source: Member, at_ms: int,
+		origin: Vector2, direction: Vector2, speed: float, travel_range: float, lifetime_ms: int,
+		allowed_factions: PackedStringArray) -> InFlight:
 	var data := InFlight.new()
 	if (not direction.is_finite() or direction == Vector2.ZERO or not is_finite(speed) or speed <= 0
 			or not is_finite(travel_range) or travel_range <= 0 or lifetime_ms <= 0
-			or not clock._can_add(at_ms, lifetime_ms) or not origin.is_finite()
+			or at_ms > 0x7fffffffffffffff - lifetime_ms or not origin.is_finite()
 			or not _contains_extent(record.bounds, origin, 0, 0) or not _avoids_obstacles(record.obstacles, origin, Vector2.ZERO)
 			or not _collect_factions(allowed_factions, data.factions)):
-		return _reject_launch("invalid_parameters")
+		return null
 	var scale := maxf(absf(direction.x), absf(direction.y))
 	var x := direction.x / scale
 	var y := direction.y / scale
@@ -726,7 +766,8 @@ func launch(sequence: int, source: Member, at_ms: int, origin: Vector2, directio
 	data.vx = x / length * speed
 	data.vy = y / length * speed
 	if data.vx == 0 and data.vy == 0:
-		return _reject_launch("invalid_parameters")
+		return null
+	data.raw_direction = direction
 	data.source = source
 	data.distance = travel_range
 	data.range_value = _Rational.scalar(travel_range)
@@ -735,14 +776,11 @@ func launch(sequence: int, source: Member, at_ms: int, origin: Vector2, directio
 	var exact_y := _Rational.scalar(data.vy)
 	data.speed2 = exact_x.mul(exact_x).add(exact_y.mul(exact_y)).div(_Rational.whole(1000000))
 	data.deadline = at_ms + lifetime_ms
-	var flight := Flight.new()
 	flight._state = {"sequence": sequence, "source_id": record.entries[source].geometry.actor_id,
 		"at_ms": at_ms, "origin": origin, "direction": Vector2(x / length, y / length), "speed": speed,
 		"position": origin, "remaining_range": travel_range, "remaining_lifetime_ms": lifetime_ms,
 		"last_step_ms": at_ms, "status": "active"}
-	record.flights[flight] = data
-	record.flight_sequence = sequence
-	return {"ok": true, "flight": flight}
+	return data
 
 
 static func _reject_launch(reason: String) -> Dictionary:
@@ -875,6 +913,10 @@ static func _end_remaining(data: InFlight, finish: int) -> float:
 		var remaining := _certified_remaining(data.certified_speed, data.distance, finish)
 		if not is_nan(remaining):
 			return remaining
+	return _exact_remaining(data, finish)
+
+
+static func _exact_remaining(data: InFlight, finish: int) -> float:
 	var ms := _Rational.whole(finish)
 	var travel2 := _Root.rational(data.speed2.mul(ms.mul(ms)))
 	return travel2.remaining(data.range_value, data.distance - data.approximate_speed * finish)

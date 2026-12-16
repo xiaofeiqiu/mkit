@@ -1,7 +1,7 @@
 class_name CombatContext
 extends RefCounted
 ## Owner-facing capability for one runtime child scope and named stream.
-## Only contexts issued by CombatRuntime.create_context admit operations.
+## Only exact contexts issued by CombatRuntime admit operations.
 
 var _owner: WeakRef
 
@@ -145,6 +145,7 @@ func open_world(bounds: Rect2, obstacles: Array, admits_input: Callable = Callab
 		return null
 	record.context = self
 	record.clock = runtime._sim().clock
+	record.opened_ms = record.clock.now_ms
 	record.admits_input = admits_input
 	record.bounds = bounds
 	record.obstacles = obstacles.duplicate(true)

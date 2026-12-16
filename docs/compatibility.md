@@ -18,6 +18,10 @@ CI 使用 `chickensoft-games/setup-godot` 安装 4.7.0-dev5，实际运行已确
 
 ---
 
+## 战斗检查点 v1
+
+[单世界战斗恢复](architecture.md#战斗检查点与静默恢复) 是 0.x 的增量接口。检查点值版本独立于 SaveService envelope，schema 仍为 2。只支持相同引擎、数值精度和兼容的业务规则。观察用的 Actor、World 或 Flight 快照缺少续行依据，不能迁移为检查点。普通建域、发射及安装其他首延迟仍可用，只有符合 v1 相位与静止条件的世界可导出。
+
 ## 升级规则
 
 - Godot 版本升级（dev 快照之间、patch 或 minor）都应先跑 `make check`。

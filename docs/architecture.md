@@ -35,6 +35,17 @@ var receipt := world.commit_motion([{
 
 世界拥有每次 `launch` 签发的 Flight。组合层在同一格点的运动提交后循环调用 `next_projectile_contact`，每次取得一个结束事实；目标接触还返回几何命中及原成员，供调用者显式签发、提交 M01 Hit。返回 `done` 后才进入本格的普通攻击和发射。弹道按完整运动段推进，等待期间寿命照计。世界关闭时已有句柄保留终态。几何与格点规则见[投射物契约](technical/spatial-projectiles.md)。
 
+### 战斗检查点与静默恢复
+
+[CombatRuntime](generated/html/classes/CombatRuntime.html) 在一次完整操作结束后导出一个 Context 和一个 World。组合层先交接全部结果，释放不再重试的 Hit，并给每个活激活提供一个稳定的字符串键。可在暂停时捕获。原世界须在开启时安装首延迟等于周期的格点任务，捕获时只允许它挂起。推进、完成交接、发布或段内排空期间不能捕获。调用方保证所有格点按约定完成，任务号、同刻任务预算和排队前缀不会影响续行。
+
+检查点包含活身份、作用域归属、属性声明和来源、实际 HP、成员登记顺序和原始几何、攻击与发射水位、在途路径、激活键和 Simulation 游标。世界保留原开启时刻 W。捕获于 T、周期为 P 时，最近格点为 `L = T − ((T − W) % P)`，下一到期为 `L + P`。恢复用原始发射方向重建精确速度，只核验至 L 的完整运动段。已到期但仍待下一格消费的飞行保留原截止时刻。静态障碍和射程可沿累计路径复核，过去的动态目标接触不能从当前位置推断。组合层负责内容版本、业务身份、历史计数、激活共用关系、状态台账、暂停、操作回执和日志。
+
+1. 用 `validate_checkpoint(data)` 做无实例校验，再核对外层引用与业务规则。JSON 数值先按 `SaveData.read_int` 转回安全整数。只使用命名随机流，默认生成器的位置不参与恢复。
+2. 新建同种子、同任务预算且独占的 Simulation。装载完整 `ids` 和 `streams`，空队列推进到 T，建立业务父 TaskScope。保持无驱动、无订阅、无完成回调、无暂停。
+3. 用 `CombatRuntime.restore_checkpoint(sim, parent, policy, types, admits_input, data)` 重验并构建新域。认领前检查全部值、游标和作用域。失败取消本次候选子树。成功只交付新对象和关联表，不取新号、不发布、不调策略、不挂任务。同号的旧句柄不能操作新域。
+4. 按原身份映射后，在 T 调用返回世界的 `install_tick(P, L + P − T, dispatch)`。安装前只读或安全清理，装错参数可在原时刻纠正。安装后再接订阅、暂停与驱动。后续装配失败须关闭新域、释放父作用域、销毁新 Simulation，另建实例重试。原局由其自身 owner 单独退休。
+
 ### 状态台账
 
 `StatusLedger` 是战斗模拟中无 Node 的纯值状态台账，不依赖 Simulation、CombatRuntime 或 CombatWorld。owner 以整数逻辑毫秒调用 `apply` 与 `next_due`；台账不持有时钟、不读帧 delta、不注册服务、不发事件，也没有回调。它按 `(target_key, status_id, source_key)` 归并实例，执行 REFRESH、ADD_STACK、REPLACE、INDEPENDENT 四种叠层规则，并按到期时刻、同刻触发先于到期、实例序号的顺序逐个交出周期触发和到期。何时推进、事件在哪一阶段出队都由 owner 决定。非法调用整体拒绝且不改变状态；`snapshot` 与 `restore` 以校验过的值快照往返。效果执行、结束原因映射、作用域清理与持久化编码归组合层。场景域 `StatusEffectController` 保持帧时间语义，与台账互不依赖。契约见 API reference 中的 StatusLedger。

@@ -88,10 +88,7 @@ func modifiers_snapshot() -> Array[StatModifier]:
 	var result: Array[StatModifier] = []
 	for source_id in _sources:
 		result.append_array(source_snapshot(source_id))
-	result.sort_custom(func(a: StatModifier, b: StatModifier) -> bool:
-		if a.stat_id != b.stat_id:
-			return a.stat_id < b.stat_id
-		return _before(a, b))
+	result.sort_custom(_canonical_before)
 	return result
 
 
@@ -202,10 +199,7 @@ func _prepare_batch(base_changes: Dictionary, source_changes: Dictionary, staged
 			modifier_ids[modifier.modifier_id] = true
 			keys[modifier.stat_id] = modifier_ids
 			copied.append(modifier.copy())
-		copied.sort_custom(func(a: StatModifier, b: StatModifier) -> bool:
-			if a.stat_id != b.stat_id:
-				return a.stat_id < b.stat_id
-			return _before(a, b))
+		copied.sort_custom(_canonical_before)
 		var old: Array = _sources.get(source_id, [])
 		if _same_modifiers(old, copied):
 			continue
@@ -314,6 +308,10 @@ func _evaluate(definition: StatDefinition, base: float, sources: Dictionary) -> 
 
 func _multiply_underflow(left: float, right: float, product: float) -> bool:
 	return product == 0.0 and left != 0.0 and right != 0.0
+
+
+func _canonical_before(a: StatModifier, b: StatModifier) -> bool:
+	return a.stat_id < b.stat_id if a.stat_id != b.stat_id else _before(a, b)
 
 
 func _before(a: StatModifier, b: StatModifier) -> bool:

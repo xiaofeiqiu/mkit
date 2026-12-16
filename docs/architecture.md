@@ -33,6 +33,28 @@ var receipt := world.commit_motion([{
 
 若阻挡盒右侧已贴住墙的左侧，且纵向已重叠，整段在起点受阻。若向下走 2 才进入墙的纵向范围，回执为 `blocked=true`、比例 1/2。只要横向还有间隙，这个方向就无法触及该墙。纯沿墙移动应省略该键或传 `Vector2i.ZERO`。同一批可以混用两种行。每个非零位移分量对应的方向都必须为 0，非法输入拒绝整批。详见 [CombatWorld](generated/html/classes/CombatWorld.html)。
 
+### 成员到指定点的查询
+
+[CombatWorld](generated/html/classes/CombatWorld.html) 从当前有效成员最近提交的中心读取空间关系。两项查询独立使用世界私有几何，按存储分量精确比较。点可以在地图外，无需登记为成员。暂停、格点分派、同步发布和推进完成回调中都可读。查询不调用输入准入谓词，不推进运动或飞行，也不写入检查点。
+
+- `query_point_range` 判断中心到点的距离是否小于或等于半径。半径须有限且非负。障碍不影响距离结果。
+- `query_segment_blocked` 判断零宽线段是否进入任一静态矩形的内部。仅沿边、擦角或在终点刚好碰到墙面都算畅通。地图边界、成员和投射物不遮挡线段。
+
+组合层需要两项结果时，在两次读取之间保持世界不变。世界失效、来源不再符合资格、点含非有限分量或半径非法时，相关方法返回空字典。应先处理拒绝，再读取布尔值。下面的示例保留了拒绝与合法假值的区别。
+
+```gdscript
+func inspect_point(world: CombatWorld, source: CombatWorld.Member, point: Vector2, radius: float) -> Dictionary:
+    var distance := world.query_point_range(source, point, radius)
+    if distance.is_empty():
+        return {}
+    var segment := world.query_segment_blocked(source, point)
+    if segment.is_empty():
+        return {}
+    return {"in_range": distance.in_range, "blocked": segment.blocked}
+```
+
+结果只反映查询当时的状态。组合层负责选择半径、决定是否检查遮挡，并在后续操作时重新核对资格。
+
 ### 投射物与运动提交
 
 世界拥有每次 `launch` 签发的 Flight。组合层在同一格点的运动提交后循环调用 `next_projectile_contact`，每次取得一个结束事实；目标接触还返回几何命中及原成员，供调用者显式签发、提交 M01 Hit。返回 `done` 后才进入本格的普通攻击和发射。弹道按完整运动段推进，等待期间寿命照计。世界关闭时已有句柄保留终态。几何与格点规则见[投射物契约](technical/spatial-projectiles.md)。

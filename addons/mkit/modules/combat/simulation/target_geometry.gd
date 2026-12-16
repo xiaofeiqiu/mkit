@@ -23,6 +23,15 @@ static func certified_squared_order(left: float, right: float) -> int:
 	return -1 if difference < 0.0 else 1
 
 
+static func point_in_range(center: Vector2, point: Vector2, radius: float) -> bool:
+	var order := certified_squared_order(distance_estimate(center, point), radius * radius)
+	if order != 0:
+		return order < 0
+	var offset := Components.difference(point, Integer.from_component(center.x).negated(),
+		Integer.from_component(center.y).negated())
+	return Radius.new(radius).contains(offset.distance_squared(), 0.0)
+
+
 # Both coordinates start in units of 2^-149. Factor out common trailing bits
 # before multiplying. The cone comparison is invariant under that scaling.
 class Components:

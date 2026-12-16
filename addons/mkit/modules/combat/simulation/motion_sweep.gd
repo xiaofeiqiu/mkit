@@ -111,6 +111,23 @@ static func _obstacle(contact: Contact, faces: Array, delta: Array[Integer],
 		contact.consider(enter, axes, obstacle_id)
 
 
+# A committed center starts outside every open obstacle. Unlike box motion,
+# a zero-width segment must enter strictly before its endpoint to be blocked.
+static func segment_blocked(obstacles: Array, start: Vector2, point: Vector2) -> bool:
+	var origin := _components(start)
+	var delta := _components(point)
+	for axis in 2:
+		delta[axis] = delta[axis].plus(origin[axis].negated())
+	var half := _components(Vector2.ZERO)
+	var contact := Contact.new()
+	for obstacle: Dictionary in obstacles:
+		var faces := _faces(obstacle.rect, origin, half, false)
+		_obstacle(contact, faces, delta, Vector2i.ZERO, obstacle.id)
+		if contact.blocked and contact.time.n.compare(contact.time.d) < 0:
+			return true
+	return false
+
+
 static func _sweep(map: Array, solids: Dictionary[String, Array], delta: Array[Integer],
 		zero_direction: Vector2i) -> Contact:
 	var contact := Contact.new()

@@ -4586,3 +4586,316 @@ func test_proj_08_mutated_base_and_revoked_binding() -> void:
 		_assert_snapshot(runtime.read_actor(actor), _reading(actor, 100.0, 90.0))
 	assert_eq(range_events, [])
 	assert_false(sim.ids.to_save_data().has("operation"))
+
+
+const POINT_WALL := {"id": "unit", "rect": Rect2(0, 0, 1, 1)}
+
+
+func _point_source(world: CombatWorld, at: Vector2, actor := source) -> CombatWorld.Member:
+	var member := _flight_member(world, actor, at, "party", 0.5)
+	assert_not_null(member)
+	return member
+
+
+func _point_reads(world: CombatWorld, member: CombatWorld.Member, point := Vector2.ZERO, radius := 0.0) -> Array:
+	return [world.query_point_range(member, point, radius), world.query_segment_blocked(member, point)]
+
+
+func _point_expected(in_range: bool, blocked: bool) -> Array:
+	return [{"in_range": in_range}, {"blocked": blocked}]
+
+
+func _point_float(bits: int) -> float:
+	var bytes := PackedByteArray()
+	bytes.resize(4)
+	bytes.encode_u32(0, bits)
+	var value := bytes.decode_float(0)
+	assert_eq(PackedFloat32Array([value]).to_byte_array().decode_u32(0), bits)
+	return value
+
+
+func _point_double(bits: int) -> float:
+	var bytes := PackedByteArray()
+	bytes.resize(8)
+	bytes.encode_s64(0, bits)
+	var value := bytes.decode_double(0)
+	assert_eq(_double_bits(value), bits)
+	return value
+
+
+func test_pq_01_closed_radius_preserves_sub_ulp_offsets() -> void:
+	_setup()
+	var world := context.open_world(CONTACT_MAP, [])
+	var origin := _point_source(world, Vector2.ZERO)
+	assert_eq(world.query_point_range(origin, Vector2(0.5, 0), 1), {"in_range": true})
+	assert_eq(world.query_point_range(origin, Vector2.RIGHT, 1), {"in_range": true})
+	# Squared distance 1 + 2^-56 rounds to 1 even in binary64.
+	var high := Vector2(1, _point_float(0x31800000))
+	assert_eq(world.query_point_range(origin, high, 1), {"in_range": false})
+	var left := _point_source(world, Vector2(-_point_float(0x0d800000), 0), target)
+	assert_eq(world.query_point_range(left, Vector2.RIGHT, 1), {"in_range": false})
+
+
+func test_pq_02_finite_domain_and_outside_map() -> void:
+	_setup()
+	var world := context.open_world(CONTACT_MAP, [])
+	var origin := _point_source(world, Vector2.ZERO)
+	var neighbor := Vector2(_point_float(1), 0)
+	assert_eq(PackedFloat32Array([neighbor.x]).to_byte_array().decode_u32(0), 1)
+	for zero: float in [0.0, _point_double(-9223372036854775807 - 1)]:
+		assert_eq(world.query_point_range(origin, Vector2.ZERO, zero), {"in_range": true})
+		assert_eq(world.query_point_range(origin, neighbor, zero), {"in_range": false})
+	assert_eq(world.query_point_range(origin, neighbor, _point_double(1)), {"in_range": false})
+	assert_eq(world.query_point_range(origin, neighbor, neighbor.x), {"in_range": true})
+	var below_one := _point_double(0x3fefffffffffffff)
+	assert_eq(world.query_point_range(origin, Vector2.RIGHT, below_one), {"in_range": false})
+	var maximum := _point_float(0x7f7fffff)
+	assert_eq(_point_reads(world, origin, Vector2(maximum, maximum), _point_double(0x7fefffffffffffff)),
+		_point_expected(true, false))
+
+
+func test_pq_03_parallel_edges(swap = use_parameters([false, true])) -> void:
+	_setup()
+	for y: float in [0.0, _point_float(0x3a800000), 1.0]:
+		var world := context.open_world(CONTACT_MAP, [POINT_WALL])
+		var origin := _point_source(world, Vector2(y, -1) if swap else Vector2(-1, y))
+		var point := Vector2(y, 2) if swap else Vector2(2, y)
+		assert_eq(world.query_segment_blocked(origin, point), {"blocked": y > 0 and y < 1})
+		assert_true(world.close())
+
+
+func test_pq_03_reverse_endpoint_and_coincidence() -> void:
+	_setup()
+	var world := context.open_world(CONTACT_MAP, [POINT_WALL])
+	var origin := _point_source(world, Vector2(2, 0.5))
+	for x: float in [1.0, 0.5, 0.0, 2.0]:
+		assert_eq(world.query_segment_blocked(origin, Vector2(x, 0.5)), {"blocked": x < 1})
+
+
+func test_pq_04_open_corner_and_exact_far_face() -> void:
+	_setup()
+	var tiny := _point_float(0x0d800000) # 2^-100
+	var world := context.open_world(CONTACT_MAP, [POINT_WALL])
+	var origin := _point_source(world, Vector2(-1, 1))
+	assert_eq(world.query_segment_blocked(origin, Vector2(1, -1)), {"blocked": false})
+	assert_eq(world.query_segment_blocked(origin, Vector2.ZERO), {"blocked": false})
+	# The interior interval (1 / (1 + tiny), 1) has no binary64 sample.
+	assert_eq(world.query_segment_blocked(origin, Vector2(tiny, 0)), {"blocked": true})
+	var diagonal := _point_source(world, Vector2(-1, -1), target)
+	assert_eq(world.query_segment_blocked(diagonal, Vector2(2, 2)), {"blocked": true})
+	assert_true(world.close())
+	world = context.open_world(CONTACT_MAP, [{"id": "shifted", "rect": Rect2(tiny, 0, 1, 1)}])
+	origin = _point_source(world, Vector2(2, 0.5))
+	assert_eq(world.query_segment_blocked(origin, Vector2(1, 0.5)), {"blocked": true})
+	assert_eq(world.query_segment_blocked(origin, Vector2(-_point_float(0x7f7fffff), 0.5)), {"blocked": true})
+
+
+func test_pq_05_independent_reads_and_shared_edge() -> void:
+	_setup()
+	var other := {"id": "far", "rect": Rect2(4, 4, 1, 1)}
+	for walls: Array in [[POINT_WALL], [POINT_WALL, other], [other, POINT_WALL], []]:
+		var world := context.open_world(CONTACT_MAP, walls)
+		var origin := _point_source(world, Vector2(-1, 0.5))
+		if walls.is_empty():
+			_point_source(world, Vector2(0.5, 0.5), target)
+		for radius: float in [3.0, 2.0]:
+			var result := _point_reads(world, origin, Vector2(2, 0.5), radius)
+			assert_eq(result, _point_expected(radius == 3.0, not walls.is_empty()))
+			assert_typeof(result[0].in_range, TYPE_BOOL)
+			assert_typeof(result[1].blocked, TYPE_BOOL)
+		assert_true(world.close())
+	var shared := context.open_world(CONTACT_MAP, [POINT_WALL, {"id": "above", "rect": Rect2(0, -1, 1, 1)}])
+	var edge := _point_source(shared, Vector2(-1, 0))
+	assert_eq(shared.query_segment_blocked(edge, Vector2(2, 0)), {"blocked": false})
+
+
+func test_pq_06_invalid_values_and_world_identity() -> void:
+	_setup()
+	var world := context.open_world(CONTACT_MAP, [])
+	var origin := _point_source(world, Vector2.ZERO)
+	for bad: float in [NAN, INF, -INF]:
+		assert_eq(_point_reads(world, origin, Vector2(bad, 0)), [{}, {}])
+		assert_eq(_point_reads(world, origin, Vector2(0, bad)), [{}, {}])
+		assert_eq(world.query_point_range(origin, Vector2.ZERO, bad), {})
+	assert_eq(world.query_point_range(origin, Vector2.ZERO, -1), {})
+
+	var sibling := runtime.create_context(sim.clock.root_scope, "hits")
+	var actor := _actor(runtime, sibling, 100, 100)
+	assert_true(runtime.bind_actors(sibling, [actor]))
+	var adjacent := sibling.open_world(CONTACT_MAP, [])
+	var other := _point_source(adjacent, Vector2.ZERO, actor)
+	var peer := Simulation.new(12345)
+	peer.random.create_stream("hits", 777)
+	var owner := CombatRuntime.attach(peer, _policy, ["physical"])
+	var encounter := owner.create_context(peer.clock.root_scope, "hits")
+	var twin := _actor(owner, encounter, 100, 100)
+	assert_true(owner.bind_actors(encounter, [twin]))
+	assert_eq(twin.id(), source.id())
+	var remote := encounter.open_world(CONTACT_MAP, [])
+	var foreign := _point_source(remote, Vector2.ZERO, twin)
+	for bad: CombatWorld.Member in [null, CombatWorld.Member.new(), other, foreign]:
+		assert_eq(_point_reads(world, bad), [{}, {}])
+	assert_eq(_point_reads(remote, origin), [{}, {}])
+	assert_eq(_point_reads(remote, foreign), _point_expected(true, false))
+	assert_eq(_point_reads(adjacent, other), _point_expected(true, false))
+	assert_eq(_point_reads(world, origin), _point_expected(true, false))
+	assert_true(owner.close())
+	peer.dispose()
+
+
+func test_pq_06_revoke_and_reregister() -> void:
+	_setup()
+	var world := context.open_world(CONTACT_MAP, [])
+	var removed := _point_source(world, Vector2.ZERO)
+	assert_true(world.remove(removed))
+	assert_eq(_point_reads(world, removed), [{}, {}])
+	var unbound := _point_source(world, Vector2.ZERO)
+	assert_eq(_point_reads(world, unbound), _point_expected(true, false))
+	assert_eq(_point_reads(world, removed), [{}, {}])
+	assert_true(runtime.unbind_actor(context, source))
+	assert_eq(_point_reads(world, unbound), [{}, {}])
+	assert_true(runtime.bind_actors(context, [source]))
+	var old := _point_source(world, Vector2.ZERO)
+	assert_eq(_point_reads(world, old), _point_expected(true, false))
+	assert_eq(_point_reads(world, unbound), [{}, {}])
+	assert_true(world.close())
+	var fresh := context.open_world(CONTACT_MAP, [])
+	var current := _point_source(fresh, Vector2.ZERO)
+	assert_eq(_point_reads(fresh, current), _point_expected(true, false))
+	for stale: CombatWorld.Member in [removed, unbound, old]:
+		assert_eq(_point_reads(world, stale), [{}, {}])
+		assert_eq(_point_reads(fresh, stale), [{}, {}])
+	assert_true(runtime.retire_actor(source))
+	assert_eq(_point_reads(fresh, current), [{}, {}])
+
+
+func test_pq_06_death_visible_at_first_notification() -> void:
+	_setup(10, 10)
+	var world := context.open_world(CONTACT_MAP, [])
+	var alive := _point_source(world, Vector2.ZERO)
+	var doomed := _point_source(world, Vector2.ZERO, target)
+	assert_eq(_point_reads(world, doomed), _point_expected(true, false))
+	var observed := []
+	assert_true(world.subscribe("hit_resolved", func(event: DomainEvent):
+		observed.append([event.event_type, _point_reads(world, alive), _point_reads(world, doomed)])))
+	assert_eq(_types(context.submit(_hit(5))), ["hit_resolved", "damage_applied", "entity_died"])
+	assert_eq(observed, [["hit_resolved", _point_expected(true, false), [{}, {}]]])
+	assert_eq(_point_reads(world, doomed), [{}, {}])
+
+
+func test_pq_06_cancel_before_cleanup_and_clock_fault() -> void:
+	_setup(100, 100, {}, 1)
+	var parent := sim.clock.root_scope.child()
+	var child := runtime.create_context(parent, "hits")
+	var actor := _actor(runtime, child, 100, 100)
+	assert_true(runtime.bind_actors(child, [actor]))
+	var cancelled := child.open_world(CONTACT_MAP, [])
+	var stale := _point_source(cancelled, Vector2.ZERO, actor)
+	var world := context.open_world(CONTACT_MAP, [])
+	var origin := _point_source(world, Vector2.ZERO)
+	var observed := []
+	sim.clock.after(1, func():
+		observed.append(_point_reads(cancelled, stale))
+		parent.cancel()
+		observed.append(_point_reads(cancelled, stale)))
+	assert_eq(sim.clock.advance(1), 1)
+	assert_eq(observed, [_point_expected(true, false), [{}, {}]])
+	assert_true(runtime.retire_context(child))
+	assert_eq(_point_reads(world, origin), _point_expected(true, false))
+	sim.clock.after(1, func(): pass)
+	sim.clock.after(1, func(): pass)
+	sim.clock.advance(1)
+	assert_push_error("SimulationClock: same-time task limit")
+	assert_true(sim.clock.is_faulted())
+	assert_eq(_point_reads(world, origin), [{}, {}])
+
+
+func test_pq_07_committed_center_at_each_read(parts = use_parameters([[10], [3, 7]])) -> void:
+	_setup()
+	var world := context.open_world(CONTACT_MAP, [POINT_WALL])
+	var origin := _point_source(world, Vector2(-1, -1))
+	var observations := []
+	var read := func():
+		observations.append([sim.clock.now_ms, _point_reads(world, origin, Vector2(2, 1), 3)])
+	read.call()
+	sim.clock.pause(&"menu")
+	assert_eq(sim.clock.advance(10), 0)
+	read.call()
+	sim.clock.resume(&"menu")
+	assert_true(world.install_tick(10, 10, func():
+		var row := _motion_row(origin, Vector2(2, 0))
+		read.call()
+		assert_eq(world.commit_motion([row, row]), {})
+		read.call()
+		assert_eq(world.commit_motion([row]).members[0].position, Vector2(1, -1))
+		read.call()))
+	assert_true(sim.clock.connect_advance_completed(func():
+		if sim.clock.now_ms == 10:
+			read.call()))
+	for duration: int in parts:
+		assert_eq(sim.clock.advance(duration), duration)
+	var before := _point_expected(false, true)
+	var after := _point_expected(true, false)
+	assert_eq(observations, [[0, before], [0, before], [10, before], [10, before], [10, after], [10, after]])
+
+
+func _point_trace(probe: bool) -> Array:
+	_setup()
+	var calls := []
+	var world := context.open_world(CONTACT_MAP, [], func(_candidate: CombatWorld):
+		calls.append("predicate")
+		return false)
+	var origin := _point_source(world, Vector2.ZERO)
+	var victim := _flight_member(world, target, Vector2(2, 0), "enemy", 0.5)
+	assert_not_null(victim)
+	assert_true(world.subscribe("hit_resolved", func(event: DomainEvent): calls.append(event.event_type)))
+	var trace := []
+	var observe := func():
+		if not probe:
+			return
+		var result := _point_reads(world, origin, Vector2(3, 0), 3)
+		assert_eq(result, _point_expected(true, false))
+		result[0].clear()
+		result[1].blocked = true
+		assert_eq(_point_reads(world, origin, Vector2.ZERO, -1), [{}, {"blocked": false}])
+		assert_eq(_point_reads(world, null), [{}, {}])
+		assert_eq(_point_reads(world, origin, Vector2(3, 0), 3), _point_expected(true, false))
+	assert_true(world.install_tick(10, 10, func():
+		var receipt := world.commit_motion([_motion_row(origin, Vector2(0, 1))])
+		assert_eq(receipt.members[0].position, Vector2(0, 1))
+		trace.append(receipt)
+		# Query while an end is waiting for the owner to drain it.
+		if probe:
+			assert_eq(_point_reads(world, origin, Vector2(3, 0), 3), _point_expected(false, false))
+		var contact := world.next_projectile_contact()
+		assert_eq(contact.source, origin)
+		assert_eq(contact.target, victim)
+		assert_eq(contact.end.reason, "target")
+		trace.append([contact.end, contact.hit])
+		assert_eq(world.next_projectile_contact(), {"done": true})))
+	var flight: CombatWorld.Flight = _launch(world, origin).flight
+	assert_eq(flight.read().status, "active")
+	var state := func():
+		var checkpoint := runtime.export_checkpoint(world, {"cast": activation})
+		assert_true(checkpoint.ok)
+		return [_target_state(world, []), flight.read(), calls.duplicate(), checkpoint]
+	var before: Array = state.call()
+	observe.call()
+	assert_eq(state.call(), before)
+	sim.clock.pause(&"menu")
+	observe.call()
+	assert_eq(state.call(), before)
+	sim.clock.resume(&"menu")
+	# This scheduled input would invoke the predicate if a query used the write gate.
+	sim.clock.after(1, observe)
+	assert_eq(sim.clock.advance(10), 10)
+	assert_eq(flight.read().status, "ended")
+	assert_eq(calls, [])
+	trace.append([state.call(), sim.ids.next_id("actor"), sim.random.stream("hits").randi()])
+	assert_true(runtime.close())
+	sim.dispose()
+	return trace
+
+
+func test_pq_08_reads_preserve_state_and_in_flight_contact() -> void:
+	assert_eq(_point_trace(true), _point_trace(false))

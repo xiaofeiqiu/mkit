@@ -8,6 +8,8 @@ allowed but must be listed.
 
 - WS1-M10-S01 adds static `LootService.roll_independent` for ordered fixed-quantity drops. It validates the entire table before drawing from an explicit named stream. Each row is guaranteed or uses its own exact rational chance. Hits carry the source index and no instance ID. Existing weighted rolls, reward options, death events and save formats are unchanged.
 
+- WS1-M09-S04/S05 adds two independent reads on `CombatWorld`. `query_point_range` tests a point against a closed radius from the last committed member center. `query_segment_blocked` tests whether the segment enters a static rectangle's interior. Both reject invalid inputs or stale membership with `{}`.
+
 - WS1-M09-S05 adds `CombatContext.project_stats_in_ranges`. It checks the same batch as `validate_stats_in_ranges` and, on admission, returns independent before and after actor readings plus `max_lower_clamped` for this evaluation. Existing validation results, commands, events and checkpoint formats are unchanged.
 
 - WS1-M09-S02 adds `CombatRuntime.export_checkpoint`, `validate_checkpoint` and `restore_checkpoint` for one idle combat world. v1 preserves ordered registrations, stat sources, HP, activations, ID and stream witnesses, sequence watermarks and in-flight paths. Restoration claims a fresh Simulation without replay. Install the original tick phase to enable writes. The SaveService schema and ordinary world setup are unchanged.

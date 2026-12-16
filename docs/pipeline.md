@@ -849,6 +849,8 @@ if not save.save_game(get_tree().root):
 
 ## P3-14：Loot Roll
 
+无身份的独立模拟使用[按行独立判定与复验](cookbook/08_loot_and_rewards.md#按行独立判定与复验)。以下为应用服务的权重抽取与事件流程。
+
 **触发点：** `LootService.roll_table(table_id, ctx)`、`DeathLootService` 监听 `entity_died`，或 `generate_options(pool_ids, count, ctx)`
 **涉及系统：** `DeathLootService`、`DeathLootRuleDefinition`、`LootService`、`LootTableDefinition`、`LootEntry`、`LootRollResult`、`LootDropResult`、`RandomService`
 **输出：** 掉落物 `LootRollResult.item_instances`、死亡掉落事件 `LootEvents.LOOT_DROPPED`，或可选奖励 `Array[RewardOption]`

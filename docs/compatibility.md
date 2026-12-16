@@ -18,6 +18,10 @@ CI 使用 `chickensoft-games/setup-godot` 安装 4.7.0-dev5，实际运行已确
 
 ---
 
+## 按行独立掉落
+
+[LootService.roll_independent](cookbook/08_loot_and_rewards.md#按行独立判定与复验) 是 0.x 的增量接口。复验要求引擎、抽样规则及有序表版本一致。原有加权抽取、奖励选项和死亡掉落事件无需迁移。SaveService schema 2 和战斗检查点 v1 均不变。
+
 ## 区间属性批次预览
 
 [CombatContext.project_stats_in_ranges](cookbook/03_health_and_stats.md#预览区间属性批次) 是 0.x 的增量接口。现有写入与验证方法的输入、返回字段和事件保持不变。存档与战斗检查点均无需迁移。

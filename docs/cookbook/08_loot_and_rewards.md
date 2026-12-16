@@ -228,6 +228,38 @@ func _on_loot_dropped(event: DomainEvent) -> void:
 
 `roll()` 每次先用 `ConditionEvaluator` 过滤 entries（条件失败的不进掉落池），再把 `empty_weight`（若 `allow_empty`）与各 entry 的 `weight` 加总抽签；选中后在 `min_quantity..max_quantity` 间随机数量。`drop.roll_result.debug_rolls` 记录每次 roll 的明细，调概率时直接 print 它。
 
+## 按行独立判定与复验
+
+独立模拟中需要多行同时命中、固定数量且暂不分配物品 ID 时，直接调用 [LootService.roll_independent](../generated/html/classes/LootService.html)。调用方先显式创建命名流，后续每张表沿用它。必给行写 `"always"`，可选行写两个整数构成的最简分数。相同内容可重复，命中项用 `index` 关联原表中的交付规则。
+
+```gdscript
+var rows := [
+    {"content_id": "A", "quantity": 2, "chance": "always"},
+    {"content_id": "B", "quantity": 1, "chance": [1, 2]},
+    {"content_id": "C", "quantity": 1, "chance": [1, 4]},
+]
+var streams := RandomStreams.new()
+streams.create_stream("loot", 1)
+var start := streams.to_save_data()
+var result := LootService.roll_independent(rows, streams, "loot")
+var finish := streams.to_save_data()
+if result.status == "REJECTED":
+    push_error(result.reason)
+else:
+    for drop in result.drops:
+        print(drop.index, " ", drop.content_id, " x", drop.quantity)
+
+    var replay := RandomStreams.new()
+    if replay.validate_save_data(start).is_empty():
+        replay.from_save_data(start)
+        var again := LootService.roll_independent(rows, replay, "loot")
+        assert(again == result and replay.to_save_data() == finish)
+    replay.close()
+streams.close()
+```
+
+在目标引擎上，示例依次输出 `0 A x2` 与 `2 C x1`。显式空表和全部未命中都会返回空的 `drops`。缺流或任一行无效时返回拒绝原因，流位置不变。若从 JSON 读取，保留流快照中 seed 和 state 的十进制字符串，校验表后还原数量和分数的 int 类型。见[独立掉落与交付边界](../architecture.md#独立掉落与交付边界)。
+
 ## 运行验证
 
 1. 清空房间 → 弹出奖励界面，列出 3 个选项的 `display_name` + `description`
@@ -298,7 +330,7 @@ func _on_loot_dropped(event: DomainEvent) -> void:
 
 ## 延伸阅读
 
-- [LootService ref](../generated/html/classes/LootService.html) — roll_table / generate_options / apply_selected
+- [LootService ref](../generated/html/classes/LootService.html) — roll_independent / roll_table / generate_options / apply_selected
 - [DeathLootService ref](../generated/html/classes/DeathLootService.html) · [DeathLootRuleDefinition ref](../generated/html/classes/DeathLootRuleDefinition.html) · [LootDropResult ref](../generated/html/classes/LootDropResult.html)
 - [RewardDefinition ref](../generated/html/classes/RewardDefinition.html) · [RewardOption ref](../generated/html/classes/RewardOption.html)
 - [LootTableDefinition ref](../generated/html/classes/LootTableDefinition.html) · [LootEntry ref](../generated/html/classes/LootEntry.html) · [LootRollResult ref](../generated/html/classes/LootRollResult.html)

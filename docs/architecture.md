@@ -296,6 +296,16 @@ func _busy(clock: SimulationClock, bus: EventBus) -> bool:
 
 ---
 
+## 独立掉落与交付边界
+
+`modules/loot` 的 [LootService.roll_independent](generated/html/classes/LootService.html) 是同步静态入口，可直接使用当前 Simulation 的原版 `RandomStreams`。它不需要组合应用模块，不访问 Registry、系统时间或全局随机，不发事件、分配 ID、修改库存或写档。调用方独占表和容器，每次调用都按原名重新借用当前流。删除流后调用会失败，同名重建后只使用新流。调用方负责选择正确的实例和流代次。
+
+整表通过检查后才判定，唯一可能变化的是指定流的位置。必给行不抽样，每个分数行独立抽一张整数票，舍弃的不完整尾段也计入消耗。空表和全落空均成功，后者消耗抽样用字。返回的命中项按原表顺序保留零基下标，重复内容各自独立。游戏在调用前核验内容目录、资格与总量限制，再按命中位置决定身份、收集、提交和重试。再次抽取会继续推进流，调用方应保存已生成的结果供交付重试使用。
+
+复验时保留表的版本和顺序、引擎与算法版本、完整结果及流的前后快照。只在干净的独立容器上恢复起点、重放并核对末态。参见[按行独立判定与复验](cookbook/08_loot_and_rewards.md#按行独立判定与复验)。现有应用服务仍通过 `roll` 或 `roll_table` 加权抽取并创建物品实例，`DeathLootService` 继续桥接死亡事件。
+
+---
+
 ## Definition / Runtime / Component / Service 四分模式
 
 每个游戏系统的对象都遵循同一形状：

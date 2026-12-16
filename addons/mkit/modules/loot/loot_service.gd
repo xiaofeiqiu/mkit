@@ -1,13 +1,109 @@
 class_name LootService
 extends RefCounted
-## 说明：`LootService` 是 掉落与奖励系统 的运行时服务，负责集中处理该领域的跨节点规则和查询。
-## 上游：通常由 GameBootstrap、Mkit 门面或其他领域服务创建或调用。
-## 下游：会连接 ContentService、EventService、组件、定义资源或场景节点，不直接依赖具体游戏内容。
-## 使用：当项目需要从多个节点共享同一套领域规则或查询入口时使用它。
-## 示例：`ServiceRegistry.register_service(LootService.SERVICE_ID, LootService.new())`
+## 应用服务按权重生成物品实例和奖励选项。独立模拟可直接调用静态方法
+## [method roll_independent]，只生成无身份的掉落值，无需注册服务。
 
 ## 服务注册 id，供 GameBootstrap、ServiceRegistry 和 Mkit 查找 `LootService`。
 const SERVICE_ID: String = "loot"
+
+## 独立掉落行的完整 String 键集合。
+const _ROW_KEYS := ["content_id", "quantity", "chance"]
+## randi() 的 32 位原始字总数，也是允许的最大分母。
+const _WORD_COUNT := 1 << 32
+
+
+## 按输入顺序独立判定各行。调用期间由调用方独占表和流，先检查流，再按行验证整表。
+## 首错返回 [code]{"status": "REJECTED", "reason": ...}[/code]，不取随机字。
+## [br]只接受原版 [RandomStreams] 和无脚本的原生 RNG，派生容器或带脚本的 RNG 报
+## [code]unsupported_stream[/code]。空或关闭的容器、非 String 或空串的 [param stream_id]
+## 及缺失的同名流报 [code]missing_stream[/code]。每次按原名借用当前流，不创建、不回退。
+## [br][param rows] 须为 Array（invalid_table），可为空。每行须为恰含以下三个 String 键
+## 的 Dictionary（invalid_row）。依次检查实际类型和值，不转换。
+## [br]content_id（invalid_content_id）为去除首尾空白后非空的 String，保留原文。
+## [br]quantity（invalid_quantity）为 1 到 [constant SaveData.MAX_SAFE_INT] 的 int。
+## [br]chance（invalid_chance）为 String "always"（必给，零消耗）或两个 int 组成的
+## Array [code][a, b][/code]，要求互质且 0 < a < b ≤ 2^32。每个分数行从指定流连续取
+## randi() 原始字，舍弃 x ≥ 2^32 − (2^32 % b)，首个接受字满足 x % b < a 时命中。
+## [br]成功返回 [code]{"status": "OK", "drops": [...]}[/code]，按序列出每个命中的
+## [code]{"index": 从零起的原行下标, "content_id": 原值, "quantity": 原值}[/code]。
+## 同内容不合并，全落空也成功。所有返回容器均新建可写，键、状态和原因为 String。
+## 只有指定流的位置可能变化。调用方负责内容准入、身份分配、交付及同版同序复验。
+static func roll_independent(rows: Variant, random: RandomStreams, stream_id: Variant) -> Dictionary:
+	if random == null:
+		return _reject("missing_stream")
+	# Keep both receivers statically typed so get_script() cannot dispatch to an override.
+	if random.get_script() != RandomStreams:
+		return _reject("unsupported_stream")
+	if random.is_closed or typeof(stream_id) != TYPE_STRING or stream_id.is_empty():
+		return _reject("missing_stream")
+	var generator: RandomNumberGenerator = random.stream(stream_id)
+	if generator == null:
+		return _reject("missing_stream")
+	if generator.get_script() != null:
+		return _reject("unsupported_stream")
+
+	if typeof(rows) != TYPE_ARRAY:
+		return _reject("invalid_table")
+	for row: Variant in rows:
+		var reason := _row_error(row)
+		if not reason.is_empty():
+			return _reject(reason)
+
+	var drops := []
+	for index in rows.size():
+		var row: Dictionary = rows[index]
+		if typeof(row.chance) == TYPE_ARRAY and not _hit(row.chance, generator):
+			continue
+		drops.append({"index": index, "content_id": row.content_id, "quantity": row.quantity})
+	return {"status": "OK", "drops": drops}
+
+
+static func _reject(reason: String) -> Dictionary:
+	return {"status": "REJECTED", "reason": reason}
+
+
+static func _row_error(row: Variant) -> String:
+	if typeof(row) != TYPE_DICTIONARY or row.size() != _ROW_KEYS.size():
+		return "invalid_row"
+	# Dictionary lookups alone also accept StringName aliases.
+	for key: Variant in row:
+		if typeof(key) != TYPE_STRING or not _ROW_KEYS.has(key):
+			return "invalid_row"
+	if typeof(row.content_id) != TYPE_STRING or row.content_id.strip_edges().is_empty():
+		return "invalid_content_id"
+	if typeof(row.quantity) != TYPE_INT or row.quantity < 1 or row.quantity > SaveData.MAX_SAFE_INT:
+		return "invalid_quantity"
+	if not _valid_chance(row.chance):
+		return "invalid_chance"
+	return ""
+
+
+static func _valid_chance(chance: Variant) -> bool:
+	if typeof(chance) == TYPE_STRING:
+		return chance == "always"
+	if typeof(chance) != TYPE_ARRAY or chance.size() != 2:
+		return false
+	if typeof(chance[0]) != TYPE_INT or typeof(chance[1]) != TYPE_INT:
+		return false
+	var a: int = chance[0]
+	var b: int = chance[1]
+	if a <= 0 or a >= b or b > _WORD_COUNT:
+		return false
+	while a != 0:
+		var remainder := b % a
+		b = a
+		a = remainder
+	return b == 1
+
+
+static func _hit(chance: Array, generator: RandomNumberGenerator) -> bool:
+	var denominator: int = chance[1]
+	# Accept only whole groups of denominator words so every ticket has equal mass.
+	var limit := _WORD_COUNT - (_WORD_COUNT % denominator)
+	var word := generator.randi()
+	while word >= limit:
+		word = generator.randi()
+	return word % denominator < chance[0]
 
 
 ## 根据权重或随机服务生成结果；返回值、signal 或事件会表达实际执行结果。

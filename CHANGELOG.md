@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M09-S05 adds `CombatContext.project_stats_in_ranges`. It checks the same batch as `validate_stats_in_ranges` and, on admission, returns independent before and after actor readings plus `max_lower_clamped` for this evaluation. Existing validation results, commands, events and checkpoint formats are unchanged.
+
 - WS1-M09-S02 adds `CombatRuntime.export_checkpoint`, `validate_checkpoint` and `restore_checkpoint` for one idle combat world. v1 preserves ordered registrations, stat sources, HP, activations, ID and stream witnesses, sequence watermarks and in-flight paths. Restoration claims a fresh Simulation without replay. Install the original tick phase to enable writes. The SaveService schema and ordinary world setup are unchanged.
 
 - WS1-M09-S01/S03 adds `RealtimeDriver.bind_owner` and `advance_frame` for synchronous owner-submitted frames. The limit applies after speed scaling. Each receipt reports status, budget, actual logical advance and fractional carry after callbacks return. Existing `bind` remains automatic and uncapped. `EventService.is_publishing()` exposes the same synchronous dispatch state used by Registry shutdown protection.

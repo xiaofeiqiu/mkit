@@ -278,6 +278,31 @@ var limited := context.validate_stats_in_ranges(actor, {}, remove_a, "x", [[0.0,
 
 两项查询都要求精确绑定的 Actor 和可写的 Runtime。暂停或执行普通定时任务时可以查询。在同一 Runtime 的结算期间、事件发布中和时钟推进完成回调内，即使换一个 Context 也会拒绝。请串行调用，返回前保持输入稳定。查询不预留操作号，也不预测发布能否成功。后续写入会重新检查当时的输入和绑定，仍须处理实际结果及回执。
 
+### 预览区间属性批次
+
+要同时检查最终属性和生命值，用 `CombatContext.project_stats_in_ranges`。输入、准入条件和首个拒绝原因与 `validate_stats_in_ranges` 相同。假设生命上限用 `cap` 表示，闭下界为 1 且采用 CLAMP，当前 HP 为 10，另有属性 `x` 为 2。两项都没有其他修饰。可以这样预览上限减少 20 的结果。
+
+```gdscript
+var reduction := StatModifier.new()
+reduction.stat_id = "cap"
+reduction.source_id = "adjustment"
+reduction.modifier_id = "reduce"
+reduction.operation = StatModifierDefinition.Operation.FLAT_ADD
+reduction.value = -20.0
+var sources := {"adjustment": [reduction]}
+var allowed := [[0.0, 0.0], [1.0, 4.0]]
+var preview := context.project_stats_in_ranges(actor, {}, sources, "x", allowed)
+if preview.status == "REJECTED":
+    print(preview.reason)
+else:
+    print(preview.before.max_hp, " -> ", preview.after.max_hp)
+    print(preview.after.current_hp, preview.after.stats.x, preview.max_lower_clamped)
+```
+
+上限基础值为 21 或 20 时，预览的上限与 HP 都降到 1，x 仍为 2。前者恰好达到下界，`max_lower_clamped` 为 false。后者由定义域下界抬到 1，标记为 true。来源的 CLAMP_MIN 抬高覆盖后的数值也会设置该标记。即使上限读数前后相同，本批仍可能触发钳制。未重算上限、仅向下夹取、仅 HP 收缩或其他属性触发钳制时均为 false。
+
+`ADMISSIBLE` 和 `NO_CHANGE` 都返回独立的 `before`、`after` 读数，字段与 `read_actor` 一致。两份读数包含所有有效属性和实际 HP，保留浮点数的原始位。拒绝时只返回状态、原因和空回执。预览不提交或预留操作号。若要确认后写入，请在独占窗口用原输入重新预览并核对读数，再调用 `apply_stats_in_ranges`，按实际返回状态处理回执，包括发布失败时的已接受前缀。
+
 ### ResourcePoolComponent
 
 | 字段 | 类型/默认 | 含义 | 什么时候改 |

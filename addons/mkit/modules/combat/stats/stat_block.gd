@@ -222,6 +222,11 @@ func _prepare_batch(base_changes: Dictionary, source_changes: Dictionary, staged
 		var evaluated := _evaluate(definition, next_base[id], next_sources)
 		if evaluated.status == Status.REJECTED:
 			return evaluated
+		# The maximum can hit a floor even when its effective value does not change.
+		if evaluated.lower_clamped and _life != null:
+			var bound := _life.get_ref() as ActorLife
+			if bound != null and id == bound._max_id:
+				staged.max_lower_clamped = true
 		next_values[id] = evaluated.value
 		if _values[id] != evaluated.value:
 			changes[id] = {"old": _values[id], "new": evaluated.value}
@@ -299,11 +304,12 @@ func _evaluate(definition: StatDefinition, base: float, sources: Dictionary) -> 
 	var intersect_max := minf(upper, definition.max_value)
 	if intersect_min > intersect_max or (intersect_min == intersect_max and not definition.contains(intersect_min)):
 		return _rejected("empty_clamp_intersection")
-	value = clampf(value, lower, upper)
-	var resolved: Variant = definition.resolve_effective(value)
+	var clamped := clampf(value, lower, upper)
+	var resolved: Variant = definition.resolve_effective(clamped)
 	if resolved == null or float(resolved) < lower or float(resolved) > upper:
 		return _rejected("effective_value_outside_domain")
-	return {"status": Status.SUCCESS, "reason": "", "value": resolved}
+	return {"status": Status.SUCCESS, "reason": "", "value": resolved,
+		"lower_clamped": clamped > value or float(resolved) > clamped}
 
 
 func _multiply_underflow(left: float, right: float, product: float) -> bool:

@@ -58,6 +58,13 @@ func emit_event(event_type: String, source_id: String = "", target_id: String = 
 	emit_domain_event(DomainEvent.create(event_type, source_id, target_id, payload))
 
 
+## True throughout synchronous publication by this service, including native
+## notification, precise and wildcard listeners and nested dispatch. False after
+## shutdown. Other buses, external signal emission and deferred work do not count.
+func is_publishing() -> bool:
+	return _bus != null and _bus.is_publishing()
+
+
 ## Register a controlled callback for an event type.
 func subscribe(event_type: String, callable: Callable) -> void:
 	if _bus == null:
@@ -89,11 +96,11 @@ func _notify_application(event: DomainEvent) -> void:
 
 
 func _services_shutdown_blocker() -> String:
-	return "event publication is in progress" if _bus != null and _bus.is_publishing() else ""
+	return "event publication is in progress" if is_publishing() else ""
 
 
 func _on_services_shutdown() -> void:
-	if _bus != null and _bus.is_publishing():
+	if is_publishing():
 		push_error("EventService: cannot shut down during publication")
 		return
 	if _bus != null:

@@ -148,27 +148,36 @@ func test_registry_shutdown_and_clear_refuse_full_nested_event_publication() -> 
 	var nonowned := Node.new()
 	add_child_autofree(nonowned)
 	assert_true(ServiceRegistry.register_service("m0.5.nonowned", nonowned))
+	var idle := EventService.new()
+	add_child_autofree(idle)
 	var delivered: Array[String] = []
+	var observe := func(stage: String) -> void:
+		delivered.append(stage)
+		assert_true(events.is_publishing())
+		assert_false(idle.is_publishing())
+		_assert_shutdown_refused_during_publication(events, false)
+		_assert_shutdown_refused_during_publication(events, true)
+		assert_true(events.is_publishing())
 	events.domain_event_emitted.connect(func(event: DomainEvent) -> void:
-		if event.event_type == "m0.5.outer":
-			delivered.append("signal")
-			_assert_shutdown_refused_during_publication(events, false)
-			_assert_shutdown_refused_during_publication(events, true)
+		observe.call("signal:" + event.event_type)
 	)
 	events.subscribe("m0.5.outer", func(_event: DomainEvent) -> void:
-		delivered.append("outer_before")
+		observe.call("outer_before")
 		events.emit_event("m0.5.inner")
-		delivered.append("outer_after")
-		_assert_shutdown_refused_during_publication(events, false)
-		_assert_shutdown_refused_during_publication(events, true)
+		observe.call("outer_after")
 	)
 	events.subscribe("m0.5.inner", func(_event: DomainEvent) -> void:
-		delivered.append("inner")
-		_assert_shutdown_refused_during_publication(events, false)
-		_assert_shutdown_refused_during_publication(events, true)
+		observe.call("inner")
 	)
+	events.subscribe(EventService.ANY_EVENT, func(event: DomainEvent) -> void:
+		observe.call("wildcard:" + event.event_type)
+	)
+	assert_false(events.is_publishing())
 	events.emit_event("m0.5.outer")
-	assert_eq(delivered, ["signal", "outer_before", "inner", "outer_after"] as Array[String])
+	assert_eq(delivered, ["signal:m0.5.outer", "outer_before", "signal:m0.5.inner", "inner",
+		"wildcard:m0.5.inner", "outer_after", "wildcard:m0.5.outer"] as Array[String])
+	assert_false(events.is_publishing())
+	assert_false(idle.is_publishing())
 	var event_node_id := events.get_instance_id()
 	assert_true(ServiceRegistry.shutdown_owned_services())
 	assert_false(is_instance_id_valid(event_node_id))

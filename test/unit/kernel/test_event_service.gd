@@ -202,3 +202,27 @@ func test_listener_arity_admission_rejects_zero_and_two_accepts_bound_callable()
 	events.emit_event("x")
 	assert_eq(log, ["bound:x", "plain:x"] as Array[String])
 	assert_eq(events.get_subscription_count(), 2)
+
+
+func test_of_10_publication_query_tracks_only_service_dispatch_and_survives_shutdown() -> void:
+	var seen: Array[bool] = []
+	events.domain_event_emitted.connect(func(_event: DomainEvent) -> void:
+		seen.append(events.is_publishing())
+	)
+	events.subscribe("publish", func(_event: DomainEvent) -> void:
+		assert_true(events.is_publishing())
+		events._on_services_shutdown()
+		assert_push_error("EventService: cannot shut down during publication")
+		assert_true(events.is_publishing())
+	)
+	events.subscribe(EventService.ANY_EVENT, func(_event: DomainEvent) -> void:
+		seen.append(events.is_publishing())
+	)
+	assert_false(events.is_publishing())
+	events.domain_event_emitted.emit(DomainEvent.create("external"))
+	events.emit_event("publish")
+	assert_eq(seen, [false, true, true] as Array[bool])
+	assert_false(events.is_publishing())
+	events._on_services_shutdown()
+	assert_false(events.is_publishing())
+	assert_eq(events.get_subscription_count(), 0)

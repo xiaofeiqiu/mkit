@@ -232,11 +232,48 @@ if ServiceRegistry.has_service(PoolService.SERVICE_ID):
 
 手动 headless 驱动使用 advance 或 run_until；两者共享同一单任务执行路径。run_until 的非负时间/任务预算按入口计算，直接跳到下一任务时刻，不空跑帧。D1 已由项目负责人批准：StopReason 包含 CONDITION_MET、PAUSED、IDLE、TIME_LIMIT、TASK_LIMIT、SAME_TIME_LIMIT、INVALID_CALL、DISPOSED。只有 CONDITION_MET 代表目标条件达成。合法运行中的检查优先级为销毁 → sticky fault → stop 条件 → 暂停/中断 → 空队列 → 下一任务超出 inclusive horizon → task budget。非法参数、无效谓词、重入或缺少推进权报错返回 INVALID_CALL；对已销毁的 clock 调用报错返回 DISPOSED。stop 为无参、只读、返回 bool 的谓词；销毁后不再调用它。
 
-**D5 安全退出与执行门禁**：clock.is_advancing() 从合法外层 advance/run_until 入口覆盖任务、谓词与同步 advance_completed 交接；无效/重入调用不产生通知。交接前捕获返回值、完成时间与诊断写入，busy 保持到交接返回。授权 owner 可以取消、解绑、dispose；普通观察者只读，交接不执行任务、不新增调度或暂停变更、不允许重新推进/绑定。关闭中的旧 clock 保留只读 sticky fault 快照（reason/now_ms/due_ms/task_id/order），通过 get_fault_diagnostic() 返回独立值；内部原生 `_advance_completed` signal 不作为公开连接入口；仅 `connect_advance_completed(callback)` / `disconnect_advance_completed(callback)` 受支持，不暴露 flags。登记要求未关闭且非推进中、有效零参 Callable（允许 bind），重复、忙时、无效或关闭后登记拒绝并报错；解除仅在未关闭且实际存在连接时成功，含交接中解除自身连接。空闲关闭立即释放所有连接，活跃关闭保留最后同步交接并在返回后释放。EventBus.is_publishing() 由共享发布深度派生，覆盖应用原生通知、可控 listener、嵌套及 close 后未返回的活跃栈；Registry blocker 使用同一事实来源。RealtimeDriver.is_processing_frame() 覆盖整个 process（不同于 Node.is_processing() 的启用状态） 与退出写回，禁止忙时换绑/倍速修改，保留授权即时撤权。游戏外部控制还需检查业务、machine 和所有相关核心门禁，不直接暴露写入口；MKit 不承担业务终止规则。失效任务在时间 horizon 内同步退休但不调用、不跳时、不占执行预算或同刻 cap；仅实际调用计数。EventBus listener 的有效未绑定参数数量须为 1，保留合法 bind 形式。
+**D5 安全退出与执行门禁**：clock.is_advancing() 从合法外层 advance/run_until 入口覆盖任务、谓词与同步 advance_completed 交接；无效/重入调用不产生通知。交接前捕获返回值、完成时间与诊断写入，busy 保持到交接返回。授权 owner 可以取消、解绑、dispose；普通观察者只读，交接不执行任务、不新增调度或暂停变更、不允许重新推进/绑定。关闭中的旧 clock 保留只读 sticky fault 快照（reason/now_ms/due_ms/task_id/order），通过 get_fault_diagnostic() 返回独立值；内部原生 `_advance_completed` signal 不作为公开连接入口；仅 `connect_advance_completed(callback)` / `disconnect_advance_completed(callback)` 受支持，不暴露 flags。登记要求未关闭且非推进中、有效零参 Callable（允许 bind），重复、忙时、无效或关闭后登记拒绝并报错；解除仅在未关闭且实际存在连接时成功，含交接中解除自身连接。空闲关闭立即释放所有连接，活跃关闭保留最后同步交接并在返回后释放。EventBus.is_publishing() 由共享发布深度派生，覆盖应用原生通知、可控 listener、嵌套及 close 后未返回的活跃栈；Registry blocker 使用同一事实来源。RealtimeDriver.is_processing_frame() 覆盖自动帧与托管帧的处理和退出写回，独立于 Node.is_processing() 的启用状态，禁止忙时换绑/倍速修改，保留授权即时撤权。游戏外部控制还需检查业务、machine 和所有相关核心门禁，不直接暴露写入口；MKit 不承担业务终止规则。失效任务在时间 horizon 内同步退休但不调用、不跳时、不占执行预算或同刻 cap；仅实际调用计数。EventBus listener 的有效未绑定参数数量须为 1，保留合法 bind 形式。
+
+### 托管实时帧与同步交接
+
+[RealtimeDriver](generated/html/classes/RealtimeDriver.html) 每次绑定选择一种输入方式。原有 `bind(sim)` 由引擎自动送帧，不设帧上限。主线程托管方可用 `bind_owner(sim, max_frame_ms)` 独占送帧，保管返回的凭据，强持有实例，保证驱动存活到调用返回。即使启用节点处理，自动帧也不消耗对齐、时间或余量。共享凭据等同授予推进权。丢失凭据要显式解绑，重绑会签发新凭据。两种方式共用时钟授权、调度、暂停中断与撤权处理。
+
+托管帧先按倍率换算逻辑毫秒再截断，超限部分直接丢弃。整数预算与小数分开，满额帧保留原余量。完整的零预算帧也会执行此刻到期的任务。若整数目标超出 int64，`target_overflow` 保留原时刻和余量，不执行任务，不向时钟写故障。发生同刻任务超限时，`faulted` 优先于撤权，从原时钟读取诊断。回执描述推进过程，任务的业务结果由托管方保管。
+
+托管方控制每个真实帧只送一次，框架不读取墙钟或帧号去重。以下是持有实例的 Node 片段。假设 `driver` 是其 RealtimeDriver 子节点，`app_events` 是已组合的应用 EventService，其他业务入口也遵守 `blocked`。示例上限 100 ms 由应用选择。
+
+```gdscript
+var key: RefCounted
+var blocked := false
+
+func _ready() -> void:
+    key = driver.bind_owner(sim, 100)
+    blocked = key == null
+
+func _process(delta: float) -> void:
+    if blocked or driver.simulation != sim:
+        return
+    var clock := sim.clock
+    var bus := sim.events
+    if _busy(clock, bus):
+        return
+    blocked = true
+    var receipt := driver.advance_frame(key, delta)
+    if _busy(clock, bus):
+        _hold_for_outer_call(receipt, clock, bus)
+        return
+    blocked = not _collect_and_check(receipt, clock, bus)
+
+func _busy(clock: SimulationClock, bus: EventBus) -> bool:
+    return (driver.is_processing_frame() or clock.is_advancing()
+        or bus.is_publishing() or app_events.is_publishing() or _business_busy())
+```
+
+`_business_busy`、`_hold_for_outer_call` 和 `_collect_and_check` 由应用实现。检查覆盖相关状态机与业务操作。若仍有外层调用，在其返回处交接，期间保留结果并阻断新操作。空闲时先取走已产生的结果，再按回执、原时钟诊断、实际绑定和业务状态决定是否放行。零推进、中断、故障或失权都要检查。完成通知仅用于授权退出处理，交接不能推迟到下一帧。直接命令和暂停中操作也要遵守该顺序，交接结束前阻断保存、切换和释放。安全关闭时先退休运行时，再解绑并销毁实例。
 
 ## 应用事件与模拟事件
 
-`EventService` 保留 Node、原生信号及应用事件对象身份，持有唯一的 `EventBus` 分发实现；`Simulation` 则持有绑定本地时钟和 ID 的 EventBus，不使用应用服务。精确类型订阅先于通配；两组在原生通知前固定快照。退订或关闭立即使尚未调用的登记失效。应用发布的同步嵌套栈内，Registry shutdown / clear 通过已有 blocker 原子拒绝，退出后由 owner 显式重试。
+`EventService` 保留 Node、原生信号及应用事件对象身份，持有唯一的 `EventBus` 分发实现；`Simulation` 则持有绑定本地时钟和 ID 的 EventBus，不使用应用服务。精确类型订阅先于通配；两组在原生通知前固定快照。退订或关闭立即使尚未调用的登记失效。[EventService.is_publishing()](generated/html/classes/EventService.html) 与 Registry shutdown / clear 的阻断检查共用应用总线的发布深度。从原生通知到精确及通配订阅者，包括内层发布返回后的外层回调，查询均为真，关闭和清空原子拒绝。最外层返回后查询为假，托管方可以重试。
 
 模拟事件只接受值 payload，拒绝循环、对象、非有限浮点和调用方指定的 sim_time_ms；分配本地 ID，注入整数逻辑毫秒。每位订阅者和历史查询获得独立值快照，不共享可变事件。DomainEvent / GameCommand 的 create_at 接收显式元数据，不读取 tick；旧应用 factory 保持原行为。
 

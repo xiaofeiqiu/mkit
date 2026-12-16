@@ -6,6 +6,8 @@ allowed but must be listed.
 
 ## Unreleased
 
+- WS1-M09-S01/S03 adds `RealtimeDriver.bind_owner` and `advance_frame` for synchronous owner-submitted frames. The limit applies after speed scaling. Each receipt reports status, budget, actual logical advance and fractional carry after callbacks return. Existing `bind` remains automatic and uncapped. `EventService.is_publishing()` exposes the same synchronous dispatch state used by Registry shutdown protection.
+
 - WS1-M03-S05 adds `CombatContext.validate_stats` and `validate_stats_in_ranges` to check a batch in the current write window. They return `REJECTED`, `NO_CHANGE` or `ADMISSIBLE` without changing state or reserving IDs. Both queries require original stat scripts, including stored ones. Existing writes retain their behavior.
 
 - WS1-M02-S11 adds an optional `zero_delta_direction` (Vector2i) to each `CombatWorld.commit_motion` row. A sign on an exactly zero component preserves contact with a face when quantization removes motion into it. It adds no distance. Existing three-key rows and receipts are unchanged. Older versions reject the fourth key.
